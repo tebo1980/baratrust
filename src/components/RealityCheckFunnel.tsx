@@ -379,11 +379,11 @@ export default function RealityCheckFunnel({
         style={{ position: "relative" }}
       >
         <p className="eyebrow" style={{ marginBottom: "8px" }}>
-          Free Reality Check — Instant Automated Scan
+          Free Reality Check — Automated Single-Link Scan
         </p>
-        <h3 id="intake-title">Run a Free Automated Link Scan</h3>
+        <h3 id="intake-title">Run a Free Website Check</h3>
         <p id="intake-note" style={{ marginTop: "8px", marginBottom: "20px" }}>
-          Paste your website, Google Business page, or Facebook business page for an instant software check of surface public signals.
+          Paste your website, Google Business page, or Facebook business page for an instant automated check of surface public signals.
         </p>
 
         <div aria-hidden="true" style={HONEYPOT_STYLE}>
@@ -426,12 +426,14 @@ export default function RealityCheckFunnel({
           <strong>No email required to see your initial snapshot.</strong> Free. No credit card. No obligation.
         </p>
 
-        <div className="starter-note" style={{ marginTop: "18px", padding: "14px 16px" }}>
-          <strong style={{ fontSize: "0.9rem" }}>Automated scan vs. personalized human report:</strong>
-          <span style={{ fontSize: "0.86rem" }}>
-            This free tool runs an instant automated check on one URL. Personalized human-researched reports (cross-checking menus &amp; hours across platforms, competitors, local events, and supplier value) are delivered monthly inside Business Pulse ($99/month), with optional implementation quoted separately upfront.
-          </span>
-        </div>
+        {variant !== "embedded" && (
+          <div className="starter-note" style={{ marginTop: "18px", padding: "14px 16px" }}>
+            <strong style={{ fontSize: "0.9rem" }}>Automated scan vs. personalized human report:</strong>
+            <span style={{ fontSize: "0.86rem" }}>
+              This free tool runs an instant automated check on one URL. Personalized human-researched reports (cross-checking menus &amp; hours across platforms, competitors, local events, and supplier value) are delivered monthly inside Business Pulse ($99/month), with optional implementation quoted separately upfront.
+            </span>
+          </div>
+        )}
 
         {scanError && (
           <p

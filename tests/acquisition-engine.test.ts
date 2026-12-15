@@ -868,6 +868,58 @@ test('Acquisition Engine V1 — Sample Business Pulse Illustrative Disclosures &
   assert.match(pricingHtml, /Book a Free 15-Minute Conversation/);
   assert.equal(/calendly\.com/i.test(fullPageHtml + pricingHtml), false, 'Broken Calendly URL must not appear on public pages');
   assert.equal(/mimo|retail choice/i.test(fullPageHtml + pricingHtml), false, 'Real client names must never leak to public pages');
+
+  // Verify approved homepage messaging refinement (src/app/page.tsx)
+  const contactLinksMod = loadModule('src/components/ContactLinks.tsx', {});
+  const funnelMod = loadModule('src/components/RealityCheckFunnel.tsx', {
+    '@/components/ContactLinks': contactLinksMod,
+  });
+  const homePageMod = loadModule<{ default: React.ComponentType }>('src/app/page.tsx', {
+    './landing.css': {},
+    '@/components/RealityCheckFunnel': funnelMod,
+    '@/components/ContactLinks': contactLinksMod,
+    '@/components/SampleBusinessPulse': sampleCompMod,
+  });
+  const homeHtml = renderToStaticMarkup(React.createElement(homePageMod.default));
+
+  // Approved hero copy & CTAs
+  assert.match(homeHtml, /BUSINESS RESEARCH &amp; IMPROVEMENT FOR SMALL BUSINESSES/);
+  assert.match(homeHtml, /<h1>What is your business missing\?<\/h1>/);
+  assert.match(homeHtml, /Every business could use an extra set of eyes\./);
+  assert.match(
+    homeHtml,
+    /We research your business, monitor your competitors, look for new revenue opportunities, spot overlooked problems and find ways to save you money\./
+  );
+  assert.match(homeHtml, /BaraTrust watches your business so you don’t have to\./);
+  assert.match(homeHtml, /Real people\. Real research\. Practical recommendations\./);
+  assert.match(
+    homeHtml,
+    /Business Pulse — \$99\/month\.<\/strong> A written monthly report and timely alerts when something can’t wait\./
+  );
+  assert.match(homeHtml, /See a Sample Report/);
+  assert.match(homeHtml, /Run a Free Website Check/);
+  assert.match(homeHtml, /href="#reality-check-form"/);
+  assert.match(homeHtml, /Book a Free 15-Minute Conversation/);
+
+  // Approved supporting card, four pillars, optional implementation, and preserved owner quote
+  assert.match(homeHtml, /What busy owners rarely have time to watch/);
+  assert.match(homeHtml, /You don’t need something broken to benefit from an extra set of eyes\./);
+  assert.match(homeHtml, /Catch problems before they cost you customers\./);
+  assert.match(homeHtml, /Make what’s already working work better\./);
+  assert.match(homeHtml, /Find new opportunities to make money\./);
+  assert.match(homeHtml, /Stop spending more than you need to\./);
+  assert.match(homeHtml, /We find it\. You decide\. We can help\./);
+  assert.match(
+    homeHtml,
+    /I just don’t have time to watch every competitor, hunt down opportunities I don’t even know exist, or check whether we’re overpaying vendors\./
+  );
+
+  // Safeguards: fictional sample disclosure, automated vs human distinction, no agency catalog, no client leaks
+  assert.match(homeHtml, /fictional illustrative business/i);
+  assert.match(homeHtml, /not personalized human research/i);
+  assert.equal(/jingles|virtual product photography/i.test(homeHtml), false, 'Agency catalog should be removed from homepage');
+  assert.equal(/calendly\.com/i.test(homeHtml), false, 'Broken Calendly URL must not appear on homepage');
+  assert.equal(/mimo|retail choice/i.test(homeHtml), false, 'Real client names must never leak to homepage');
 });
 
 test('Acquisition Engine V1 — Fail-Closed Protection Under Rate-Limit & Database Outages', async () => {

@@ -155,14 +155,14 @@ export function SampleBusinessPulsePreview({
       >
         <div style={{ maxWidth: '680px' }}>
           <p className="eyebrow" style={{ marginBottom: '6px' }}>
-            Illustrative Sample Business Pulse (Fictional Specialty Retail Composite)
+            Illustrative Sample Business Pulse (Fictional Business Example)
           </p>
           <h3 style={{ fontSize: '1.45rem', marginBottom: '8px' }}>
-            See how evidence, findings, recommendations, and verification come together
+            What a Monthly Business Pulse Report Looks Like
           </h3>
           <p style={{ margin: 0, fontSize: '0.92rem', color: 'var(--muted)' }}>
-            <strong>Illustrative example only:</strong> “Riverbend Trail &amp; Provisions” is a fictional Southern Indiana / Louisville specialty retailer created to show what a human-researched{' '}
-            <strong>$99/month Monthly Business Pulse</strong> looks like (1 written report/month + urgent heads-ups; optional implementation quoted separately upfront) — not an actual client or claimed financial result.
+            <strong>Fictional illustrative example:</strong> “Riverbend Trail &amp; Provisions” is a fictional Southern Indiana / Louisville specialty shop created to show how a human-researched{' '}
+            <strong>$99/month Business Pulse</strong> report organizes evidence, practical recommendations, and honest restraint — not an actual client or claimed financial result.
           </p>
         </div>
         <Link
@@ -170,7 +170,7 @@ export function SampleBusinessPulsePreview({
           className="btn secondary"
           onClick={() => trackPublicConversionEvent('sample_pulse_viewed', 'pulse_section')}
         >
-          Inspect Full Sample Pulse &rarr;
+          See Full Sample Report &rarr;
         </Link>
       </div>
 

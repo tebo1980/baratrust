@@ -40,6 +40,42 @@ export default function LandingPage() {
     } catch (_) {}
   };
 
+  const handleJumpToWebsiteCheck = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    const formEl = document.getElementById("reality-check-form");
+    const inputEl = document.getElementById("rc-website-input") as HTMLInputElement | null;
+    if (formEl) {
+      e.preventDefault();
+      try {
+        if (window.location.hash !== "#reality-check-form") {
+          window.history.replaceState(null, "", "#reality-check-form");
+        }
+      } catch (_) {}
+      formEl.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (inputEl) {
+        const startedAt = Date.now();
+        let lastY = window.scrollY;
+        let stableFrames = 0;
+        const focusWhenSettled = () => {
+          const curY = window.scrollY;
+          if (Math.abs(curY - lastY) < 2) {
+            stableFrames += 1;
+          } else {
+            stableFrames = 0;
+            lastY = curY;
+          }
+          if (stableFrames >= 4 || Date.now() - startedAt > 2000) {
+            try {
+              inputEl.focus({ preventScroll: true });
+            } catch (_) {}
+          } else {
+            window.requestAnimationFrame(focusWhenSettled);
+          }
+        };
+        window.setTimeout(() => window.requestAnimationFrame(focusWhenSettled), 120);
+      }
+    }
+  };
+
   return (
     <div className="landing-wrapper" data-theme={theme}>
       <header className="site-header">
@@ -48,18 +84,22 @@ export default function LandingPage() {
             <span className="brand-mark">B</span>
             <span>BaraTrust</span>
           </a>
-          <nav>
+          <nav aria-label="Primary navigation">
             <a href="#services">What we watch</a>
             <a href="#pulse">Business Pulse · $99/mo</a>
             <Link
               href="/sample-pulse"
               onClick={() => trackPublicConversionEvent("sample_pulse_viewed", "nav")}
             >
-              Sample Pulse
+              Sample Report
             </Link>
             <a href="#how">How it works</a>
             <Link href="/contact">Contact</Link>
-            <a className="nav-cta" href="#start">
+            <a
+              className="nav-cta"
+              href="#reality-check-form"
+              onClick={handleJumpToWebsiteCheck}
+            >
               Free Reality Check
             </a>
             <button
@@ -76,180 +116,179 @@ export default function LandingPage() {
       </header>
 
       <main id="top">
-        {/* 1. HERO + FIELD WATCH CARD */}
+        {/* 1. HERO + SUPPORTING CARD */}
         <section className="hero">
           <div className="wrap hero-grid">
             <div>
-              <p className="eyebrow">PROTECT • IMPROVE • GROW • SAVE</p>
-              <h1>BaraTrust watches your business so you don’t have to.</h1>
+              <p className="eyebrow">
+                BUSINESS RESEARCH &amp; IMPROVEMENT FOR SMALL BUSINESSES
+              </p>
+              <h1>What is your business missing?</h1>
               <p className="hero-copy">
-                You run your business. BaraTrust keeps looking around the corner.
+                Every business could use an extra set of eyes.
               </p>
-              <p className="section-intro" style={{ marginTop: "14px" }}>
-                We continuously look for ways to protect your business, improve what’s already working, uncover new growth opportunities, and identify places you may be spending more than necessary. Then we tell you what actually deserves your attention — and help you act when it makes sense.
+              <p className="section-intro" style={{ marginTop: "10px" }}>
+                We research your business, monitor your competitors, look for new revenue opportunities, spot overlooked problems and find ways to save you money.
               </p>
+              <div className="hero-proof-block">
+                <p className="hero-tagline">
+                  BaraTrust watches your business so you don’t have to.
+                </p>
+                <p className="hero-trust-line">
+                  Real people. Real research. Practical recommendations.
+                </p>
+                <p className="hero-pricing-line">
+                  <strong>Business Pulse — $99/month.</strong> A written monthly report and timely alerts when something can’t wait.
+                </p>
+              </div>
               <div className="cta-row">
-                <a className="btn primary" href="#start">
-                  Run Free Reality Check
+                <Link
+                  className="btn primary"
+                  href="/sample-pulse"
+                  onClick={() => trackPublicConversionEvent("sample_pulse_viewed", "hero")}
+                >
+                  See a Sample Report
+                </Link>
+                <a
+                  className="btn secondary"
+                  href="#reality-check-form"
+                  onClick={handleJumpToWebsiteCheck}
+                >
+                  Run a Free Website Check
                 </a>
-                <a className="btn secondary" href="#pulse">
-                  Business Pulse — $99/month
-                </a>
-                <BookingLink surface="hero" className="btn secondary">
-                  Book a Free 15-Minute Conversation
-                </BookingLink>
               </div>
               <p className="micro">
-                <strong>Free Reality Check ($0):</strong> instant automated public scan (no email required).{" "}
-                <strong>Business Pulse ($99/month):</strong> one written human-researched report each month + timely heads-ups.
+                Sample report uses a fictional illustrative business. Free Website Check ($0, no email): automated single-link Reality Check for your website, Google Business, or Facebook page — not personalized human research. Prefer to talk first?{" "}
+                <BookingLink surface="hero" className="hero-inline-link">
+                  Book a Free 15-Minute Conversation
+                </BookingLink>
+                .
               </p>
             </div>
 
             <aside className="reality-card">
               <p className="card-kicker">
-                Even well-run businesses miss things when the owner is busy running day-to-day operations:
+                What busy owners rarely have time to watch
               </p>
               <ul>
-                <li>A worthwhile local event, booth, or partnership deadline passes by unnoticed</li>
-                <li>A nearby competitor changes offers, positioning, or customer appeal</li>
-                <li>Public business details, links, or mobile pages drift out of date</li>
-                <li>Warm inquiries, catering requests, or past quotes don’t get followed up</li>
-                <li>Suppliers, software, or monthly services quietly creep up in cost</li>
-                <li>Reviews or customer-experience friction start building before anyone flags them</li>
+                <li>Local events, partnership opportunities, and upcoming deadlines.</li>
+                <li>Competitors changing prices, offers, or services.</li>
+                <li>Outdated business information and frustrating customer experiences.</li>
+                <li>Missed inquiries, overlooked revenue opportunities, and unnecessary expenses.</li>
               </ul>
               <p className="card-bottom">
-                You don’t need something broken to benefit from someone watching the field for you.
+                You don’t need something broken to benefit from an extra set of eyes.
               </p>
             </aside>
           </div>
         </section>
 
-        {/* 2. TRUST & RESTRAINT STRIP */}
+        {/* 2. TRUST & HUMAN INVOLVEMENT STRIP */}
         <section className="proof-strip">
           <div className="wrap proof-grid">
             <div>
-              <strong>Built for real small businesses</strong>
+              <strong>Real people, not another software login</strong>
               <span>
-                Plain English, transparent $99/month pricing, and practical business sense — no consultant jargon, no agency smoke, and no dashboards to learn.
+                Technology helps us gather information faster, while Todd and Noelah apply human review and judgment to deliver practical, evidence-backed recommendations in plain English.
               </span>
             </div>
             <div>
-              <strong>Restraint is part of the product</strong>
+              <strong>Honest advice — even when no change is needed</strong>
               <span>
-                We never manufacture problems just to sell a project. When something is working fine or a switch isn’t worth the risk, we say so.
+                We are not a marketing or web agency looking for excuses to bill projects. When something is working fine or a switch isn’t worth the disruption, we say so.
               </span>
             </div>
             <div>
-              <strong>Rooted in Southern Indiana &amp; Louisville</strong>
+              <strong>Rooted in Southern Indiana &amp; Greater Louisville</strong>
               <span>
-                Based locally and working with independent owners across New Albany, Jeffersonville, Clarksville, Greater Louisville, and beyond.
+                Working with independent business owners across New Albany, Jeffersonville, Clarksville, Greater Louisville, and beyond.
               </span>
             </div>
           </div>
         </section>
 
-        {/* 3. FOUR PILLARS + EXECUTION CAPABILITIES */}
+        {/* 3. FOUR PILLARS + OPTIONAL IMPLEMENTATION POSITIONING */}
         <section id="services" className="section">
           <div className="wrap">
             <p className="eyebrow">PROTECT • IMPROVE • GROW • SAVE</p>
             <h2>Four ways we look out for your business.</h2>
             <p className="section-intro">
-              We look inside and outside your business for things worth knowing, problems worth addressing, opportunities worth pursuing, and costs worth questioning.
+              We look inside and outside your business for issues worth catching, improvements worth making, opportunities worth exploring, and expenses worth questioning.
             </p>
 
             <div className="service-grid">
               <article className="service-card">
                 <span className="number">01</span>
                 <h3>Protect</h3>
-                <p>Spot risks and issues that could hurt your business before they turn into expensive surprises.</p>
+                <p>Catch problems before they cost you customers.</p>
                 <ul>
-                  <li>Customer-experience problems and broken inquiry paths</li>
-                  <li>Reputation changes and customer review patterns</li>
-                  <li>Incorrect or inconsistent public business information</li>
-                  <li>Competitive threats and local market shifts worth watching</li>
-                  <li>Website trust and digital-safety concerns (coordinating qualified specialists when dedicated security work is needed)</li>
-                  <li>Vendor, platform, or technology risks</li>
+                  <li>Incorrect business information or out-of-sync hours across public listings</li>
+                  <li>Reputation concerns and customer review patterns</li>
+                  <li>Competitor changes and broken customer contact paths</li>
                 </ul>
               </article>
 
               <article className="service-card">
                 <span className="number">02</span>
                 <h3>Improve</h3>
-                <p>Find practical ways to make what is already working perform even better.</p>
+                <p>Make what’s already working work better.</p>
                 <ul>
-                  <li>Customer journey, checkout, booking, and conversion clarity</li>
-                  <li>Stronger retention and follow-up on calls, quotes, and repeat customers</li>
-                  <li>Online visibility, websites, menus, and merchandising presentation</li>
-                  <li>Day-to-day operational and process improvements</li>
-                  <li>Practical checklists, SOPs, training guides, and workflow automation</li>
+                  <li>Customer experience across your website, menus, and mobile pages</li>
+                  <li>Ordering, booking, and clearer ways for customers to reach you</li>
+                  <li>Follow-ups on calls and quotes, plus everyday business operations</li>
                 </ul>
               </article>
 
               <article className="service-card">
                 <span className="number">03</span>
                 <h3>Grow</h3>
-                <p>
-                  Actively search outside and inside your business for revenue opportunities you may never have known existed.
-                </p>
+                <p>Find new opportunities to make money.</p>
                 <ul>
-                  <li>Local events, festivals, and vendor or booth opportunities</li>
-                  <li>Partnerships and corporate, catering, wholesale, or B2B opportunities</li>
-                  <li>New customer groups, geographic opportunities, and local developments</li>
-                  <li>Competitor gaps, emerging demand, and new sales channels</li>
-                  <li>Products or services worth evaluating and cross-selling angles</li>
-                  <li>Worthwhile advertising and promotional opportunities</li>
+                  <li>Local events, vendor booths, and neighborhood partnerships</li>
+                  <li>Underserved customers and potential new revenue streams</li>
+                  <li>Competitor gaps and local demand worth evaluating</li>
                 </ul>
               </article>
 
               <article className="service-card">
                 <span className="number">04</span>
                 <h3>Save</h3>
-                <p>
-                  Look for legitimate ways to reduce expenses or get more value from existing spending — weighing total value, not just the lowest price.
-                </p>
+                <p>Stop spending more than you need to.</p>
                 <ul>
-                  <li>Alternative suppliers, manufacturers, or purchasing opportunities</li>
-                  <li>Side-by-side vendor and service-provider comparisons</li>
-                  <li>Software overlap, better-value alternatives, and unnecessary expenses</li>
-                  <li>Operational efficiencies that protect quality and staff workflow</li>
-                  <li>Careful review of quality, reliability, contracts, shipping, minimum orders, and switching costs</li>
-                  <li>Honest calls when the right answer is: “No change recommended — your current provider remains competitive”</li>
+                  <li>Supplier value and side-by-side vendor comparisons</li>
+                  <li>Recurring expenses, software overlap, and unnecessary subscriptions</li>
+                  <li>Overlooked alternatives — and honest “no change recommended” calls when your current setup makes sense</li>
                 </ul>
               </article>
             </div>
 
             <div className="starter-note" style={{ marginTop: "32px" }}>
-              <strong>Intelligence comes first. Execution is ready when it makes sense.</strong>
+              <strong>We find it. You decide. We can help.</strong>
               <span>
-                When BaraTrust identifies something worth acting on, we can{" "}
-                <strong>(1) handle the work directly</strong> — including websites and online stores, commercials and short-form video, social campaigns and graphics, virtual product photography, audio ads and jingles, event or booth applications and promo materials, supplier research and quote comparisons, SOPs and training materials, outreach lists, and workflow setup;{" "}
-                <strong>(2) coordinate or recommend a qualified specialist</strong> when a job calls for dedicated outside expertise; or{" "}
-                <strong>(3) tell you that no action is warranted</strong>. Partner or referral compensation never determines our recommendations and is always disclosed when relevant.
+                Our job is to find opportunities and problems worth your attention. You can act on our recommendations yourself, work with someone you already trust, or ask BaraTrust to help. Any additional work is quoted separately and approved by you before we begin.
               </span>
             </div>
           </div>
         </section>
 
-        {/* 4. BUSINESS PULSE — $99/MONTH + SAMPLE PULSE */}
+        {/* 4. BUSINESS PULSE — $99/MONTH + EMBEDDED SAMPLE REPORT PREVIEW */}
         <section id="pulse" className="section alt">
           <div className="wrap">
             <div className="who-grid">
               <div>
                 <p className="eyebrow">Business Pulse — $99/month</p>
-                <h2>Tangible monthly intelligence. Zero filler.</h2>
+                <h2>One written monthly report. Timely alerts when something can’t wait.</h2>
                 <p className="section-intro">
-                  <strong>Business Pulse ($99/month)</strong> is BaraTrust’s human-researched monthly watch service. Each month, Todd and Noelah look across your business and surrounding local market for practical ways to{" "}
-                  <strong>Protect, Improve, Grow, and Save</strong> — and hand you a clear written brief on what actually deserves attention.
+                  <strong>Business Pulse ($99/month)</strong> gives you ongoing monitoring and human-reviewed research across your business and local market — with no software dashboard to learn.
                 </p>
                 <p>
-                  <strong>What you receive &amp; how often you hear from us:</strong> You receive{" "}
-                  <strong>one written Monthly Business Pulse report</strong> each month (a clean, plain-English PDF / brief with clickable source links, focused Decision Cards, and notes on what only you can verify internally) —{" "}
-                  <strong>plus a quick personal heads-up in between</strong> only if something time-sensitive comes up, like an upcoming event booth deadline or broken public hours. Never weekly filler spam, and no software dashboard to learn.
+                  <strong>What you receive:</strong> Every month, Todd and Noelah send{" "}
+                  <strong>one written monthly report</strong> with evidence-backed, prioritized recommendations, clickable source links, and notes on what only you can verify internally — plus{" "}
+                  <strong>timely alerts</strong> in between when an important deadline or issue can’t wait.
                 </p>
                 <p>
-                  <strong>What’s included in $99/month vs. what costs extra:</strong> Your $99/month covers ongoing watch, manual human research, verification, and plain-English recommendations — and you can act on any recommendation yourself for{" "}
-                  <strong>$0 extra</strong>. Hands-on implementation (such as building or fixing websites, updating multi-platform listings or menus, producing video/ads, preparing booth applications, supplier quote legwork, SOPs, or workflow setup) costs extra and is always{" "}
-                  <strong>quoted upfront as a flat, pre-approved project fee</strong> before any work starts.
+                  <strong>Restraint and clear pricing:</strong> We never manufacture unnecessary recommendations simply to justify the subscription. You can act on anything yourself for{" "}
+                  <strong>$0 extra</strong>, and any optional hands-on implementation is quoted separately and approved by you before we begin.
                 </p>
                 <div className="cta-row" style={{ marginTop: "24px" }}>
                   <PulseCheckoutLink surface="pulse_section" className="btn primary">
@@ -258,35 +297,35 @@ export default function LandingPage() {
                   <BookingLink surface="pulse_section" className="btn secondary">
                     Book a Free 15-Minute Conversation
                   </BookingLink>
-                  <Link href="/pricing" className="btn secondary">
-                    Full Pricing &amp; Details
-                  </Link>
                 </div>
                 <p className="micro">
-                  $99/month · Cancel anytime · No surprise hourly bills or unapproved project charges.
+                  $99/month · Cancel anytime · No unapproved project charges ·{" "}
+                  <Link href="/pricing" className="hero-inline-link">
+                    Full Pricing &amp; Details
+                  </Link>
                 </p>
               </div>
 
               <aside className="reality-card" style={{ marginTop: 0 }}>
                 <p className="card-kicker">
-                  Free Automated Reality Check vs. Personalized Human Report:
+                  Free Automated Reality Check vs. Business Pulse ($99/month)
                 </p>
                 <ul>
                   <li>
-                    <strong>Free Reality Check ($0 · Automated Scan):</strong> An instant software check of one public link (HTTPS, mobile setup, metadata, tap-to-call, contact paths, schema). No human has reviewed your menus, third-party listings, competitors, or vendor costs yet.
+                    <strong>Free Reality Check ($0 · Automated Scan):</strong> An instant software check of one public link (website, Google Business, or Facebook page) for surface technical and contact signals. It is <strong>not</strong> a personalized human-researched report.
                   </li>
                   <li>
-                    <strong>Business Pulse ($99/mo · Human-Researched):</strong> Custom outside-in &amp; local market research by Todd and Noelah — checking cross-platform hours and menus, nearby competitors, local events &amp; partnerships, and supplier value.
+                    <strong>Business Pulse ($99/month · Human-Researched):</strong> Ongoing research by Todd and Noelah across your listings, competitors, local events, customer experience, and supplier value.
                   </li>
                   <li>
-                    <strong>Cadence you can count on:</strong> 1 written Monthly Business Pulse report + quick heads-ups in between only when something is genuinely time-sensitive.
+                    <strong>Dependable cadence:</strong> One written monthly report plus timely personal alerts when something urgent comes up — never weekly filler.
                   </li>
                   <li>
-                    <strong>Restraint &amp; clear boundaries:</strong> “No action recommended” is a normal, honest outcome — and optional hands-on execution is always flat-quoted upfront.
+                    <strong>Optional implementation:</strong> Act in-house for $0 extra, or request a separate flat-fee quote before any additional work begins.
                   </li>
                 </ul>
                 <p className="card-bottom">
-                  Note: While we occasionally prepare a complimentary one-time personalized sample report selectively by invitation when reviewing a business, the self-serve online Reality Check is strictly an automated scan.
+                  Note: We occasionally prepare a complimentary one-time personalized sample edition selectively by invitation when reviewing a business, while the online Reality Check is strictly an automated scan.
                 </p>
               </aside>
             </div>
@@ -295,52 +334,52 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* 5. HOW THE PRODUCT LADDER WORKS */}
+        {/* 5. HOW IT WORKS */}
         <section id="how" className="section">
           <div className="wrap">
             <p className="eyebrow">How it works</p>
-            <h2>Automated scan first. Human-researched Pulse monthly. Execution only when wanted.</h2>
+            <h2>Simple to start. Clear every month. Always your call.</h2>
             <div className="steps">
               <div className="step">
                 <span>1</span>
-                <h3>Free Automated Scan</h3>
+                <h3>Free Reality Check ($0)</h3>
                 <p>
-                  <strong>Instant software snapshot ($0).</strong> Paste one public link to check surface website or profile signals in seconds — no email required, and clearly distinct from a custom human-researched report.
+                  Run an instant automated check on one public website, Google Business, or Facebook link — no email required.
                 </p>
               </div>
               <div className="step">
                 <span>2</span>
-                <h3>Business Pulse — $99/mo</h3>
+                <h3>Business Pulse ($99/mo)</h3>
                 <p>
-                  <strong>1 written report/month + timely alerts.</strong> Human research by Todd &amp; Noelah delivered as a monthly PDF/brief with source-linked Decision Cards, plus a quick heads-up in between only if something urgent surfaces.
+                  Receive one written monthly report from Todd and Noelah with evidence-backed recommendations, plus timely alerts when something can’t wait.
                 </p>
               </div>
               <div className="step">
                 <span>3</span>
-                <h3>Optional Implementation</h3>
+                <h3>You Decide What Matters</h3>
                 <p>
-                  <strong>Quoted extra as a flat fee.</strong> Handle any recommendation in-house for $0 extra, or ask us for an upfront, pre-approved flat project quote before we build, fix, or coordinate anything for you.
+                  Act on recommendations yourself or with someone you already trust for $0 extra — and skip anything not worth the effort.
                 </p>
               </div>
               <div className="step">
                 <span>4</span>
-                <h3>Broader Managed Support</h3>
+                <h3>Optional Implementation</h3>
                 <p>
-                  <strong>Go deeper when appropriate.</strong> Businesses wanting ongoing hands-on execution across marketing, creative, or operations can scope broader support when it makes sense.
+                  If you want BaraTrust to help implement a change or coordinate a specialist, we quote it separately for your approval before we start.
                 </p>
               </div>
             </div>
           </div>
         </section>
 
-        {/* 6. WHO IT'S FOR */}
+        {/* 6. WHO IT'S FOR (PRESERVED OWNER QUOTE) */}
         <section id="who" className="section alt">
           <div className="wrap who-grid">
             <div>
               <p className="eyebrow">Who it’s for</p>
               <h2>For owners busy running a real business — whether things feel hectic or healthy.</h2>
               <p className="section-intro">
-                Restaurants, boutiques and specialty retailers, contractors, trades, local service businesses, makers, and independent teams across Southern Indiana (New Albany, Jeffersonville, Clarksville, Floyd &amp; Clark Counties) and Greater Louisville — as well as independent owners anywhere who want someone credible watching for new revenue opportunities, market changes, and smarter spending.
+                Restaurants, boutiques, specialty retailers, contractors, trades, local service businesses, makers, and independent teams across Southern Indiana (New Albany, Jeffersonville, Clarksville, Floyd &amp; Clark Counties) and Greater Louisville — as well as independent owners anywhere who want a dependable extra set of eyes.
               </p>
             </div>
             <div className="quote-box">
@@ -352,16 +391,16 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* 7. HUMAN JUDGMENT FIRST */}
+        {/* 7. HUMAN-LED JUDGMENT */}
         <section className="section dark">
           <div className="wrap">
             <p className="eyebrow">Human-led judgment</p>
-            <h2>Real monitoring and judgment — not another tool on your to-do list.</h2>
+            <h2>Real people and practical judgment — not another tool on your to-do list.</h2>
             <p className="section-intro light-copy">
-              Small-business owners don’t need software homework, enterprise buzzwords, or generic checklists. Behind the scenes, technology helps us scan and research faster — while Todd and Noelah apply real human judgment, weigh switching costs and operational risk, and stand behind what actually deserves your attention.
+              Small-business owners don’t need software homework, corporate jargon, or generic checklists. Technology helps us gather and organize public information faster, while Todd and Noelah apply human review and judgment, weigh switching costs and practical trade-offs, and focus on what actually deserves your attention.
             </p>
             <p className="light-copy">
-              <strong>You run your business. BaraTrust keeps watch.</strong> And when the smartest move is to leave things alone, that’s exactly what we’ll tell you.
+              <strong>BaraTrust watches your business so you don’t have to.</strong> And when the smartest move is to leave things alone, that’s exactly what we’ll tell you.
             </p>
             <div className="cta-row" style={{ marginTop: "22px" }}>
               <BookingLink surface="intake_section" className="btn primary">
@@ -372,7 +411,7 @@ export default function LandingPage() {
                 className="btn secondary"
                 onClick={() => trackPublicConversionEvent("sample_pulse_viewed", "intake_section")}
               >
-                Read Sample Business Pulse
+                See a Sample Report
               </Link>
             </div>
           </div>
@@ -382,43 +421,26 @@ export default function LandingPage() {
         <section id="start" className="section start-section">
           <div className="wrap start-grid">
             <div>
-              <p className="eyebrow">Free Automated Reality Check</p>
-              <h2 className="offer-title">Run an Instant Automated Public Scan</h2>
+              <p className="eyebrow">Free Reality Check — Automated Single-Link Scan</p>
+              <h2 className="offer-title">Run a Free Website Check</h2>
               <p className="section-intro">
-                <strong>Paste your business link for an instant automated check — and know exactly how it differs from a personalized BaraTrust report.</strong>
-              </p>
-              <p>
-                This free tool runs an <strong>automated software scan</strong> on a single public URL in seconds so you can see surface technical and contact signals right away:
+                <strong>Paste your website, Google Business page, or Facebook business page for an instant automated Reality Check — 100% free and no email required.</strong>
               </p>
               <ul className="offer-details">
-                <li>Public website setup, HTTPS security, and mobile viewport readiness</li>
-                <li>Visible customer contact paths, tap-to-call links, and action callouts</li>
-                <li>Public trust signals, location clarity, and structured search metadata</li>
-                <li>Optional “Discuss My Results” follow-up if you want to talk with Todd &amp; Noelah afterward</li>
+                <li>Whether your website loads securely (HTTPS) and is set up cleanly for phones</li>
+                <li>Whether visitors can quickly find how to call, message, or take action</li>
+                <li>Whether basic public location, trust signals, and search page details are in place</li>
+                <li>Optional “Discuss My Results” follow-up if you want to talk with Todd and Noelah afterward</li>
               </ul>
-              <p>
-                <strong>100% free automated scan. No email required to see your initial results. No credit card. No obligation.</strong>
-              </p>
               <div className="starter-note">
-                <strong>Automated scan vs. personalized human-researched report:</strong>
+                <strong>Automated scan vs. personalized Business Pulse ($99/month):</strong>
                 <span>
-                  This online tool does <strong>not</strong> perform manual human research across third-party menus, delivery apps, competitors, local event calendars, or supplier pricing. Those custom, human-researched reports (1 written report each month + time-sensitive heads-ups) are what{" "}
-                  <strong>Business Pulse ($99/month)</strong> members receive — though we occasionally prepare a complimentary one-time sample edition selectively by invitation when reviewing a business.
+                  This free Reality Check is an automated single-URL scan of surface website or profile signals. It does <strong>not</strong> perform the personalized human research across competitors, third-party listings, local events, or supplier value included in{" "}
+                  <strong>Business Pulse ($99/month)</strong>.
                 </span>
               </div>
-              <div className="cta-row">
-                <a className="btn primary" href="#reality-check-form">
-                  Run Free Reality Check
-                </a>
-                <PulseCheckoutLink surface="intake_section" className="btn secondary">
-                  Start Business Pulse — $99/mo
-                </PulseCheckoutLink>
-                <BookingLink surface="intake_section" className="btn secondary">
-                  Book a Free 15-Minute Conversation
-                </BookingLink>
-              </div>
               <p className="micro">
-                Free automated scan · Business Pulse $99/month when you want ongoing watch.
+                100% free automated Reality Check · No email required · No credit card · No obligation.
               </p>
             </div>
 
@@ -445,7 +467,7 @@ export default function LandingPage() {
                 href="/sample-pulse"
                 onClick={() => trackPublicConversionEvent("sample_pulse_viewed", "footer")}
               >
-                Sample Pulse
+                Sample Report
               </Link>
               <Link href="/reality-check">Free Reality Check</Link>
               <BookingLink surface="footer">Book a Free 15-Minute Conversation</BookingLink>

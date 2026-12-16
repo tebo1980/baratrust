@@ -12,6 +12,14 @@ const nextConfig = {
       },
     ],
   },
+  async rewrites() {
+    return [
+      {
+        source: '/game',
+        destination: '/game-assets/index.html',
+      },
+    ];
+  },
   async headers() {
     return [
       {

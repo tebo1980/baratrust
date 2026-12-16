@@ -1,4 +1,5 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
+import { NextResponse } from 'next/server';
 
 // 1. Define the VIP area (customer dashboard, operator workspace, and internal APIs)
 const isProtectedRoute = createRouteMatcher([
@@ -9,6 +10,14 @@ const isProtectedRoute = createRouteMatcher([
   "/agents(.*)",
   "/pioneer(.*)",
 ]);
+
+export function isPublicGameRoute(pathname: string): boolean {
+  return (
+    pathname === "/game" ||
+    pathname === "/game/" ||
+    pathname.startsWith("/game-assets/")
+  );
+}
 
 const clerkHandler = clerkMiddleware(
   (auth, req) => {
@@ -23,9 +32,11 @@ const clerkHandler = clerkMiddleware(
   }
 );
 
-import { NextResponse } from 'next/server';
-
 export default function middleware(req: any, evt: any) {
+  const pathname = req?.nextUrl?.pathname || "";
+  if (isPublicGameRoute(pathname)) {
+    return NextResponse.next();
+  }
   if (process.env.NODE_ENV === 'test' || process.env.TEST_ENV === 'true') {
     return NextResponse.next();
   }

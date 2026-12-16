@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "test": "npx tsx --test tests/all.test.ts",
+    "build:game-css": "tailwindcss -c scripts/game-css/tailwind.game.config.js -i scripts/game-css/game.input.css -o public/game-assets/game.css --minify",
     "db:seed:shield": "npx tsx src/scripts/seedShieldDemo.ts"
   },
   "dependencies": {

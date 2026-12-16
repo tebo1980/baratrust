@@ -234,3 +234,92 @@
   border-color: rgba(186, 201, 191, 0.24);
 }
 
+
+/* Subtle Capybara Detective Game Promo Strip near Reality Check */
+.landing-wrapper .game-promo-card {
+  margin-top: 28px;
+  padding: 16px 22px;
+  border-radius: 18px;
+  border: 1px solid #c9d8cf;
+  background: rgba(255, 255, 255, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+.landing-wrapper .game-promo-body {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+.landing-wrapper .game-promo-avatar {
+  flex-shrink: 0;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  background: #ccfbf1;
+  border: 2px solid #16201c;
+  display: grid;
+  place-items: center;
+}
+.landing-wrapper .game-promo-copy {
+  min-width: 0;
+}
+.landing-wrapper .game-promo-copy strong {
+  display: block;
+  color: var(--ink);
+  font-size: 0.98rem;
+  line-height: 1.35;
+}
+.landing-wrapper .game-promo-copy span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.45;
+  margin-top: 2px;
+}
+.landing-wrapper .game-promo-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-weight: 800;
+  font-size: 0.92rem;
+  white-space: nowrap;
+  border: 1px solid var(--mint-dark);
+  color: var(--mint-dark);
+  background: var(--surface);
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.landing-wrapper .game-promo-cta:hover {
+  background: var(--mint-dark);
+  color: #ffffff;
+}
+.landing-wrapper[data-theme="dark"] .game-promo-card {
+  background: var(--surface);
+  border-color: var(--line);
+}
+.landing-wrapper[data-theme="dark"] .game-promo-cta {
+  background: rgba(123, 224, 184, 0.08);
+  border-color: var(--mint);
+  color: var(--mint);
+}
+.landing-wrapper[data-theme="dark"] .game-promo-cta:hover {
+  background: var(--mint);
+  color: #10251a;
+}
+@media (max-width: 560px) {
+  .landing-wrapper .game-promo-card {
+    margin-top: 22px;
+    padding: 15px 16px;
+    gap: 12px;
+  }
+  .landing-wrapper .game-promo-cta {
+    width: 100%;
+  }
+}

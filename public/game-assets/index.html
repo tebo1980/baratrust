@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Capybara Detective: Spot the 5 Leaks | BaraTrust</title>
+  <meta name="description" content="Think you can spot 5 hidden business leaks in 60 seconds? Play Capybara Detective — a free interactive small-business challenge from BaraTrust." />
+  <link rel="canonical" href="https://www.baratrust.com/game" />
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="BaraTrust" />
+  <meta property="og:title" content="Capybara Detective: Spot the 5 Leaks | BaraTrust" />
+  <meta property="og:description" content="Think you can spot 5 hidden business leaks in 60 seconds? Play Capybara Detective — a free interactive small-business challenge from BaraTrust." />
+  <meta property="og:url" content="https://www.baratrust.com/game" />
+  <meta property="og:image" content="https://www.baratrust.com/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="BaraTrust — Watches your business so you don’t have to." />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Capybara Detective: Spot the 5 Leaks | BaraTrust" />
+  <meta name="twitter:description" content="Think you can spot 5 hidden business leaks in 60 seconds? Play Capybara Detective — a free interactive small-business challenge from BaraTrust." />
+  <meta name="twitter:image" content="https://www.baratrust.com/og-image.png" />
+
+  <!-- Self-hosted font & locally compiled production CSS -->
+  <link rel="preload" href="/game-assets/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/game-assets/game.css" />
+</head>
+<body class="game-body flex flex-col items-center justify-start sm:justify-center">
+
+  <!-- Screen-reader live region for game status & discoveries -->
+  <div id="sr-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Main Game Shell (inert while Start or Victory modal is open) -->
+  <div id="game-shell" inert aria-hidden="true" class="w-full max-w-4xl bg-[#FFFDF8] rounded-2xl sm:rounded-3xl shadow-2xl border-2 border-slate-700 overflow-hidden flex flex-col">
+
+    <!-- ==================== COMPACT MOBILE-FIRST HEADER ==================== -->
+    <header class="bg-[#0F172A] text-white px-2.5 py-2.5 sm:px-5 sm:py-3.5 border-b-4 border-[#0F766E] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+      <!-- Title & Subtitle -->
+      <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 sm:block">
+        <h1 class="text-base sm:text-xl font-extrabold tracking-tight text-white leading-tight">
+          Capybara Detective
+        </h1>
+        <p class="text-[11px] sm:text-xs text-slate-200 font-medium sm:mt-0.5">
+          BaraTrust &bull; New Albany &amp; Louisville
+        </p>
+      </div>
+
+      <!-- Responsive Control Row (fits 320px cleanly and wraps safely under zoom) -->
+      <div class="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 sm:gap-2.5 w-full sm:w-auto">
+        <!-- Leaks Found Badge -->
+        <div class="bg-slate-800 border border-slate-600 rounded-lg px-2 sm:px-2.5 py-1.5 min-h-[36px] flex items-center text-xs sm:text-sm font-extrabold text-white whitespace-nowrap">
+          Leaks:&nbsp;<span id="leak-count" class="text-[#FBBF24]">0/5</span>
+        </div>
+
+        <!-- Timer Badge -->
+        <div class="bg-slate-800 border border-slate-600 rounded-lg px-2 sm:px-2.5 py-1.5 min-h-[36px] flex items-center text-xs sm:text-sm font-mono font-bold text-teal-300 whitespace-nowrap" role="timer" aria-live="off" aria-label="Elapsed time">
+          <span id="timer-display">00:00</span>
+        </div>
+
+        <!-- Hint Button -->
+        <button id="hint-btn" type="button" class="btn-game bg-[#D97706] hover:bg-[#B45309] text-white text-xs sm:text-sm font-extrabold px-2.5 sm:px-3 py-1.5 min-h-[36px] rounded-lg cursor-pointer whitespace-nowrap">
+          Hint
+        </button>
+
+        <!-- Compact Sound Toggle -->
+        <button id="sound-btn" type="button" aria-pressed="true" aria-label="Sound effects" class="btn-game bg-slate-700 hover:bg-slate-600 text-white text-xs sm:text-sm font-bold px-2 sm:px-2.5 py-1.5 min-h-[36px] rounded-lg cursor-pointer whitespace-nowrap flex items-center gap-1">
+          <span id="sound-icon" aria-hidden="true">🔊</span>
+          <span id="sound-label">On</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ==================== TOUCH-FRIENDLY OFFICE SCENE (40:27) ==================== -->
+    <main id="scene-container" class="relative w-full aspect-[40/27] bg-[#F5EAD8] overflow-hidden">
+      <svg id="game-svg" viewBox="0 0 800 540" class="w-full h-full block" role="group" aria-label="Cozy Main Street shop office scene — inspect objects to spot 5 hidden business leaks">
+        <defs>
+          <linearGradient id="wallGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#FAF2E4" />
+            <stop offset="100%" stop-color="#EBDAC0" />
+          </linearGradient>
+          <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#93C5FD" />
+            <stop offset="70%" stop-color="#DBEAFE" />
+            <stop offset="100%" stop-color="#FEF3C7" />
+          </linearGradient>
+          <linearGradient id="deskTopGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#9C6638" />
+            <stop offset="100%" stop-color="#7B4B24" />
+          </linearGradient>
+          <linearGradient id="deskFrontGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#5E3719" />
+            <stop offset="100%" stop-color="#432610" />
+          </linearGradient>
+          <filter id="objShadow" x="-10%" y="-10%" width="125%" height="125%">
+            <feDropShadow dx="0" dy="4" stdDeviation="3.5" flood-color="#0F172A" flood-opacity="0.16" />
+          </filter>
+          <clipPath id="winClip">
+            <rect x="266" y="42" width="256" height="218" rx="6" />
+          </clipPath>
+        </defs>
+
+        <!-- WALL & WAINSCOTING -->
+        <rect x="0" y="0" width="800" height="360" fill="url(#wallGrad)" />
+        <g opacity="0.05" fill="#78350F">
+          <rect x="44" y="0" width="22" height="360" />
+          <rect x="148" y="0" width="22" height="360" />
+          <rect x="610" y="0" width="22" height="360" />
+          <rect x="714" y="0" width="22" height="360" />
+        </g>
+        <rect x="0" y="294" width="800" height="66" fill="#DFC7AB" />
+        <rect x="0" y="286" width="800" height="10" fill="#CCA47C" />
+
+        <!-- MAIN STREET WINDOW -->
+        <g filter="url(#objShadow)">
+          <rect x="254" y="30" width="280" height="242" rx="10" fill="#FFFFFF" stroke="#1E293B" stroke-width="3.5" />
+          <g clip-path="url(#winClip)">
+            <rect x="266" y="42" width="256" height="218" fill="url(#skyGrad)" />
+            <!-- Soft Clouds -->
+            <g fill="#FFFFFF" opacity="0.88">
+              <ellipse cx="322" cy="82" rx="28" ry="12" />
+              <ellipse cx="344" cy="77" rx="20" ry="12" />
+              <ellipse cx="462" cy="76" rx="30" ry="11" />
+            </g>
+            <!-- Main Street Storefronts -->
+            <rect x="266" y="132" width="80" height="128" fill="#B8563E" />
+            <rect x="266" y="124" width="84" height="9" fill="#8C3824" />
+            <rect x="346" y="150" width="88" height="110" fill="#C97E2C" />
+            <rect x="434" y="118" width="90" height="142" fill="#475569" />
+            <!-- Storefront Windows -->
+            <g fill="#FEF3C7" stroke="#1E293B" stroke-width="1.8">
+              <rect x="282" y="148" width="18" height="26" rx="2" />
+              <rect x="312" y="148" width="18" height="26" rx="2" />
+              <rect x="360" y="166" width="20" height="24" rx="2" />
+              <rect x="396" y="166" width="20" height="24" rx="2" />
+              <rect x="450" y="140" width="20" height="28" rx="2" />
+              <rect x="486" y="140" width="20" height="28" rx="2" />
+            </g>
+            <!-- Striped Awning -->
+            <path d="M346 206 L434 206 L438 226 L342 226 Z" fill="#0F766E" />
+            <g fill="#FFFDF8">
+              <rect x="358" y="206" width="12" height="20" />
+              <rect x="382" y="206" width="12" height="20" />
+              <rect x="406" y="206" width="12" height="20" />
+            </g>
+            <rect x="266" y="240" width="256" height="20" fill="#64748B" />
+            <circle cx="294" cy="228" r="16" fill="#15803D" />
+            <circle cx="496" cy="226" r="18" fill="#166534" />
+          </g>
+          <line x1="394" y1="42" x2="394" y2="260" stroke="#FFFFFF" stroke-width="6.5" />
+          <line x1="266" y1="150" x2="522" y2="150" stroke="#FFFFFF" stroke-width="6.5" />
+          <rect x="266" y="42" width="256" height="218" rx="6" fill="none" stroke="#1E293B" stroke-width="2.5" />
+          <rect x="242" y="264" width="304" height="14" rx="5" fill="#FFFDF8" stroke="#1E293B" stroke-width="3" />
+        </g>
+
+        <!-- ==================== LEAK #1: WALL MAP PIN ==================== -->
+        <g id="leak-map" class="svg-hotspot" data-leak="map" data-base-label="Wall Map" tabindex="0" role="button" aria-label="Wall Map">
+          <!-- Generous Transparent Tap Hitbox -->
+          <rect x="20" y="48" width="212" height="200" fill="transparent" />
+          <g filter="url(#objShadow)">
+            <rect x="32" y="60" width="188" height="174" rx="8" fill="#7B4B24" stroke="#1E293B" stroke-width="3" />
+            <rect x="44" y="72" width="164" height="150" rx="3" fill="#FAF6EC" stroke="#CBD5E1" stroke-width="1.8" />
+            <!-- River -->
+            <path d="M44 190 Q98 168 144 194 T208 180 L208 210 Q148 222 106 198 T44 214 Z" fill="#BFDBFE" />
+            <!-- Roads -->
+            <g stroke="#CBD5E1" stroke-width="2.5" fill="none">
+              <line x1="68" y1="72" x2="68" y2="188" />
+              <line x1="112" y1="72" x2="112" y2="186" />
+              <line x1="158" y1="72" x2="158" y2="194" />
+              <line x1="44" y1="112" x2="208" y2="112" />
+              <line x1="44" y1="148" x2="208" y2="148" />
+            </g>
+            <!-- Main Street -->
+            <line x1="44" y1="130" x2="208" y2="130" stroke="#EAB308" stroke-width="4" />
+            <rect x="52" y="80" width="54" height="20" rx="4" fill="#0F172A" />
+            <text x="79" y="94" text-anchor="middle" fill="#FFFFFF" font-size="11" font-weight="800">MAP</text>
+            <!-- Outdated Map Pin -->
+            <g transform="translate(134, 124)">
+              <path d="M0 16 C-10 3 -11 -10 0 -10 C11 -10 10 3 0 16 Z" fill="#DC2626" stroke="#1E293B" stroke-width="2" />
+              <circle cx="0" cy="-1" r="3.5" fill="#FFFFFF" />
+            </g>
+          </g>
+          <!-- Keyboard Focus Ring -->
+          <rect class="focus-ring" x="24" y="52" width="204" height="190" rx="14" />
+          <!-- Hint Shimmer (Hidden until Hint button is tapped) -->
+          <rect class="hint-shimmer" style="display: none;" x="24" y="52" width="204" height="190" rx="14" fill="none" stroke="#FBBF24" stroke-width="6" />
+          <!-- Discovered Checkmark (Hidden until found) -->
+          <g class="found-badge" style="display: none;" transform="translate(206, 72)">
+            <circle cx="0" cy="0" r="19" fill="#15803D" stroke="#FFFFFF" stroke-width="3.5" />
+            <path d="M-7 1 L-2 6 L8 -5" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+          </g>
+        </g>
+
+        <!-- ==================== LEAK #3: CORKBOARD GRANT FLYER ==================== -->
+        <g id="leak-grant" class="svg-hotspot" data-leak="grant" data-base-label="Corkboard with flyers" tabindex="0" role="button" aria-label="Corkboard with flyers">
+          <!-- Generous Transparent Tap Hitbox -->
+          <rect x="556" y="46" width="226" height="204" fill="transparent" />
+          <g filter="url(#objShadow)">
+            <rect x="566" y="56" width="206" height="184" rx="8" fill="#8B5A2B" stroke="#1E293B" stroke-width="3" />
+            <rect x="578" y="68" width="182" height="160" rx="3" fill="#D4A373" />
+            <!-- Routine Note -->
+            <g transform="translate(590, 82) rotate(-4)">
+              <rect x="0" y="0" width="66" height="82" rx="3" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.8" />
+              <line x1="10" y1="22" x2="54" y2="22" stroke="#94A3B8" stroke-width="2.5" />
+              <line x1="10" y1="36" x2="48" y2="36" stroke="#94A3B8" stroke-width="2.5" />
+              <line x1="10" y1="50" x2="52" y2="50" stroke="#94A3B8" stroke-width="2.5" />
+              <circle cx="33" cy="8" r="4" fill="#0F766E" />
+            </g>
+            <!-- Flyer -->
+            <g transform="translate(646, 92) rotate(2.5)">
+              <rect x="0" y="0" width="102" height="110" rx="4" fill="#FFFDF8" stroke="#1E293B" stroke-width="2.2" />
+              <rect x="0" y="0" width="102" height="26" rx="2" fill="#0F172A" />
+              <text x="51" y="17" text-anchor="middle" fill="#FFFFFF" font-size="11" font-weight="800">GRANTS</text>
+              <line x1="14" y1="42" x2="88" y2="42" stroke="#475569" stroke-width="3.5" stroke-linecap="round" />
+              <line x1="14" y1="56" x2="78" y2="56" stroke="#94A3B8" stroke-width="3" stroke-linecap="round" />
+              <line x1="14" y1="70" x2="84" y2="70" stroke="#94A3B8" stroke-width="3" stroke-linecap="round" />
+              <rect x="16" y="84" width="70" height="16" rx="3" fill="#FEF3C7" stroke="#B45309" stroke-width="1.5" />
+              <circle cx="51" cy="6" r="4" fill="#DC2626" />
+            </g>
+            <!-- Sticky Note -->
+            <g transform="translate(600, 158) rotate(-5)">
+              <rect x="0" y="0" width="52" height="48" rx="2" fill="#FEF08A" stroke="#1E293B" stroke-width="1.8" />
+              <line x1="10" y1="18" x2="42" y2="18" stroke="#64748B" stroke-width="2" />
+              <line x1="10" y1="30" x2="34" y2="30" stroke="#64748B" stroke-width="2" />
+            </g>
+          </g>
+          <!-- Keyboard Focus Ring -->
+          <rect class="focus-ring" x="558" y="48" width="222" height="200" rx="14" />
+          <!-- Hint Shimmer -->
+          <rect class="hint-shimmer" style="display: none;" x="558" y="48" width="222" height="200" rx="14" fill="none" stroke="#FBBF24" stroke-width="6" />
+          <!-- Discovered Checkmark -->
+          <g class="found-badge" style="display: none;" transform="translate(758, 68)">
+            <circle cx="0" cy="0" r="19" fill="#15803D" stroke="#FFFFFF" stroke-width="3.5" />
+            <path d="M-7 1 L-2 6 L8 -5" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+          </g>
+        </g>
+
+        <!-- ==================== WOODEN DESK ==================== -->
+        <polygon points="0,350 800,350 800,484 0,484" fill="url(#deskTopGrad)" />
+        <line x1="0" y1="350" x2="800" y2="350" stroke="#1E293B" stroke-width="3.5" />
+        <rect x="0" y="484" width="800" height="56" fill="url(#deskFrontGrad)" />
+        <line x1="0" y1="484" x2="800" y2="484" stroke="#1E293B" stroke-width="3.5" />
+        <!-- Desk Mat -->
+        <rect x="172" y="366" width="356" height="96" rx="10" fill="#1E293B" stroke="#334155" stroke-width="2.5" />
+
+        <!-- ==================== DECOY #3: CAPYBARA DESK PHOTO ==================== -->
+        <g id="decoy-photo" class="svg-hotspot" data-decoy="photo" tabindex="0" role="button" aria-label="Framed Capybara Desk Photo">
+          <rect x="12" y="314" width="94" height="126" fill="transparent" />
+          <g filter="url(#objShadow)" transform="translate(26, 326)">
+            <rect x="0" y="0" width="76" height="94" rx="6" fill="#0F172A" stroke="#1E293B" stroke-width="2.5" />
+            <rect x="8" y="8" width="60" height="78" rx="3" fill="#CCFBF1" />
+            <!-- Cute Capybara Portrait -->
+            <ellipse cx="38" cy="54" rx="20" ry="15" fill="#A6754D" stroke="#0F172A" stroke-width="2.2" />
+            <ellipse cx="23" cy="40" rx="5.5" ry="6.5" fill="#8B5A2B" stroke="#0F172A" stroke-width="2" />
+            <ellipse cx="53" cy="40" rx="5.5" ry="6.5" fill="#8B5A2B" stroke="#0F172A" stroke-width="2" />
+            <path d="M21 42 Q38 26 55 42 Z" fill="#0F172A" />
+            <path d="M16 42 Q38 37 60 42 Q38 45 16 42 Z" fill="#0F766E" />
+            <circle cx="30" cy="50" r="2.5" fill="#0F172A" />
+            <circle cx="46" cy="50" r="2.5" fill="#0F172A" />
+            <ellipse cx="38" cy="58" rx="7.5" ry="4.5" fill="#5C3A21" />
+          </g>
+          <rect class="focus-ring" x="18" y="320" width="90" height="108" rx="10" />
+        </g>
+
+        <!-- ==================== DECOY #1: COFFEE MUG ==================== -->
+        <g id="decoy-coffee" class="svg-hotspot" data-decoy="coffee" tabindex="0" role="button" aria-label="Coffee Mug">
+          <rect x="106" y="340" width="72" height="112" fill="transparent" />
+          <g fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" opacity="0.75">
+            <path class="steam-1" d="M128 368 Q123 356 130 344" />
+            <path class="steam-2" d="M142 366 Q147 354 140 342" />
+          </g>
+          <g filter="url(#objShadow)">
+            <path d="M156 390 C172 390 172 424 156 424" fill="none" stroke="#FFFDF8" stroke-width="7" stroke-linecap="round" />
+            <path d="M156 390 C172 390 172 424 156 424" fill="none" stroke="#1E293B" stroke-width="2.5" stroke-linecap="round" />
+            <rect x="112" y="378" width="46" height="58" rx="8" fill="#0F766E" stroke="#1E293B" stroke-width="3" />
+            <ellipse cx="135" cy="381" rx="21" ry="6" fill="#451A03" stroke="#1E293B" stroke-width="2.5" />
+          </g>
+          <rect class="focus-ring" x="106" y="344" width="72" height="102" rx="10" />
+        </g>
+
+        <!-- ==================== LEAK #2: OPEN LAPTOP SCREEN ==================== -->
+        <g id="leak-laptop" class="svg-hotspot" data-leak="laptop" data-base-label="Open Laptop" tabindex="0" role="button" aria-label="Open Laptop">
+          <!-- Generous Transparent Tap Hitbox -->
+          <rect x="180" y="266" width="242" height="198" fill="transparent" />
+          <g filter="url(#objShadow)">
+            <rect x="200" y="278" width="198" height="132" rx="9" fill="#334155" stroke="#0F172A" stroke-width="3.5" />
+            <rect x="210" y="288" width="178" height="112" rx="4" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.8" />
+            <!-- Browser Bar -->
+            <rect x="210" y="288" width="178" height="18" rx="3" fill="#0F172A" />
+            <circle cx="222" cy="297" r="3" fill="#94A3B8" />
+            <circle cx="232" cy="297" r="3" fill="#94A3B8" />
+            <circle cx="242" cy="297" r="3" fill="#94A3B8" />
+            <!-- Homepage Typo & Broken Hours -->
+            <text x="222" y="328" fill="#111827" font-size="12" font-weight="800">Welcom to Our Shop</text>
+            <line x1="222" y1="332" x2="266" y2="332" stroke="#DC2626" stroke-width="2" stroke-dasharray="3 2" />
+            <line x1="222" y1="346" x2="342" y2="346" stroke="#94A3B8" stroke-width="3.5" stroke-linecap="round" />
+            <line x1="222" y1="358" x2="318" y2="358" stroke="#CBD5E1" stroke-width="3.5" stroke-linecap="round" />
+            <rect x="222" y="368" width="84" height="22" rx="4" fill="#E2E8F0" stroke="#475569" stroke-width="1.8" />
+            <text x="264" y="383" text-anchor="middle" fill="#111827" font-size="10" font-weight="800">HOURS 404</text>
+            <!-- Keyboard Base -->
+            <polygon points="186,410 412,410 426,444 172,444" fill="#94A3B8" stroke="#0F172A" stroke-width="3.5" stroke-linejoin="round" />
+            <polygon points="204,418 394,418 402,434 196,434" fill="#475569" />
+          </g>
+          <!-- Keyboard Focus Ring -->
+          <rect class="focus-ring" x="170" y="270" width="256" height="182" rx="14" />
+          <!-- Hint Shimmer -->
+          <rect class="hint-shimmer" style="display: none;" x="168" y="270" width="262" height="182" rx="14" fill="none" stroke="#FBBF24" stroke-width="6" />
+          <!-- Discovered Checkmark -->
+          <g class="found-badge" style="display: none;" transform="translate(390, 288)">
+            <circle cx="0" cy="0" r="19" fill="#15803D" stroke="#FFFFFF" stroke-width="3.5" />
+            <path d="M-7 1 L-2 6 L8 -5" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+          </g>
+        </g>
+
+        <!-- ==================== LEAK #4: BUZZING SMARTPHONE ==================== -->
+        <g id="leak-phone" class="svg-hotspot" data-leak="phone" data-base-label="Smartphone on desk" tabindex="0" role="button" aria-label="Smartphone on desk">
+          <!-- Enlarged Touch-Safe Transparent Tap Hitbox (118x156 in 800x540 viewBox -> >=44x58px even on 320px screens, zero neighbor overlap) -->
+          <rect x="424" y="332" width="118" height="156" fill="transparent" />
+          <g filter="url(#objShadow)">
+            <rect x="448" y="366" width="68" height="94" rx="12" fill="#0F172A" stroke="#0F172A" stroke-width="3" />
+            <rect x="454" y="376" width="56" height="72" rx="4" fill="#F8FAFC" />
+            <rect x="459" y="386" width="46" height="40" rx="4" fill="#FEF3C7" stroke="#92400E" stroke-width="1.5" />
+            <text x="482" y="402" text-anchor="middle" fill="#B45309" font-size="10" font-weight="800">★★★</text>
+            <text x="482" y="417" text-anchor="middle" fill="#111827" font-size="8.5" font-weight="800">REVIEW</text>
+            <rect x="470" y="452" width="24" height="3.5" rx="2" fill="#64748B" />
+          </g>
+          <!-- Keyboard Focus Ring -->
+          <rect class="focus-ring" x="434" y="352" width="96" height="122" rx="16" />
+          <!-- Hint Shimmer -->
+          <rect class="hint-shimmer" style="display: none;" x="436" y="354" width="92" height="118" rx="16" fill="none" stroke="#FBBF24" stroke-width="6" />
+          <!-- Discovered Checkmark -->
+          <g class="found-badge" style="display: none;" transform="translate(514, 370)">
+            <circle cx="0" cy="0" r="17" fill="#15803D" stroke="#FFFFFF" stroke-width="3.5" />
+            <path d="M-6 1 L-1.5 5.5 L7 -4.5" fill="none" stroke="#FFFFFF" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" />
+          </g>
+        </g>
+
+        <!-- ==================== LEAK #5: STACK OF UTILITY/VENDOR BILLS ==================== -->
+        <g id="leak-bills" class="svg-hotspot" data-leak="bills" data-base-label="Stack of utility and vendor bills" tabindex="0" role="button" aria-label="Stack of utility and vendor bills">
+          <!-- Generous Transparent Tap Hitbox -->
+          <rect x="544" y="358" width="152" height="120" fill="transparent" />
+          <g filter="url(#objShadow)">
+            <g transform="translate(556, 398) rotate(-3)">
+              <rect x="0" y="0" width="124" height="66" rx="4" fill="#E2E8F0" stroke="#1E293B" stroke-width="2.5" />
+            </g>
+            <g transform="translate(564, 386) rotate(2.5)">
+              <rect x="0" y="0" width="124" height="66" rx="4" fill="#F1F5F9" stroke="#1E293B" stroke-width="2.5" />
+            </g>
+            <g transform="translate(558, 374) rotate(-1.5)">
+              <rect x="0" y="0" width="128" height="68" rx="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="3" />
+              <polyline points="2,4 64,34 126,4" fill="none" stroke="#CBD5E1" stroke-width="2" />
+              <rect x="14" y="34" width="60" height="20" rx="4" fill="#0F172A" />
+              <text x="44" y="48" text-anchor="middle" fill="#FFFFFF" font-size="11" font-weight="800">BILLS</text>
+              <line x1="84" y1="40" x2="114" y2="40" stroke="#64748B" stroke-width="2.5" stroke-linecap="round" />
+              <line x1="84" y1="50" x2="108" y2="50" stroke="#94A3B8" stroke-width="2.5" stroke-linecap="round" />
+            </g>
+          </g>
+          <!-- Keyboard Focus Ring -->
+          <rect class="focus-ring" x="546" y="364" width="150" height="108" rx="14" />
+          <!-- Hint Shimmer -->
+          <rect class="hint-shimmer" style="display: none;" x="546" y="364" width="150" height="108" rx="14" fill="none" stroke="#FBBF24" stroke-width="6" />
+          <!-- Discovered Checkmark -->
+          <g class="found-badge" style="display: none;" transform="translate(684, 378)">
+            <circle cx="0" cy="0" r="19" fill="#15803D" stroke="#FFFFFF" stroke-width="3.5" />
+            <path d="M-7 1 L-2 6 L8 -5" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+          </g>
+        </g>
+
+        <!-- ==================== DECOY #2: POTTED PLANT ==================== -->
+        <g id="decoy-plant" class="svg-hotspot" data-decoy="plant" tabindex="0" role="button" aria-label="Potted Desk Plant">
+          <rect x="698" y="302" width="96" height="162" fill="transparent" />
+          <g filter="url(#objShadow)">
+            <path d="M744 378 C726 342 706 338 700 350 C716 356 728 368 736 382 Z" fill="#15803D" stroke="#1E293B" stroke-width="2.2" />
+            <path d="M748 376 C740 330 722 312 732 302 C748 316 754 344 754 376 Z" fill="#16A34A" stroke="#1E293B" stroke-width="2.2" />
+            <path d="M754 376 C764 332 784 318 790 330 C782 346 768 362 760 378 Z" fill="#22C55E" stroke="#1E293B" stroke-width="2.2" />
+            <polygon points="720,382 780,382 770,440 730,440" fill="#B8563E" stroke="#1E293B" stroke-width="3" stroke-linejoin="round" />
+            <rect x="716" y="376" width="68" height="14" rx="4" fill="#D97757" stroke="#1E293B" stroke-width="3" />
+          </g>
+          <rect class="focus-ring" x="700" y="302" width="92" height="148" rx="12" />
+        </g>
+      </svg>
+
+      <!-- Floating "+1 Leak Found!" Toast Layer -->
+      <div id="floating-layer" aria-hidden="true" class="absolute inset-0 pointer-events-none overflow-hidden"></div>
+    </main>
+
+    <!-- ==================== HORIZONTAL DIALOGUE BAR + COMPACT CHECKLIST ==================== -->
+    <section aria-label="Detective Capybara notes and leak checklist" class="bg-[#FFFFFF] border-t-4 border-[#0F172A] p-3 sm:p-5 flex flex-col gap-3">
+      <!-- Side-by-Side Avatar & Speech Bubble -->
+      <div class="flex flex-row items-start sm:items-center gap-2.5 sm:gap-3">
+        <!-- Detective Capybara Avatar -->
+        <button id="portrait-btn" type="button" aria-label="Ask Detective Capybara" class="shrink-0 w-[50px] h-[50px] sm:w-14 sm:h-14 rounded-2xl bg-[#CCFBF1] border-2 border-[#0F172A] flex items-center justify-center cursor-pointer">
+          <svg id="portrait-svg" viewBox="0 0 100 100" aria-hidden="true" class="w-11 h-11 sm:w-12 sm:h-12">
+            <ellipse cx="50" cy="64" rx="30" ry="22" fill="#A6754D" stroke="#0F172A" stroke-width="3.5" />
+            <ellipse cx="28" cy="44" rx="8" ry="10" fill="#8B5A2B" stroke="#0F172A" stroke-width="3" />
+            <ellipse cx="72" cy="44" rx="8" ry="10" fill="#8B5A2B" stroke="#0F172A" stroke-width="3" />
+            <path d="M24 46 Q50 22 76 46 Z" fill="#0F172A" />
+            <path d="M16 46 Q50 39 84 46 Q50 51 16 46 Z" fill="#0F766E" stroke="#0F172A" stroke-width="2.5" />
+            <circle cx="38" cy="58" r="3.8" fill="#0F172A" />
+            <circle cx="62" cy="58" r="3.8" fill="#0F172A" />
+            <ellipse cx="50" cy="70" rx="11" ry="6.5" fill="#5C3A21" />
+            <path d="M44 76 Q50 81 56 76" fill="none" stroke="#0F172A" stroke-width="2.5" stroke-linecap="round" />
+          </svg>
+        </button>
+
+        <!-- Speech Bubble -->
+        <div class="flex-1 min-w-0 bg-[#FFFDF8] border-2 border-[#0F172A] rounded-2xl px-3 py-2.5 sm:px-4 sm:py-3">
+          <div class="flex flex-wrap items-center justify-between gap-1.5 mb-0.5">
+            <span class="text-xs font-extrabold uppercase tracking-wide text-[#0F766E]">
+              Detective Capybara
+            </span>
+            <span id="dialogue-badge" class="hidden text-[11px] font-extrabold uppercase tracking-wide px-2 py-0.5 rounded-full bg-[#0F172A] text-white shrink-0">
+              Clue
+            </span>
+          </div>
+          <p id="dialogue-text" class="text-sm sm:text-base text-[#111827] font-medium leading-snug break-words">
+            Tap any item in the office above that looks like a hidden business leak!
+          </p>
+        </div>
+      </div>
+
+      <!-- Compact 5-Slot Case Checklist -->
+      <div class="bg-[#F8FAFC] border border-slate-300 rounded-xl p-2 sm:p-3">
+        <ul id="case-checklist" aria-label="Discovered leaks checklist" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-1.5 sm:gap-2 text-xs sm:text-[13px] font-semibold">
+          <li id="check-map" class="flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-slate-600 min-w-0">
+            <span aria-hidden="true" class="w-4 h-4 rounded-full border-2 border-slate-500 flex items-center justify-center text-[10px] font-bold shrink-0">?</span>
+            <span class="leading-tight break-words">Undiscovered</span>
+          </li>
+          <li id="check-laptop" class="flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-slate-600 min-w-0">
+            <span aria-hidden="true" class="w-4 h-4 rounded-full border-2 border-slate-500 flex items-center justify-center text-[10px] font-bold shrink-0">?</span>
+            <span class="leading-tight break-words">Undiscovered</span>
+          </li>
+          <li id="check-grant" class="flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-slate-600 min-w-0">
+            <span aria-hidden="true" class="w-4 h-4 rounded-full border-2 border-slate-500 flex items-center justify-center text-[10px] font-bold shrink-0">?</span>
+            <span class="leading-tight break-words">Undiscovered</span>
+          </li>
+          <li id="check-phone" class="flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-slate-600 min-w-0">
+            <span aria-hidden="true" class="w-4 h-4 rounded-full border-2 border-slate-500 flex items-center justify-center text-[10px] font-bold shrink-0">?</span>
+            <span class="leading-tight break-words">Undiscovered</span>
+          </li>
+          <li id="check-bills" class="col-span-2 sm:col-span-2 md:col-span-1 flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-slate-600 min-w-0">
+            <span aria-hidden="true" class="w-4 h-4 rounded-full border-2 border-slate-500 flex items-center justify-center text-[10px] font-bold shrink-0">?</span>
+            <span class="leading-tight break-words">Undiscovered</span>
+          </li>
+        </ul>
+      </div>
+    </section>
+  </div>
+
+  <!-- ==================== FULL-VIEWPORT START OVERLAY (SCROLL-SAFE) ==================== -->
+  <div id="start-overlay" role="dialog" aria-modal="true" aria-labelledby="start-modal-title" aria-describedby="start-modal-desc" class="fixed inset-0 z-50 bg-[#0F172A]/85 backdrop-blur-sm overflow-y-auto overscroll-contain transition-opacity duration-200">
+    <div class="min-h-full flex items-center justify-center p-3 sm:p-4">
+      <div class="bg-[#FFFFFF] border-4 border-[#0F172A] rounded-3xl max-w-md w-full p-5 sm:p-7 text-center shadow-2xl">
+        <div class="w-16 h-16 mx-auto mb-3 rounded-2xl bg-[#CCFBF1] border-2 border-[#0F172A] flex items-center justify-center">
+          <svg viewBox="0 0 100 100" aria-hidden="true" class="w-14 h-14">
+            <ellipse cx="50" cy="64" rx="30" ry="22" fill="#A6754D" stroke="#0F172A" stroke-width="3.5" />
+            <ellipse cx="28" cy="44" rx="8" ry="10" fill="#8B5A2B" stroke="#0F172A" stroke-width="3" />
+            <ellipse cx="72" cy="44" rx="8" ry="10" fill="#8B5A2B" stroke="#0F172A" stroke-width="3" />
+            <path d="M24 46 Q50 22 76 46 Z" fill="#0F172A" />
+            <path d="M16 46 Q50 39 84 46 Q50 51 16 46 Z" fill="#0F766E" stroke="#0F172A" stroke-width="2.5" />
+            <circle cx="38" cy="58" r="3.8" fill="#0F172A" />
+            <circle cx="62" cy="58" r="3.8" fill="#0F172A" />
+            <ellipse cx="50" cy="70" rx="11" ry="6.5" fill="#5C3A21" />
+            <path d="M44 76 Q50 81 56 76" fill="none" stroke="#0F172A" stroke-width="2.5" stroke-linecap="round" />
+          </svg>
+        </div>
+        <p class="inline-block bg-[#FEF3C7] text-[#92400E] border border-[#D97706] text-xs font-extrabold uppercase tracking-wider px-3 py-1 rounded-full mb-2.5">
+          60-Second Business Challenge
+        </p>
+        <h2 id="start-modal-title" class="text-2xl sm:text-3xl font-extrabold text-[#111827] leading-tight">
+          Capybara Detective
+        </h2>
+        <p class="text-xs font-bold uppercase tracking-wider text-[#0F766E] mt-1">
+          Spot the 5 Leaks
+        </p>
+        <p id="start-modal-desc" class="text-sm sm:text-base text-[#111827] mt-2.5 leading-relaxed">
+          Inspect this cozy local shop office and tap the <strong>5 hidden business leaks</strong> hiding in plain sight.
+        </p>
+        <button id="start-btn" type="button" class="btn-game mt-5 w-full bg-[#0F766E] hover:bg-[#115E59] text-white text-base sm:text-lg font-extrabold py-3.5 px-6 rounded-2xl cursor-pointer">
+          Start Investigating &rarr;
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== FULL-VIEWPORT VICTORY MODAL (SCROLL-SAFE) ==================== -->
+  <div id="victory-modal" role="dialog" aria-modal="true" aria-labelledby="victory-modal-title" aria-describedby="victory-modal-desc" class="fixed inset-0 z-50 bg-[#0F172A]/85 backdrop-blur-sm hidden overflow-y-auto overscroll-contain">
+    <div class="min-h-full flex items-center justify-center p-3 sm:p-4">
+      <div class="bg-[#FFFFFF] border-4 border-[#0F172A] rounded-3xl max-w-lg w-full p-5 sm:p-7 shadow-2xl">
+        <div class="flex flex-wrap items-center gap-2 mb-3">
+          <span class="inline-block bg-[#DCFCE7] text-[#166534] border-2 border-[#16A34A] text-xs sm:text-sm font-extrabold px-3 py-1 rounded-full">
+            5/5 Leaks Found
+          </span>
+          <span class="inline-block bg-slate-100 text-[#111827] border border-slate-300 text-xs sm:text-sm font-mono font-bold px-3 py-1 rounded-full">
+            Time: <span id="final-time">00:00</span>
+          </span>
+        </div>
+
+        <h2 id="victory-modal-title" class="text-xl sm:text-2xl font-extrabold text-[#111827] leading-snug">
+          You found all five leaks. What might your real business be missing?
+        </h2>
+
+        <div id="victory-modal-desc" class="text-sm sm:text-base text-[#111827] leading-relaxed mt-2.5 mb-5 space-y-2">
+          <p>
+            BaraTrust helps small businesses uncover overlooked problems, opportunities, and unnecessary expenses.
+          </p>
+          <p class="font-semibold text-slate-800">
+            Start with our free automated website check. No credit card. No obligation.
+          </p>
+        </div>
+
+        <!-- Primary CTA: Verified dedicated public Reality Check route -->
+        <a id="victory-primary-cta" href="/reality-check" class="btn-game block w-full text-center bg-[#0F766E] hover:bg-[#115E59] text-white text-base sm:text-lg font-extrabold py-3.5 px-5 rounded-2xl mb-3">
+          Run a Free Website Check &rarr;
+        </a>
+
+        <!-- Secondary Actions: Share Score + Play Again -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <button id="share-btn" type="button" class="btn-game w-full bg-[#D97706] hover:bg-[#B45309] text-white text-sm sm:text-base font-extrabold py-3 px-4 rounded-xl cursor-pointer">
+            Share Score
+          </button>
+          <button id="play-again-btn" type="button" class="btn-game w-full bg-[#0F172A] hover:bg-slate-800 text-white text-sm sm:text-base font-bold py-3 px-4 rounded-xl cursor-pointer">
+            Play Again
+          </button>
+        </div>
+
+        <!-- Share / Copy Status Message -->
+        <p id="share-feedback" role="status" aria-live="polite" class="hidden text-center text-sm font-bold text-[#15803D] mt-2.5"></p>
+
+        <!-- Accessible Manual-Copy Fallback (only shown if Web Share & Clipboard APIs are unavailable) -->
+        <div id="manual-share-box" class="hidden mt-3 bg-slate-50 border border-slate-300 rounded-xl p-3 text-left">
+          <label for="manual-share-input" class="block text-xs font-bold text-slate-700 mb-1">
+            Copy your score and challenge link:
+          </label>
+          <textarea id="manual-share-input" readonly rows="3" class="w-full text-xs sm:text-sm font-medium text-slate-900 bg-white border border-slate-300 rounded-lg p-2 resize-none"></textarea>
+        </div>
+
+        <!-- Subtle Secondary Link back to Main Website -->
+        <div class="mt-4 pt-3 border-t border-slate-200 text-center">
+          <a id="victory-home-link" href="/" class="inline-flex items-center justify-center text-sm font-semibold text-slate-700 hover:text-[#0F766E] underline underline-offset-4 py-1 px-2 rounded-lg">
+            Learn More About BaraTrust
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/game-assets/game.js" defer></script>
+</body>
+</html>

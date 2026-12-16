@@ -446,6 +446,33 @@ export default function LandingPage() {
 
             <RealityCheckFunnel variant="embedded" />
           </div>
+
+          <div className="wrap">
+            <aside className="game-promo-card" aria-label="Capybara Detective interactive challenge">
+              <div className="game-promo-body">
+                <span className="game-promo-avatar" aria-hidden="true">
+                  <svg viewBox="0 0 100 100" width="38" height="38">
+                    <ellipse cx="50" cy="64" rx="30" ry="22" fill="#A6754D" stroke="#0F172A" strokeWidth="3.5" />
+                    <ellipse cx="28" cy="44" rx="8" ry="10" fill="#8B5A2B" stroke="#0F172A" strokeWidth="3" />
+                    <ellipse cx="72" cy="44" rx="8" ry="10" fill="#8B5A2B" stroke="#0F172A" strokeWidth="3" />
+                    <path d="M24 46 Q50 22 76 46 Z" fill="#0F172A" />
+                    <path d="M16 46 Q50 39 84 46 Q50 51 16 46 Z" fill="#0F766E" stroke="#0F172A" strokeWidth="2.5" />
+                    <circle cx="38" cy="58" r="3.8" fill="#0F172A" />
+                    <circle cx="62" cy="58" r="3.8" fill="#0F172A" />
+                    <ellipse cx="50" cy="70" rx="11" ry="6.5" fill="#5C3A21" />
+                    <path d="M44 76 Q50 81 56 76" fill="none" stroke="#0F172A" strokeWidth="2.5" strokeLinecap="round" />
+                  </svg>
+                </span>
+                <div className="game-promo-copy">
+                  <strong>Think you can spot five hidden business leaks?</strong>
+                  <span>Play our free 60-second Capybara Detective challenge.</span>
+                </div>
+              </div>
+              <a className="game-promo-cta" href="/game">
+                Play the Game &rarr;
+              </a>
+            </aside>
+          </div>
         </section>
       </main>
 

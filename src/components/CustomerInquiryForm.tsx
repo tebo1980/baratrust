@@ -1,16 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { BookingLink } from "@/components/ContactLinks";
 
 type InquirySegmentOption = "BUSINESS" | "CONSUMER";
 
 const BUSINESS_CATEGORIES = [
   { value: "BUSINESS_PULSE", label: "Business Pulse ($99/month ongoing watch)" },
-  { value: "BUSINESS_FREE_REALITY_CHECK", label: "Question about Free Reality Check ($0)" },
+  { value: "BUSINESS_BARATRUST_BRIDGE", label: "BaraTrust Bridge (from $499)" },
+  { value: "BUSINESS_FREE_REALITY_CHECK", label: "Question about Free Website Check / Reality Check ($0)" },
   { value: "BUSINESS_RESEARCH", label: "Custom Business, Supplier, or Market Research" },
-  { value: "BUSINESS_OPERATIONAL_IMPROVEMENT", label: "Website, Menus, Listings, or Operations Project" },
+  { value: "BUSINESS_OPERATIONAL_IMPROVEMENT", label: "Website, Database/CRM, or Process Automation" },
   { value: "BUSINESS_CYBERSECURITY_READINESS", label: "Public Digital Trust & Readiness Review" },
   { value: "GENERAL_INQUIRY", label: "General Business Question" },
 ] as const;
@@ -50,6 +51,19 @@ export default function CustomerInquiryForm() {
     commitmentBusinessDays: number;
     acknowledgmentSent: boolean;
   } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const interest = new URLSearchParams(window.location.search).get("interest");
+      if (interest && interest.toLowerCase() === "bridge") {
+        setSegment("BUSINESS");
+        setServiceCategory("BUSINESS_BARATRUST_BRIDGE");
+      }
+    } catch {
+      // Ignore query parsing errors
+    }
+  }, []);
 
   const activeCategoryOptions = segment === "BUSINESS" ? BUSINESS_CATEGORIES : CONSUMER_CATEGORIES;
 
@@ -329,7 +343,7 @@ export default function CustomerInquiryForm() {
             color: "var(--ink)",
             borderRadius: "12px",
             padding: "12px 14px",
-            font: "inherit",
+            font: "inherit", fontSize: "0.94rem",
           }}
         >
           {activeCategoryOptions.map((opt) => (

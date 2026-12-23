@@ -772,7 +772,7 @@ export default function RealityCheckFunnel({
               Discuss My Results
             </h3>
             <p style={{ fontSize: "0.92rem", marginTop: 0, marginBottom: 0 }}>
-              Want to talk through what this automated scan flagged, get a saved link to this snapshot, or ask how a personalized $99/month Business Pulse would work for your business? Share your email below so Todd and Noelah can follow up personally — or book a 15-minute intro call directly.
+              Want to talk through what this automated scan flagged, get a saved link to this snapshot, ask about Business Pulse ($99/month), or discuss an individual research or implementation project? Share your email below so Todd and Noelah can follow up personally — or book a 15-minute intro call directly.
             </p>
           </div>
 

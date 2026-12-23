@@ -7,6 +7,11 @@ export const ALLOWED_PUBLIC_ANALYTICS_EVENTS = [
   'booking_link_clicked',
   'sample_pulse_viewed',
   'pulse_checkout_clicked',
+  'bridge_landing_viewed',
+  'bridge_demo_started',
+  'bridge_reward_revealed',
+  'bridge_demo_completed',
+  'bridge_contact_cta_clicked',
 ] as const;
 
 export type PublicAnalyticsEventName = (typeof ALLOWED_PUBLIC_ANALYTICS_EVENTS)[number];
@@ -24,6 +29,9 @@ export const ALLOWED_PUBLIC_ANALYTICS_SURFACES = [
   'questionnaire_page',
   'trade_page',
   'contact_page',
+  'bridge_section',
+  'bridge_page',
+  'bridge_demo',
   'footer',
 ] as const;
 
@@ -57,6 +65,24 @@ export function buildSafeAnalyticsPayload(input: unknown): SafeAnalyticsPayload 
 declare global {
   interface Window {
     gtag?: (...args: unknown[]) => void;
+    __baratrustLocalAnalyticsLog?: SafeAnalyticsPayload[];
+  }
+}
+
+/**
+ * Returns true only when running on live production hosts in a non-automated browser.
+ * Prevents local development, preview hosts, and Playwright QA from sending external
+ * analytics or polluting production metrics.
+ */
+export function isLiveProductionAnalyticsHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const host = window.location.hostname.toLowerCase();
+    const isProdHost = host === 'www.baratrust.com' || host === 'baratrust.com';
+    const isAutomated = Boolean(window.navigator?.webdriver);
+    return isProdHost && !isAutomated;
+  } catch {
+    return false;
   }
 }
 
@@ -92,4 +118,38 @@ export function trackPublicConversionEvent(
   } catch {
     // Non-blocking
   }
+}
+
+/**
+ * QA-safe Bridge analytics tracker. Always validates strictly non-PII payloads and records
+ * locally in memory for QA verification; only transmits to GA4 / first-party non-PII counters
+ * on live production hosts in real visitor browsers. Never requires a database for `/bridge/demo`.
+ */
+export function trackBridgeAnalyticsEvent(
+  eventName:
+    | 'bridge_landing_viewed'
+    | 'bridge_demo_started'
+    | 'bridge_reward_revealed'
+    | 'bridge_demo_completed'
+    | 'bridge_contact_cta_clicked',
+  surface: 'bridge_section' | 'bridge_page' | 'bridge_demo' | 'nav' | 'footer' | 'pricing_page'
+): SafeAnalyticsPayload | null {
+  const safe = buildSafeAnalyticsPayload({ eventName, surface });
+  if (!safe || typeof window === 'undefined') return null;
+
+  try {
+    if (!Array.isArray(window.__baratrustLocalAnalyticsLog)) {
+      window.__baratrustLocalAnalyticsLog = [];
+    }
+    window.__baratrustLocalAnalyticsLog.push(safe);
+  } catch {
+    // Non-blocking
+  }
+
+  if (!isLiveProductionAnalyticsHost()) {
+    return safe;
+  }
+
+  trackPublicConversionEvent(safe.eventName, safe.surface);
+  return safe;
 }

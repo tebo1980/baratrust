@@ -47,9 +47,9 @@ export default function RealityCheckPage() {
             <span>BaraTrust</span>
           </Link>
           <nav>
-            <Link href="/#services">What we watch</Link>
+            <Link href="/bridge">BaraTrust Bridge</Link>
             <Link href="/#pulse">Business Pulse · $99/mo</Link>
-            <Link href="/sample-pulse">Sample Pulse</Link>
+            <Link href="/sample-pulse">Sample Report</Link>
             <Link href="/#how">How it works</Link>
             <Link className="nav-cta" href="/">
               ← Back to Homepage
@@ -144,10 +144,11 @@ export default function RealityCheckPage() {
           </div>
           <div className="footer-links">
             <div style={{ display: "flex", gap: "16px", flexWrap: "wrap" }}>
+              <Link href="/bridge">BaraTrust Bridge</Link>
               <Link href="/pricing">Business Pulse ($99/mo)</Link>
-              <Link href="/sample-pulse">Sample Pulse</Link>
+              <Link href="/sample-pulse">Sample Report</Link>
               <BookingLink surface="footer">Book a Free 15-Minute Conversation</BookingLink>
-              <Link href="/terms">Terms</Link>
+              <Link href="/terms#privacy">Privacy &amp; Terms</Link>
             </div>
             <a href="mailto:todd@baratrust.com">todd@baratrust.com</a>
             <span>© 2026 BaraTrust</span>

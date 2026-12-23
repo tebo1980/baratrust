@@ -50,7 +50,7 @@ export default function SamplePulsePage() {
             <span>BaraTrust</span>
           </Link>
           <nav>
-            <Link href="/#services">What we watch</Link>
+            <Link href="/bridge">BaraTrust Bridge</Link>
             <Link href="/pricing">Business Pulse · $99/mo</Link>
             <Link href="/reality-check">Free Reality Check</Link>
             <BookingLink surface="nav" className="nav-cta">
@@ -171,7 +171,7 @@ export default function SamplePulsePage() {
             <div className="starter-note" style={{ marginTop: '32px' }}>
               <strong>Want to see what BaraTrust spots on your actual business first?</strong>
               <span>
-                Run a Free Reality Check on your public website or Facebook/Google page with no email required, book a 15-minute introductory conversation with Todd &amp; Noelah, or start Business Pulse for $99/month.
+                Run a Free Website Check on your public website or Facebook/Google page with no email required, book a 15-minute introductory conversation with Todd &amp; Noelah, start Business Pulse for $99/month, or reach out for an individual research or implementation project with no subscription required.
               </span>
               <div className="cta-row" style={{ marginTop: '16px' }}>
                 <Link className="btn primary" href="/reality-check">
@@ -204,9 +204,10 @@ export default function SamplePulsePage() {
           <div className="footer-links">
             <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
               <Link href="/">Home</Link>
+              <Link href="/bridge">BaraTrust Bridge</Link>
               <Link href="/pricing">Business Pulse ($99/mo)</Link>
               <Link href="/reality-check">Free Reality Check</Link>
-              <Link href="/terms">Terms</Link>
+              <Link href="/terms#privacy">Privacy &amp; Terms</Link>
             </div>
             <a href="mailto:todd@baratrust.com">todd@baratrust.com</a>
             <span>© 2026 BaraTrust</span>

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { CheckCircle2, ArrowRight, ShieldCheck } from 'lucide-react';
 import { BookingLink, PulseCheckoutLink } from '@/components/ContactLinks';
 import { SampleBusinessPulsePreview } from '@/components/SampleBusinessPulse';
+import { trackBridgeAnalyticsEvent } from '@/lib/analytics';
 
 export default function PricingPage() {
   return (
@@ -20,20 +21,28 @@ export default function PricingPage() {
               Bara<span className="text-amber-400">Trust</span>
             </span>
           </Link>
-          <div className="flex items-center gap-5">
-            <Link href="/sample-pulse" className="text-sm text-slate-300 hover:text-amber-300 transition-colors hidden md:block">
-              Sample Pulse
+          <div className="flex items-center gap-4 sm:gap-5">
+            <Link href="/bridge" className="text-sm text-amber-300 hover:text-amber-200 font-semibold transition-colors hidden sm:block whitespace-nowrap">
+              BaraTrust Bridge
             </Link>
-            <Link href="/" className="text-sm text-slate-400 hover:text-slate-200 transition-colors hidden sm:block">
+            <Link href="/sample-pulse" className="text-sm text-slate-300 hover:text-amber-300 transition-colors hidden md:block whitespace-nowrap">
+              Sample Report
+            </Link>
+            <Link href="/" className="text-sm text-slate-400 hover:text-slate-200 transition-colors hidden md:block whitespace-nowrap">
               ← Back to Homepage
             </Link>
             <Link
               href="/reality-check"
-              className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs font-mono rounded-lg transition-colors"
+              className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs font-mono rounded-lg transition-colors whitespace-nowrap"
             >
               FREE REALITY CHECK
             </Link>
           </div>
+        </div>
+        <div className="sm:hidden border-t border-slate-800/80 px-6 py-2 flex items-center justify-between gap-3 text-xs font-semibold">
+          <Link href="/bridge" className="text-amber-300 whitespace-nowrap">BaraTrust Bridge</Link>
+          <Link href="/sample-pulse" className="text-slate-300 whitespace-nowrap">Sample Report</Link>
+          <Link href="/" className="text-slate-400 whitespace-nowrap">Home</Link>
         </div>
       </header>
 
@@ -47,12 +56,12 @@ export default function PricingPage() {
             Automated scan for free. <span className="text-amber-400">Human-researched Business Pulse for $99/month.</span>
           </h1>
           <p className="text-slate-300 text-base md:text-lg leading-relaxed">
-            We keep the difference plain and upfront: the Free Reality Check is an instant automated scan of one public link, while Business Pulse ($99/month) delivers a personalized, human-researched monthly report plus timely heads-ups — with any hands-on implementation quoted separately upfront before work begins.
+            We keep the difference plain and upfront: the online Free Website Check (our automated Reality Check tool) scans one public link in seconds, Business Pulse ($99/month) delivers a personalized, human-researched monthly report plus timely alerts, and purchasing Business Pulse is not required to commission individual research or implementation projects.
           </p>
         </div>
 
         {/* Primary Product Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-stretch">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-7 items-stretch">
 
           {/* Card 1: Free Reality Check */}
           <div className="bg-[#0A101D] border border-slate-800 rounded-2xl p-8 md:p-10 shadow-xl flex flex-col justify-between">
@@ -147,7 +156,7 @@ export default function PricingPage() {
                 </li>
                 <li className="flex items-start gap-3">
                   <CheckCircle2 className="w-4 h-4 text-amber-400 mt-1 flex-shrink-0" />
-                  <span><strong>Hands-on implementation costs extra:</strong> Websites, listing/menu fixes, video/ads, booth applications, supplier legwork, SOPs, and workflows are optional and quoted upfront as a flat, pre-approved project fee</span>
+                  <span><strong>Hands-on implementation costs extra:</strong> Websites, database/CRM and automation implementation, custom research, and interactive customer engagement (including BaraTrust Bridge campaigns starting at $499) are optional and quoted upfront as a flat, pre-approved project fee</span>
                 </li>
               </ul>
             </div>
@@ -165,6 +174,74 @@ export default function PricingPage() {
               >
                 Book a Free 15-Minute Conversation
               </BookingLink>
+            </div>
+          </div>
+
+          {/* Card 3: BaraTrust Bridge — Campaigns Starting at $499 */}
+          <div className="bg-[#0A131C] border border-emerald-500/35 rounded-2xl p-8 md:p-9 shadow-xl flex flex-col justify-between relative overflow-hidden">
+            <div className="absolute top-0 right-0 px-3.5 py-1.5 bg-emerald-400/15 border-b border-l border-emerald-400/30 text-emerald-300 font-mono font-bold text-[11px] uppercase tracking-wider rounded-bl-xl">
+              STANDALONE CAMPAIGN
+            </div>
+
+            <div className="space-y-6">
+              <div>
+                <span className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-400">
+                  Interactive Customer Engagement · Measurable Promotions
+                </span>
+                <h2 className="text-2xl md:text-3xl font-bold text-white font-serif mt-1">
+                  BaraTrust Bridge
+                </h2>
+                <p className="text-slate-400 text-sm mt-2">
+                  Campaigns starting at $499. Includes campaign planning, a branded interactive experience, reward configuration, redemption setup and a campaign performance review. No Business Pulse subscription required.
+                </p>
+              </div>
+
+              <div className="flex items-baseline gap-2 pt-2 pb-4 border-b border-slate-800">
+                <span className="text-5xl font-bold text-white font-serif">$499</span>
+                <span className="text-slate-400 font-mono text-sm">starting · per campaign</span>
+              </div>
+
+              <ul className="space-y-3.5 text-sm text-slate-300">
+                <li className="flex items-start gap-3">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 mt-1 flex-shrink-0" />
+                  <span><strong>Branded interactive experience</strong> tailored to your business and audience</span>
+                </li>
+                <li className="flex items-start gap-3">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 mt-1 flex-shrink-0" />
+                  <span><strong>Campaign planning</strong> focused on slower periods or clear commercial goals</span>
+                </li>
+                <li className="flex items-start gap-3">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 mt-1 flex-shrink-0" />
+                  <span><strong>Reward configuration</strong> with quantity caps, rules, and expiration windows</span>
+                </li>
+                <li className="flex items-start gap-3">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 mt-1 flex-shrink-0" />
+                  <span><strong>Redemption setup</strong> aligned with your everyday staff workflow</span>
+                </li>
+                <li className="flex items-start gap-3">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 mt-1 flex-shrink-0" />
+                  <span><strong>Campaign performance review</strong> covering verified visits, promotional costs, and plain-English takeaways</span>
+                </li>
+              </ul>
+            </div>
+
+            <div className="pt-8 space-y-3">
+              <p className="text-xs text-slate-400 leading-relaxed pb-1">
+                Merchant-funded rewards, advertising, specialized integrations and third-party costs may be additional. Your complete scope and pricing are agreed upon before work begins.
+              </p>
+              <Link
+                href="/bridge/demo"
+                className="w-full py-4 bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold rounded-lg text-base transition-colors flex items-center justify-center gap-2 shadow-lg"
+              >
+                Try the Interactive Demo <ArrowRight className="w-5 h-5" />
+              </Link>
+              <Link
+                href="/contact?interest=bridge"
+                onClick={() => trackBridgeAnalyticsEvent('bridge_contact_cta_clicked', 'pricing_page')}
+                className="w-full py-3 bg-slate-800/80 hover:bg-slate-800 text-slate-200 font-semibold rounded-lg text-sm transition-colors flex items-center justify-center border border-slate-700"
+              >
+                Let’s Build Your Bridge
+              </Link>
             </div>
           </div>
 
@@ -222,7 +299,7 @@ export default function PricingPage() {
               Act in-house for $0 extra — or get an upfront flat quote before we build anything.
             </h3>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Your $99/month Business Pulse never locks you into project fees. Whenever a report surfaces something worth acting on, you can run with it yourself for $0 extra, or ask BaraTrust for a separate, flat-fee project quote (websites, online stores, listing/menu cleanups, short-form video &amp; campaigns, event/booth applications, supplier quote legwork, SOPs, or workflow setup) — or specialist coordination — approved in writing before any work begins.
+              Your $99/month Business Pulse never locks you into project fees — and purchasing Business Pulse is not required to commission individual research or implementation projects. Whether a report surfaces an opportunity or you already have a goal in mind (custom research, website development and improvement, database/CRM and automation implementation, or a BaraTrust Bridge interactive campaign), we agree on scope and pricing in writing before any work begins.
             </p>
           </div>
           <div className="flex flex-col sm:flex-row gap-3">
@@ -232,12 +309,12 @@ export default function PricingPage() {
             >
               Book a Free 15-Minute Conversation
             </BookingLink>
-            <a
-              href="mailto:todd@baratrust.com"
+            <Link
+              href="/contact"
               className="px-5 py-3 bg-slate-800 hover:bg-slate-700 text-white font-semibold rounded-lg text-sm transition-colors border border-slate-700 whitespace-nowrap text-center"
             >
-              Email Todd
-            </a>
+              Let’s Talk About Your Project
+            </Link>
           </div>
         </div>
 
@@ -248,9 +325,10 @@ export default function PricingPage() {
         <div className="max-w-6xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400 font-mono">
           <p>© 2026 BaraTrust · Serving Southern Indiana &amp; Greater Louisville. Watches your business so you don&apos;t have to.</p>
           <div className="flex flex-wrap gap-6">
-            <Link href="/sample-pulse" className="hover:text-amber-400 transition-colors">Sample Pulse</Link>
+            <Link href="/bridge" className="hover:text-amber-400 transition-colors">BaraTrust Bridge</Link>
+            <Link href="/sample-pulse" className="hover:text-amber-400 transition-colors">Sample Report</Link>
             <a href="mailto:todd@baratrust.com" className="hover:text-amber-400 transition-colors">todd@baratrust.com</a>
-            <Link href="/terms" className="hover:text-slate-200 transition-colors">Terms of Service</Link>
+            <Link href="/terms#privacy" className="hover:text-slate-200 transition-colors">Privacy &amp; Terms</Link>
           </div>
         </div>
       </footer>

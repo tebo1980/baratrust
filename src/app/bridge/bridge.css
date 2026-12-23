@@ -1,0 +1,529 @@
+/* Scoped styling and motion for BaraTrust Bridge (/bridge, /bridge/demo) and Twilight Preview Card */
+
+@keyframes lanternSway {
+  0%,
+  100% {
+    transform: rotate(-1.6deg) translateY(0px);
+  }
+  50% {
+    transform: rotate(1.6deg) translateY(-3px);
+  }
+}
+
+@keyframes lanternSwayGentle {
+  0%,
+  100% {
+    transform: rotate(-0.8deg) translateY(0px);
+  }
+  50% {
+    transform: rotate(0.8deg) translateY(-2px);
+  }
+}
+
+@keyframes haloBreathe {
+  0%,
+  100% {
+    opacity: 0.78;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes haloBloom {
+  0% {
+    opacity: 0.7;
+    transform: scale(0.92);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
+  100% {
+    opacity: 0.96;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes haloRadiant {
+  0%,
+  100% {
+    opacity: 0.88;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+}
+
+@keyframes moteFloat {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.7);
+  }
+  30% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-48px) scale(1.15);
+  }
+}
+
+@keyframes bridgeFadeUp {
+  0% {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.lantern-sway {
+  transform-origin: 50% 4%;
+  animation: lanternSway 5.4s ease-in-out infinite;
+}
+
+.lantern-sway-gentle {
+  transform-origin: 50% 4%;
+  animation: lanternSwayGentle 6.4s ease-in-out infinite;
+}
+
+.lantern-halo-breathe {
+  animation: haloBreathe 4.2s ease-in-out infinite;
+}
+
+.lantern-halo-bloom {
+  animation: haloBloom 1.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.lantern-halo-radiant {
+  animation: haloRadiant 4.6s ease-in-out infinite;
+}
+
+.lantern-mote {
+  animation: moteFloat 2.2s ease-out infinite;
+}
+
+.bridge-fade-up {
+  animation: bridgeFadeUp 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lantern-sway,
+  .lantern-sway-gentle,
+  .lantern-halo-breathe,
+  .lantern-halo-bloom,
+  .lantern-halo-radiant,
+  .lantern-mote,
+  .bridge-fade-up {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Lantern Lane Warm Twilight Preview Card (used on homepage & /bridge) */
+.bridge-twilight-preview {
+  position: relative;
+  overflow: hidden;
+  border-radius: 28px;
+  border: 1px solid rgba(253, 230, 138, 0.28);
+  background: radial-gradient(circle at 50% 24%, rgba(245, 158, 11, 0.16) 0%, rgba(30, 40, 58, 0.94) 50%, #121824 100%);
+  color: #f8f4ec;
+  padding: 24px;
+  box-shadow: 0 24px 56px rgba(10, 15, 24, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.bridge-twilight-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.bridge-twilight-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.bridge-twilight-brand strong {
+  display: block;
+  font-size: 0.96rem;
+  line-height: 1.25;
+  color: #ffffff;
+}
+
+.bridge-twilight-brand span {
+  display: block;
+  font-size: 0.78rem;
+  color: rgba(253, 230, 138, 0.88);
+  margin-top: 2px;
+}
+
+.bridge-twilight-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(253, 230, 138, 0.34);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.bridge-twilight-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 0;
+}
+
+.bridge-twilight-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: center;
+}
+
+.bridge-twilight-caption {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: #e2e8f0;
+}
+
+.bridge-twilight-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 46px;
+  padding: 0 20px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fbbf24 0%, #f59e0b 100%);
+  color: #111827 !important;
+  font-weight: 800;
+  font-size: 0.94rem;
+  text-decoration: none;
+  box-shadow: 0 10px 24px rgba(245, 158, 11, 0.28);
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.bridge-twilight-btn:hover {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+}
+
+.bridge-twilight-note {
+  display: block;
+  font-size: 0.74rem;
+  color: #cbd5e1;
+}
+
+/* Bridge Landing Page Layout Extensions (inherits BaraTrust Day/Night CSS variables) */
+.landing-wrapper .bridge-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 18px;
+  margin-top: 34px;
+}
+
+.landing-wrapper .bridge-step-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 28px;
+}
+
+.landing-wrapper .bridge-step-card .number {
+  display: inline-block;
+  color: var(--mint-dark);
+  font-weight: 800;
+  margin-bottom: 18px;
+}
+
+.landing-wrapper .bridge-step-card h3 {
+  margin-bottom: 10px;
+}
+
+.landing-wrapper .bridge-step-card p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.landing-wrapper .bridge-concepts-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12px;
+  margin-top: 28px;
+}
+
+.landing-wrapper .bridge-dist-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-top: 26px;
+}
+
+.landing-wrapper .bridge-dist-chip {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 13px 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  font-size: 0.92rem;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.landing-wrapper .bridge-dist-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--mint-dark);
+  flex-shrink: 0;
+}
+
+.landing-wrapper[data-theme="dark"] .bridge-dist-dot {
+  background: var(--mint);
+}
+
+.landing-wrapper .bridge-concept-chip {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px 16px;
+  font-weight: 700;
+  font-size: 0.9rem;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.landing-wrapper .bridge-industries-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+  margin-top: 30px;
+}
+
+.landing-wrapper .bridge-industry-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 22px 24px;
+}
+
+.landing-wrapper .bridge-industry-card h3 {
+  font-size: 1.06rem;
+  margin-bottom: 8px;
+}
+
+.landing-wrapper .bridge-industry-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+/* Read-only Analytics Showcase */
+.landing-wrapper .bridge-analytics-shell {
+  margin-top: 30px;
+  border-radius: 26px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 28px;
+  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.06);
+}
+
+.landing-wrapper .bridge-analytics-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 16px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.landing-wrapper .bridge-readonly-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--mint-dark);
+  background: rgba(31, 127, 96, 0.08);
+  color: var(--mint-dark);
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.landing-wrapper[data-theme="dark"] .bridge-readonly-tag {
+  border-color: var(--mint);
+  background: rgba(123, 224, 184, 0.12);
+  color: var(--mint);
+}
+
+.landing-wrapper .bridge-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+}
+
+.landing-wrapper .bridge-kpi-card {
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 16px 18px;
+}
+
+.landing-wrapper .bridge-kpi-label {
+  display: block;
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.landing-wrapper .bridge-kpi-value {
+  display: block;
+  margin-top: 6px;
+  font-family: "Space Grotesk", sans-serif;
+  font-size: 1.55rem;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.15;
+}
+
+.landing-wrapper .bridge-kpi-sub {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.landing-wrapper .bridge-accounting-grid {
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  gap: 18px;
+  margin-top: 18px;
+}
+
+.landing-wrapper .bridge-accounting-card {
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 20px 22px;
+}
+
+.landing-wrapper .bridge-accounting-card h3 {
+  font-size: 1.06rem;
+  margin-bottom: 12px;
+}
+
+.landing-wrapper .bridge-ledger-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 9px;
+  font-size: 0.9rem;
+}
+
+.landing-wrapper .bridge-ledger-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--line);
+  color: var(--muted);
+}
+
+.landing-wrapper .bridge-ledger-list li:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.landing-wrapper .bridge-ledger-list strong {
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.landing-wrapper .bridge-faq-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+  margin-top: 30px;
+}
+
+.landing-wrapper .bridge-faq-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 20px 22px;
+}
+
+.landing-wrapper .bridge-faq-card h3 {
+  font-size: 1.02rem;
+  margin-bottom: 8px;
+  line-height: 1.3;
+}
+
+.landing-wrapper .bridge-faq-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.55;
+}
+
+@media (max-width: 1040px) {
+  .landing-wrapper .bridge-concepts-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .landing-wrapper .bridge-dist-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .landing-wrapper .bridge-kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .landing-wrapper .bridge-accounting-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 850px) {
+  .landing-wrapper .bridge-steps-grid,
+  .landing-wrapper .bridge-industries-grid,
+  .landing-wrapper .bridge-faq-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .landing-wrapper .bridge-analytics-shell {
+    padding: 18px;
+  }
+  .landing-wrapper .bridge-kpi-grid,
+  .landing-wrapper .bridge-concepts-grid,
+  .landing-wrapper .bridge-dist-grid {
+    grid-template-columns: 1fr;
+  }
+  .landing-wrapper .bridge-twilight-preview {
+    padding: 18px;
+  }
+}

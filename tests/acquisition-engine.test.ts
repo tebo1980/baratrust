@@ -876,48 +876,65 @@ test('Acquisition Engine V1 — Sample Business Pulse Illustrative Disclosures &
   });
   const homePageMod = loadModule<{ default: React.ComponentType }>('src/app/page.tsx', {
     './landing.css': {},
+    './bridge/bridge.css': {},
     '@/components/RealityCheckFunnel': funnelMod,
     '@/components/ContactLinks': contactLinksMod,
     '@/components/SampleBusinessPulse': sampleCompMod,
   });
   const homeHtml = renderToStaticMarkup(React.createElement(homePageMod.default));
 
-  // Approved hero copy & CTAs
-  assert.match(homeHtml, /BUSINESS RESEARCH &amp; IMPROVEMENT FOR SMALL BUSINESSES/);
+  // Approved commercial positioning hero copy & CTAs
+  assert.match(homeHtml, /BUSINESS RESEARCH, IMPROVEMENT &amp; IMPLEMENTATION/);
   assert.match(homeHtml, /<h1>What is your business missing\?<\/h1>/);
-  assert.match(homeHtml, /Every business could use an extra set of eyes\./);
-  assert.match(
-    homeHtml,
-    /We research your business, monitor your competitors, look for new revenue opportunities, spot overlooked problems and find ways to save you money\./
-  );
+  assert.match(homeHtml, /We help businesses uncover overlooked opportunities, solve everyday problems, attract customers, increase revenue and reduce unnecessary expenses\./);
+  assert.match(homeHtml, /From research and recommendations to building and implementing practical solutions, we can help you take the next step\./);
   assert.match(homeHtml, /BaraTrust watches your business so you don’t have to\./);
-  assert.match(homeHtml, /Real people\. Real research\. Practical recommendations\./);
-  assert.match(
-    homeHtml,
-    /Business Pulse — \$99\/month\.<\/strong> A written monthly report and timely alerts when something can’t wait\./
-  );
+  assert.match(homeHtml, /Real people\. Real research\. Practical solutions\./);
+  assert.match(homeHtml, /Business Pulse — \$99\/month\.<\/strong> A written monthly report and timely alerts when something can’t wait\. Purchasing Business Pulse is not required to commission individual research or implementation projects\./);
   assert.match(homeHtml, /See a Sample Report/);
   assert.match(homeHtml, /Run a Free Website Check/);
   assert.match(homeHtml, /href="#reality-check-form"/);
   assert.match(homeHtml, /Book a Free 15-Minute Conversation/);
 
-  // Approved supporting card, four pillars, optional implementation, and preserved owner quote
+  // 6 Core Services & Standalone Project Availability
+  assert.match(homeHtml, /Business research and intelligence/);
+  assert.match(homeHtml, /Business Pulse \(\$99\/month\)/);
+  assert.match(homeHtml, /Custom research/);
+  assert.match(homeHtml, /Website development and improvement/);
+  assert.match(homeHtml, /Database, CRM and automation implementation/);
+  assert.match(homeHtml, /Interactive customer engagement/);
+  assert.match(homeHtml, /Purchasing Business Pulse is not required to commission individual research or implementation projects\./);
+  assert.match(homeHtml, /Let’s Talk About Your Project/);
+
+  // BaraTrust Bridge Section & Public Integration CTAs
+  assert.match(homeHtml, /BaraTrust Bridge/);
+  assert.match(homeHtml, /Turn online attention into real-world customers\./);
+  assert.match(homeHtml, /Have a slow Wednesday\? Empty tables\? Unused appointment slots\?/);
+  assert.match(homeHtml, /Find the opportunity\. Build the bridge\. Measure the results\./);
+  assert.match(homeHtml, /Try the Interactive Demo/);
+  assert.match(homeHtml, /Explore BaraTrust Bridge/);
+  assert.match(homeHtml, /href="\/bridge\/demo"/);
+  assert.match(homeHtml, /href="\/bridge"/);
+  assert.match(homeHtml, /Lantern Lane Arcade &amp; Kitchen/);
+  // Honest commercial positioning, four pillars, preserved owner quote, Capybara Detective, and Privacy/Terms link
+  assert.match(homeHtml, /Our recommendations are based on what makes sense for your business\./);
+  assert.match(homeHtml, /We use technology to gather and organize information efficiently\./);
   assert.match(homeHtml, /What busy owners rarely have time to watch/);
-  assert.match(homeHtml, /You don’t need something broken to benefit from an extra set of eyes\./);
   assert.match(homeHtml, /Catch problems before they cost you customers\./);
   assert.match(homeHtml, /Make what’s already working work better\./);
   assert.match(homeHtml, /Find new opportunities to make money\./);
   assert.match(homeHtml, /Stop spending more than you need to\./);
-  assert.match(homeHtml, /We find it\. You decide\. We can help\./);
-  assert.match(
-    homeHtml,
-    /I just don’t have time to watch every competitor, hunt down opportunities I don’t even know exist, or check whether we’re overpaying vendors\./
-  );
+  assert.match(homeHtml, /I just don’t have time to watch every competitor, hunt down opportunities I don’t even know exist, or check whether we’re overpaying vendors\./);
+  assert.match(homeHtml, /href="\/game"/);
+  assert.match(homeHtml, /href="\/terms#privacy"/);
 
-  // Safeguards: fictional sample disclosure, automated vs human distinction, no agency catalog, no client leaks
+  // Strict safeguards: no internal working names, no unapproved pricing, no defensive anti-agency phrasing, no leaks
   assert.match(homeHtml, /fictional illustrative business/i);
-  assert.match(homeHtml, /not personalized human research/i);
-  assert.equal(/jingles|virtual product photography/i.test(homeHtml), false, 'Agency catalog should be removed from homepage');
+  assert.match(homeHtml, /distinct from a personalized human-researched report/i);
+  assert.equal(/arcade harbor/i.test(homeHtml), false, 'Internal working name Arcade Harbor must never appear publicly');
+  assert.equal(/\$349/.test(homeHtml), false, 'Unapproved $349 package must not be introduced publicly');
+  assert.equal(/not a marketing or web agency/i.test(homeHtml), false, 'Defensive anti-agency phrasing should be replaced');
+  assert.equal(/jingles|virtual product photography/i.test(homeHtml), false, 'Agency catalog should stay removed from homepage');
   assert.equal(/calendly\.com/i.test(homeHtml), false, 'Broken Calendly URL must not appear on homepage');
   assert.equal(/mimo|retail choice/i.test(homeHtml), false, 'Real client names must never leak to homepage');
 });

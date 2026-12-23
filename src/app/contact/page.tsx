@@ -55,10 +55,10 @@ export default function ContactPage() {
             <span>BaraTrust</span>
           </Link>
           <nav>
-            <Link href="/#services">What we watch</Link>
-            <Link href="/#pulse">Business Pulse · $99/mo</Link>
-            <Link href="/sample-pulse">Sample Pulse</Link>
-            <Link href="/reality-check">Free Reality Check</Link>
+            <Link href="/bridge">BaraTrust Bridge</Link>
+            <Link href="/pricing">Business Pulse · $99/mo</Link>
+            <Link href="/sample-pulse">Sample Report</Link>
+            <Link href="/reality-check">Free Website Check</Link>
             <Link className="nav-cta" href="/">
               ← Back to Homepage
             </Link>
@@ -81,12 +81,11 @@ export default function ContactPage() {
             <div>
               <p className="eyebrow">Customer Reception &amp; Research Intake</p>
               <h1 className="offer-title" style={{ marginBottom: "18px" }}>
-                Ask a Question or Request Custom Research
+                Discuss a Business Opportunity, Project, or Question
               </h1>
               <p className="section-intro">
                 <strong>
-                  Reach Todd &amp; Noelah any time — day or night — for business intelligence or
-                  personal research inquiries.
+                  Reach Todd &amp; Noelah any time — day or night — for business research, implementation projects, BaraTrust Bridge campaigns, or personal research questions.
                 </strong>
               </p>
               <p>
@@ -106,8 +105,13 @@ export default function ContactPage() {
                   across Protect, Improve, Grow, and Save
                 </li>
                 <li>
-                  <strong>Custom Business &amp; Personal Research:</strong> Scoped individually and
-                  quoted upfront before any paid work begins
+                  <strong>BaraTrust Bridge — Campaigns starting at $499:</strong> Includes campaign planning, a branded interactive experience, reward configuration, redemption setup and a campaign performance review. No Business Pulse subscription required. Merchant-funded rewards, advertising, specialized integrations and third-party costs may be additional; your complete scope and pricing are agreed upon before work begins —{" "}
+                  <Link href="/bridge/demo" style={{ textDecoration: "underline", fontWeight: 700 }}>
+                    try the interactive demo
+                  </Link>
+                </li>
+                <li>
+                  <strong>Individual Research &amp; Implementation Projects:</strong> Commission custom research, website development, or database/CRM and automation projects — purchasing Business Pulse is not required, and your complete scope and pricing are agreed upon before work begins.
                 </li>
               </ul>
 
@@ -145,6 +149,7 @@ export default function ContactPage() {
           <div className="footer-links">
             <div style={{ display: "flex", gap: "16px", flexWrap: "wrap" }}>
               <Link href="/">Homepage</Link>
+              <Link href="/bridge">BaraTrust Bridge</Link>
               <Link href="/pricing">Business Pulse ($99/mo)</Link>
               <Link href="/reality-check">Free Reality Check</Link>
               <Link href="/terms#privacy">Privacy &amp; Terms</Link>

@@ -165,6 +165,7 @@ test('Capybara Detective Game — Homepage Subtle Promotional Card Integration',
   });
   const homePageMod = loadModule<{ default: React.ComponentType }>('src/app/page.tsx', {
     './landing.css': {},
+    './bridge/bridge.css': {},
     '@/components/RealityCheckFunnel': funnelMod,
     '@/components/ContactLinks': contactLinksMod,
     '@/components/SampleBusinessPulse': sampleCompMod,

@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { EmailLink, PhoneLink, SmsLink } from '@/components/ContactLinks'
 
 export const metadata: Metadata = {
-  title: 'Terms of Service — BaraTrust',
+  title: 'Terms of Service & Privacy Notice — BaraTrust',
   robots: 'noindex, nofollow',
 }
 
@@ -30,13 +30,13 @@ export default function TermsPage() {
       <main className="max-w-4xl mx-auto px-6 py-12 md:py-16 space-y-12">
         <div className="space-y-4 border-b border-slate-800 pb-8">
           <span className="text-xs font-mono font-bold uppercase tracking-wider text-amber-400">
-            Legal · Client Service Terms
+            Legal · Client Service Terms &amp; Privacy Notice
           </span>
           <h1 className="text-3xl md:text-5xl font-bold text-white font-serif">
             BaraTrust Terms of Service
           </h1>
           <p className="text-slate-300 text-base leading-relaxed">
-            We believe in plain English, no surprises, and no fine print designed to confuse you. These terms govern the free automated BaraTrust Business Reality Check and any Business Pulse recurring intelligence, scoped project, or ongoing support work you choose to do with us.
+            We believe in plain English, no surprises, and no fine print designed to confuse you. These terms govern the free automated BaraTrust Business Reality Check, the public BaraTrust Bridge demonstration, and any Business Pulse recurring intelligence, scoped project, or BaraTrust Bridge campaign you choose to do with us.
           </p>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 text-xs font-mono text-slate-400">
             <div>
@@ -72,12 +72,12 @@ export default function TermsPage() {
 
           <section className="bg-[#0A101E] border border-slate-800 rounded-2xl p-6 md:p-8 space-y-3">
             <span className="text-xs font-mono text-amber-400 font-bold">02</span>
-            <h2 className="text-xl font-bold text-white font-serif">Business Pulse ($99/Month) &amp; Optional Flat-Fee Implementation</h2>
+            <h2 className="text-xl font-bold text-white font-serif">Business Pulse ($99/Month), BaraTrust Bridge &amp; Optional Flat-Fee Projects</h2>
             <p>
               Business Pulse ($99/month) includes one written human-researched Monthly Business Pulse report each month across Protect, Improve, Grow, and Save, plus brief personal heads-ups in between if we spot something time-sensitive. Members may implement any recommendation in-house at no extra cost, and may cancel anytime prior to the next monthly billing cycle.
             </p>
             <p>
-              Hands-on implementation services (such as websites, online stores, multi-platform menu or listing updates, video or ad production, event/booth applications, supplier quote outreach, SOPs, workflows, or broader managed support) are not included in the $99/month subscription and are always quoted upfront as a separate flat-fee scope approved in writing before work begins. Referral or partner compensation never drives our recommendations and is disclosed when relevant.
+              Hands-on implementation services — including custom research, website development and improvement, database/CRM and business process automation, and BaraTrust Bridge interactive promotional campaigns (starting at $499) — are not included in the $99/month subscription. Purchasing Business Pulse is not required to commission individual research, implementation, or BaraTrust Bridge campaigns. Merchant-funded rewards, advertising, specialized integrations, and third-party costs may be additional; in all cases, your complete scope and pricing are agreed upon in writing before work begins. Referral or partner compensation never drives our recommendations and is disclosed when relevant.
             </p>
           </section>
 
@@ -95,12 +95,58 @@ export default function TermsPage() {
             </ul>
           </section>
 
-          <section className="bg-[#0A101E] border border-slate-800 rounded-2xl p-6 md:p-8 space-y-3">
+          <section className="bg-[#0A101E] border border-slate-800 rounded-2xl p-6 md:p-8 space-y-4">
             <span className="text-xs font-mono text-amber-400 font-bold">04</span>
             <h2 id="privacy" className="text-xl font-bold text-white font-serif scroll-mt-28">Privacy &amp; Respect for Your Information</h2>
-            <p>
-              Information you submit through our customer contact form, the Reality Check intake form, or the optional owner questionnaire is used solely to review your inquiry or business context and communicate with you personally. We do not sell, rent, or trade your contact details, research questions, or operational notes to third parties. Please avoid submitting passwords, Social Security numbers, or payment card numbers in general inquiry messages.
-            </p>
+
+            <div className="space-y-2">
+              <h3 className="text-base font-bold text-white">Voluntary Consultation Inquiries &amp; Website Forms</h3>
+              <p>
+                Information you voluntarily submit through our contact form (name, email address, optional business name and website, service category, and message), the optional Reality Check &ldquo;Discuss My Results&rdquo; follow-up, or the optional owner questionnaire is stored in our application database (Neon PostgreSQL) and used so Todd and Noelah can review your request and follow up personally. We do not sell, rent, or trade your submitted contact details or operational notes to third-party marketers. Please avoid submitting passwords, Social Security numbers, or payment card numbers in general inquiry messages.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-base font-bold text-white">Fictional Public BaraTrust Bridge Demonstration (/bridge/demo)</h3>
+              <p>
+                The public BaraTrust Bridge demonstration (<em>Lantern Lane Arcade &amp; Kitchen — The Wednesday Mystery</em>) is a self-contained fictional showcase. It does not request personal information, login credentials, payment details, or real loyalty enrollment, and it does not write personal demo inputs to a database. Standard web hosting logs and the non-personal website analytics described below still apply when browsing public pages, including <code>/bridge</code> and <code>/bridge/demo</code>.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-base font-bold text-white">Future Live Merchant Campaigns</h3>
+              <p>
+                When a business commissions a live BaraTrust Bridge campaign, any customer-facing data collection, optional loyalty opt-in, redemption verification, retention practices, and privacy or promotional disclosures are scoped and documented separately for that merchant&apos;s specific campaign before launch.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-base font-bold text-white">Website Analytics, Cookies, Browser Storage &amp; Abuse Protection</h3>
+              <ul className="list-disc pl-5 space-y-1.5 text-slate-300">
+                <li>
+                  <strong className="text-slate-100">Google Analytics 4:</strong> Public website pages load Google Analytics 4 (measurement ID <code>G-YWB4NTYLR8</code>) to understand aggregate page traffic and site usage, which may set analytics cookies according to Google&apos;s practices.
+                </li>
+                <li>
+                  <strong className="text-slate-100">Non-Personal Event Counters:</strong> Certain public actions (such as Free Website Check runs, sample report views, booking or checkout link clicks, and on live production hosts, BaraTrust Bridge page and demo interaction milestones) record aggregate event names and page-surface labels only — personal fields such as email, name, phone, or business URLs are excluded.
+                </li>
+                <li>
+                  <strong className="text-slate-100">Browser Storage &amp; Functional Cookies:</strong> We store your Day/Night preference in browser <code>localStorage</code> (<code>baratrust-theme</code>) and temporarily remember your recent Free Website Check token in <code>sessionStorage</code> (<code>baratrust_last_scan_token</code>). If you voluntarily submit a Reality Check follow-up request, a signed <code>HttpOnly</code> cookie (<code>bt_rc_claim</code>, up to 30 days) lets your browser access the optional owner questionnaire for that scan. Client or operator sign-in routes use Clerk authentication cookies.
+                </li>
+                <li>
+                  <strong className="text-slate-100">Rate Limiting:</strong> Public submission endpoints enforce abuse rate limits using salted HMAC-SHA256 hashed buckets rather than storing raw visitor IP addresses in the rate-limit table.
+                </li>
+              </ul>
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-base font-bold text-white">Operational Service Providers &amp; Record Requests</h3>
+              <p>
+                To run this website and respond to requests, BaraTrust relies on third-party infrastructure and service providers including Vercel (website hosting and standard server logs), Neon (PostgreSQL database), Stripe (Business Pulse subscription checkout and billing — BaraTrust does not store payment card numbers), Google Calendar (optional external 15-minute call scheduling), Clerk (account authentication for portal routes), Google Analytics (site traffic measurement), and configured email delivery providers (SMTP / Resend) for internal alerts and requested follow-ups.
+              </p>
+              <p>
+                BaraTrust does not currently run automated deletion schedules for stored consultation inquiries or business records. If you would like to update or request removal of an inquiry you submitted, please email <EmailLink />.
+              </p>
+            </div>
           </section>
 
           <section className="bg-[#0A101E] border border-slate-800 rounded-2xl p-6 md:p-8 space-y-3">

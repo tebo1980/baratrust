@@ -67,7 +67,12 @@ export async function POST(req: Request) {
       const approved = await approveCampaignReport(
         adapter,
         session.bridgeUserId,
-        String(body.reportId || '')
+        String(body.reportId || ''),
+        {
+          approvedAt: resolveBridgeServerClock(req),
+          reviewerDisplayName:
+            typeof body.reviewerDisplayName === 'string' ? body.reviewerDisplayName : undefined,
+        }
       );
       return NextResponse.json({ ok: true, report: approved });
     }

@@ -201,6 +201,8 @@ export default function OperatorConsoleClient({
   const [repExecNote, setRepExecNote] = useState('');
   const [repRecNote, setRepRecNote] = useState('');
   const [repQuestionsNote, setRepQuestionsNote] = useState('');
+  const [repReviewerDisplayName, setRepReviewerDisplayName] = useState('');
+  const [pdfExportErr, setPdfExportErr] = useState<{ reportId: string; message: string; guidance?: string } | null>(null);
 
   // Internal Delivery Time Log Form
   const [logCampaignId, setLogCampaignId] = useState('');
@@ -467,7 +469,11 @@ export default function OperatorConsoleClient({
     const res = await fetch('/api/bridge/operator/reports', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'approve', reportId }),
+      body: JSON.stringify({
+        action: 'approve',
+        reportId,
+        ...(repReviewerDisplayName.trim() ? { reviewerDisplayName: repReviewerDisplayName.trim() } : {}),
+      }),
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -477,6 +483,38 @@ export default function OperatorConsoleClient({
     setNotice(`Approved immutable report snapshot v${json.report.versionNumber}.`);
     setEditingReportId(null);
     await loadOverview();
+  };
+
+  const handleExportPdf = async (reportId: string, campaignName: string, versionNumber: number) => {
+    setPdfExportErr(null);
+    try {
+      const res = await fetch(`/api/bridge/reports/${reportId}/pdf?format=pdf`, { cache: 'no-store' });
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/pdf')) {
+        const err = await res.json().catch(() => ({}));
+        setPdfExportErr({
+          reportId,
+          message: err.error || `PDF export failed (${res.status}).`,
+          guidance: err.guidance || 'Approved snapshot remains intact. Retry PDF export when renderer is available.',
+        });
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `baratrust-${campaignName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-v${versionNumber}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setPdfExportErr({
+        reportId,
+        message: 'Network interruption while exporting PDF.',
+        guidance: 'Approved snapshot remains intact. Please retry PDF export.',
+      });
+    }
   };
 
   const handleLogDeliveryTime = async (e: React.FormEvent) => {
@@ -1339,6 +1377,15 @@ export default function OperatorConsoleClient({
                         className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                       />
                     </label>
+                    <label className="block text-xs font-semibold sm:col-span-2">
+                      <span className={muted}>Customer-Facing Reviewer Display Name (Optional)</span>
+                      <input
+                        placeholder="Defaults to account display name (or Fictional Sample Reviewer on sample data)…"
+                        value={repReviewerDisplayName}
+                        onChange={(e) => setRepReviewerDisplayName(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                      />
+                    </label>
                   </div>
 
                   <div className="flex flex-wrap gap-2">
@@ -1364,6 +1411,12 @@ export default function OperatorConsoleClient({
 
                 <section className={`rounded-2xl border p-5 ${cardBg}`}>
                   <h3 className="text-base font-bold">Report Version History</h3>
+                  {pdfExportErr && (
+                    <div role="alert" className="mt-3 rounded-xl border border-red-300 bg-red-50 p-3.5 text-xs text-red-900">
+                      <p className="font-bold">{pdfExportErr.message}</p>
+                      {pdfExportErr.guidance && <p className="mt-1">{pdfExportErr.guidance}</p>}
+                    </div>
+                  )}
                   <div className="mt-3 space-y-2.5">
                     {data.reports.map((rp) => (
                       <div
@@ -1400,12 +1453,13 @@ export default function OperatorConsoleClient({
                           >
                             HTML Preview
                           </a>
-                          <a
-                            href={`/api/bridge/reports/${rp.id}/pdf?format=pdf`}
+                          <button
+                            type="button"
+                            onClick={() => handleExportPdf(rp.id, rp.campaignName, rp.versionNumber)}
                             className="rounded-lg bg-[#143B2E] px-3 py-1.5 font-bold text-white"
                           >
                             Export PDF
-                          </a>
+                          </button>
                         </div>
                       </div>
                     ))}

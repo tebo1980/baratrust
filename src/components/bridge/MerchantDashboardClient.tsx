@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { formatMoneyCents } from '@/lib/bridge/financials';
+import { formatLoyaltyModeLabel } from '@/lib/bridge/intelligence';
 import type { MerchantDashboardAnalyticsPayload } from '@/lib/bridge/analytics-ledger';
 
 interface Props {
@@ -101,6 +102,39 @@ export default function MerchantDashboardClient({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [pulseJsonPreview, setPulseJsonPreview] = useState<string | null>(null);
+  const [pdfExportError, setPdfExportError] = useState<{ reportId: string; message: string; guidance?: string } | null>(null);
+
+  const handleDownloadPdf = async (reportId: string, campaignName: string, versionNumber: number) => {
+    setPdfExportError(null);
+    try {
+      const res = await fetch(`/api/bridge/reports/${reportId}/pdf?format=pdf`, { cache: 'no-store' });
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/pdf')) {
+        const err = await res.json().catch(() => ({}));
+        setPdfExportError({
+          reportId,
+          message: err.error || `PDF export failed (${res.status}).`,
+          guidance: err.guidance || 'The approved report snapshot remains intact. Please retry or use HTML Preview.',
+        });
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `baratrust-${campaignName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-v${versionNumber}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setPdfExportError({
+        reportId,
+        message: 'Network interruption while downloading the PDF report.',
+        guidance: 'The approved report snapshot remains intact. Please retry PDF export.',
+      });
+    }
+  };
 
   // New staff form (Owner-only)
   const [newStaffName, setNewStaffName] = useState('');
@@ -627,9 +661,9 @@ export default function MerchantDashboardClient({
                   <KpiCard
                     cardBg={cardBg}
                     mutedText={mutedText}
-                    label="Associated visit revenue?"
+                    label="Sales during redemptions?"
                     value={formatMoneyCents(rec.associatedTransactionRevenueCents)}
-                    sub={`Net paid (Pre-discount ${formatMoneyCents(rec.preDiscountSubtotalCents)} − ${formatMoneyCents(rec.customerBillDiscountsCents)} discounts)`}
+                    sub={`Net paid (Subtotals ${formatMoneyCents(rec.preDiscountSubtotalCents)} − ${formatMoneyCents(rec.customerBillDiscountsCents)} bill discounts)`}
                     badge="VERIFIED"
                   />
                   <KpiCard
@@ -637,7 +671,7 @@ export default function MerchantDashboardClient({
                     mutedText={mutedText}
                     label="What did it cost?"
                     value={formatMoneyCents(active.totalCampaignCostCents)}
-                    sub={`COGS ${formatMoneyCents(active.assumptions.physicalFulfillmentCostCents)} + Fee ${formatMoneyCents(active.assumptions.campaignFeeCents)} + Extra ${formatMoneyCents(active.assumptions.additionalMerchantExpensesCents)}`}
+                    sub={`Fulfillment ${formatMoneyCents(active.assumptions.physicalFulfillmentCostCents)} + Fee ${formatMoneyCents(active.assumptions.campaignFeeCents)} + Extra ${formatMoneyCents(active.assumptions.additionalMerchantExpensesCents)}`}
                     badge="COST"
                   />
                   <KpiCard
@@ -645,18 +679,28 @@ export default function MerchantDashboardClient({
                     mutedText={mutedText}
                     label="Est. additional business?"
                     value={formatMoneyCents(active.estimatedIncrementalRevenueCents)}
-                    sub={`Modeled at ${active.assumptions.incrementalityPercent}% assumed incrementality`}
+                    sub={`Modeled at ${active.assumptions.incrementalityPercent}% est. additional sales`}
                     badge="MODELED"
                   />
                   <KpiCard
                     cardBg={cardBg}
                     mutedText={mutedText}
                     label="Financially worthwhile?"
-                    value={formatMoneyCents(active.estimatedCampaignProfitCents)}
+                    value={
+                      !bi.sufficientEvidence
+                        ? 'Too Early'
+                        : active.structuralBreakEvenAnalysis
+                          ? `${formatMoneyCents(active.structuralBreakEvenAnalysis.modeledProfitAt100PctCents)} (100%)`
+                          : formatMoneyCents(active.estimatedCampaignProfitCents)
+                    }
                     sub={
-                      active.estimatedRoiPercent !== null
-                        ? `Est. ROI ${active.estimatedRoiPercent}% · Break-even ${active.breakEvenIncrementalityPercent ?? 'N/A'}%`
-                        : 'No costs / insufficient data'
+                      !bi.sufficientEvidence
+                        ? `${rec.completedTransactionCount} of ${bi.minimumRedemptionsForActionableReview} guideline visits · illustrative only`
+                        : active.structuralBreakEvenAnalysis
+                          ? `Cannot break even at current volume · 60% est: ${formatMoneyCents(active.estimatedCampaignProfitCents)}`
+                          : active.estimatedRoiPercent !== null
+                            ? `Est. ROI ${active.estimatedRoiPercent}% · Break-even ${active.breakEvenIncrementalityPercent ?? 'N/A'}%`
+                            : 'No costs / insufficient data'
                     }
                     badge="MODELED"
                   />
@@ -945,13 +989,13 @@ export default function MerchantDashboardClient({
                         Recorded Ledger Totals (Immutable Verified Records)
                       </h3>
                       <dl className="mt-3 space-y-2 text-xs">
-                        <LedgerRow label="Pre-discount transaction subtotals" val={formatMoneyCents(rec.preDiscountSubtotalCents)} />
+                        <LedgerRow label="Pre-discount order subtotals" val={formatMoneyCents(rec.preDiscountSubtotalCents)} />
                         <LedgerRow label="Customer bill discounts (shown separately — never double-counted)" val={`-${formatMoneyCents(rec.customerBillDiscountsCents)}`} />
-                        <LedgerRow label="Actual net amount paid (Associated Revenue)" val={formatMoneyCents(rec.actualNetPaidCents)} bold />
-                        <LedgerRow label="Physical reward fulfillment COGS (completed visits)" val={formatMoneyCents(rec.completedPhysicalFulfillmentCostCents)} />
-                        <LedgerRow label="Unrecoverable physical COGS on refunded visits" val={formatMoneyCents(rec.refundedIncurredFulfillmentCostCents)} />
-                        <LedgerRow label="Voided recoverable COGS (excluded from cost)" val={formatMoneyCents(rec.voidedRecoveredFulfillmentCostCents)} />
-                        <LedgerRow label="Total recorded physical fulfillment cost" val={formatMoneyCents(rec.recordedPhysicalFulfillmentCostCents)} bold />
+                        <LedgerRow label="Sales recorded during reward redemptions (Net Paid)" val={formatMoneyCents(rec.actualNetPaidCents)} bold />
+                        <LedgerRow label="Reward fulfillment cost (completed visits)" val={formatMoneyCents(rec.completedPhysicalFulfillmentCostCents)} />
+                        <LedgerRow label="Unrecoverable reward fulfillment cost on refunded visits" val={formatMoneyCents(rec.refundedIncurredFulfillmentCostCents)} />
+                        <LedgerRow label="Voided recoverable item cost (excluded from cost)" val={formatMoneyCents(rec.voidedRecoveredFulfillmentCostCents)} />
+                        <LedgerRow label="Total recorded reward fulfillment cost" val={formatMoneyCents(rec.recordedPhysicalFulfillmentCostCents)} bold />
                       </dl>
                     </div>
 
@@ -960,16 +1004,52 @@ export default function MerchantDashboardClient({
                         Modeled Outcome ({active.scenarioLabel})
                       </h3>
                       <dl className="mt-3 space-y-2 text-xs">
-                        <LedgerRow label={`Estimated incremental revenue (${active.assumptions.incrementalityPercent}%)`} val={formatMoneyCents(active.estimatedIncrementalRevenueCents)} />
-                        <LedgerRow label={`Estimated incremental contribution (${active.assumptions.contributionMarginPercent}% margin)`} val={formatMoneyCents(active.estimatedIncrementalContributionCents)} />
-                        <LedgerRow label="Total modeled campaign cost (COGS + Fee + Extra)" val={formatMoneyCents(active.totalCampaignCostCents)} />
+                        <LedgerRow label={`Estimated additional sales (${active.assumptions.incrementalityPercent}% share)`} val={formatMoneyCents(active.estimatedIncrementalRevenueCents)} />
+                        <LedgerRow label={`Estimated gross contribution (${active.assumptions.contributionMarginPercent}% margin)`} val={formatMoneyCents(active.estimatedIncrementalContributionCents)} />
+                        <LedgerRow label="Total campaign expenses (Fulfillment + Fee + Extra)" val={formatMoneyCents(active.totalCampaignCostCents)} />
                         <LedgerRow label="Estimated campaign profit / loss (Modeled)" val={formatMoneyCents(active.estimatedCampaignProfitCents)} bold />
-                        <LedgerRow label="Estimated ROI (Modeled)" val={active.estimatedRoiPercent !== null ? `${active.estimatedRoiPercent}%` : 'N/A (zero costs)'} bold />
-                        <LedgerRow label="Break-even incremental revenue" val={formatMoneyCents(active.breakEvenIncrementalRevenueCents)} />
-                        <LedgerRow label="Break-even incrementality required" val={active.breakEvenIncrementalityPercent !== null ? `${active.breakEvenIncrementalityPercent}%` : 'N/A (zero revenue or margin)'} />
+                        <LedgerRow label="Estimated return (Modeled)" val={active.estimatedRoiPercent !== null ? `${active.estimatedRoiPercent}%` : 'N/A (zero costs)'} bold />
+                        <LedgerRow label="Break-even additional sales needed" val={formatMoneyCents(active.breakEvenIncrementalRevenueCents)} />
+                        <LedgerRow label="Break-even share of recorded sales" val={active.breakEvenIncrementalityPercent !== null ? `${active.breakEvenIncrementalityPercent}%` : 'N/A (zero sales or margin)'} />
                       </dl>
                     </div>
                   </div>
+
+                  {active.structuralBreakEvenAnalysis && (
+                    <div className="mt-4 rounded-xl border border-red-300 bg-red-50/90 p-4 text-xs text-red-950">
+                      <p className="font-bold text-sm text-red-900">
+                        Break-Even Exceeds 100% — Recorded Volume Cannot Break Even Under Current Costs
+                      </p>
+                      <p className="mt-1 leading-relaxed">
+                        Even if <strong>100%</strong> of the {formatMoneyCents(rec.actualNetPaidCents)} in recorded sales were brand-new business, {formatMoneyCents(rec.actualNetPaidCents)} × {active.assumptions.contributionMarginPercent}% margin equals{' '}
+                        <strong>{formatMoneyCents(active.structuralBreakEvenAnalysis.modeledContributionAt100PctCents)}</strong> in contribution minus{' '}
+                        <strong>{formatMoneyCents(active.totalCampaignCostCents)}</strong> in expenses — still a{' '}
+                        <strong>{formatMoneyCents(Math.abs(active.structuralBreakEvenAnalysis.modeledProfitAt100PctCents))}</strong> modeled loss.
+                      </p>
+                      <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                        <div className="rounded-lg border border-red-200 bg-white p-2.5">
+                          <p className="text-[10px] font-bold uppercase text-red-800">Extra Sales Needed</p>
+                          <p className="mt-0.5 font-extrabold text-slate-900">+{formatMoneyCents(active.structuralBreakEvenAnalysis.additionalQualifyingRevenueNeededAt100PctCents)}</p>
+                          <p className="text-[10px] text-slate-600">At 100% (+{formatMoneyCents(active.structuralBreakEvenAnalysis.additionalRevenueNeededAtBaseline60PctCents)} at 60%)</p>
+                        </div>
+                        <div className="rounded-lg border border-red-200 bg-white p-2.5">
+                          <p className="text-[10px] font-bold uppercase text-red-800">Visits Required</p>
+                          <p className="mt-0.5 font-extrabold text-slate-900">{active.structuralBreakEvenAnalysis.estimatedVisitsRequiredAt100Pct ?? 'N/A'} visits</p>
+                          <p className="text-[10px] text-slate-600">At 100% (~{active.structuralBreakEvenAnalysis.estimatedVisitsRequiredAtBaseline60Pct ?? 'N/A'} at 60%)</p>
+                        </div>
+                        <div className="rounded-lg border border-red-200 bg-white p-2.5">
+                          <p className="text-[10px] font-bold uppercase text-red-800">Avg. Order Needed</p>
+                          <p className="mt-0.5 font-extrabold text-slate-900">{formatMoneyCents(active.structuralBreakEvenAnalysis.requiredAvgTransactionAt100PctCents)}</p>
+                          <p className="text-[10px] text-slate-600">At current {rec.completedTransactionCount} visits (100%)</p>
+                        </div>
+                        <div className="rounded-lg border border-red-200 bg-white p-2.5">
+                          <p className="text-[10px] font-bold uppercase text-red-800">Max Sustainable Cost</p>
+                          <p className="mt-0.5 font-extrabold text-slate-900">{formatMoneyCents(active.structuralBreakEvenAnalysis.maxSustainableCampaignCostAt100PctCents)}</p>
+                          <p className="text-[10px] text-slate-600">At 100% ({formatMoneyCents(active.structuralBreakEvenAnalysis.maxSustainableCampaignCostAtBaseline60PctCents)} at 60%)</p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Scenario A / B / C Comparison Table */}
                   <div className="mt-5 overflow-x-auto">
@@ -1111,33 +1191,39 @@ export default function MerchantDashboardClient({
                 <div>
                   <h2 className="text-lg font-bold">Customer Loyalty &amp; Confirmed Repeat Business</h2>
                   <p className={`text-xs ${mutedText}`}>
-                    Configured mode: <strong>{dashboard.loyalty.loyaltyMode}</strong>. Declining optional loyalty never invalidates an earned reward.
+                    Configured mode: <strong>{formatLoyaltyModeLabel(dashboard.loyalty.loyaltyMode)}</strong>. Declining optional loyalty never invalidates an earned reward.
                   </p>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <div className={`rounded-xl border p-3.5 ${subCardBg}`}>
-                    <p className={`text-[11px] font-bold uppercase ${mutedText}`}>Invitations / Accepted</p>
+                    <p className={`text-[11px] font-bold uppercase ${mutedText}`}>Eligible Non-Member Sign-Up</p>
                     <p className="mt-1 text-lg font-extrabold">
-                      {dashboard.loyalty.invitations} / {dashboard.loyalty.accepted}
+                      {dashboard.loyalty.accepted} / {dashboard.loyalty.eligibleNonMembers}
                     </p>
                     <p className={`text-xs ${mutedText}`}>
-                      {dashboard.loyalty.conversionRatePercent !== null
-                        ? `${dashboard.loyalty.conversionRatePercent}% acceptance`
-                        : 'N/A'}
+                      {dashboard.loyalty.eligibleEnrollmentRatePercent !== null
+                        ? `${dashboard.loyalty.eligibleEnrollmentRatePercent}% of eligible non-members`
+                        : 'N/A (0 eligible non-members)'}
                     </p>
                   </div>
                   <div className={`rounded-xl border p-3.5 ${subCardBg}`}>
-                    <p className={`text-[11px] font-bold uppercase ${mutedText}`}>Declined / Existing</p>
+                    <p className={`text-[11px] font-bold uppercase ${mutedText}`}>Overall Invitation Conversion</p>
+                    <p className="mt-1 text-lg font-extrabold">
+                      {dashboard.loyalty.accepted} / {dashboard.loyalty.invitations}
+                    </p>
+                    <p className={`text-xs ${mutedText}`}>
+                      {dashboard.loyalty.overallInvitationConversionPercent !== null
+                        ? `${dashboard.loyalty.overallInvitationConversionPercent}% of all invitations`
+                        : 'N/A (0 invitations)'}
+                    </p>
+                  </div>
+                  <div className={`rounded-xl border p-3.5 ${subCardBg}`}>
+                    <p className={`text-[11px] font-bold uppercase ${mutedText}`}>Declined / Existing Members</p>
                     <p className="mt-1 text-lg font-extrabold">
                       {dashboard.loyalty.declined} / {dashboard.loyalty.existingMembers}
                     </p>
-                    <p className={`text-xs ${mutedText}`}>Rewards always preserved</p>
-                  </div>
-                  <div className={`rounded-xl border p-3.5 ${subCardBg}`}>
-                    <p className={`text-[11px] font-bold uppercase ${mutedText}`}>First-Time Enrollees</p>
-                    <p className="mt-1 text-lg font-extrabold">{dashboard.loyalty.firstTimeVisitorsEnrolled}</p>
-                    <p className={`text-xs ${mutedText}`}>Never counted as repeat visits</p>
+                    <p className={`text-xs ${mutedText}`}>Rewards preserved · {dashboard.loyalty.firstTimeVisitorsEnrolled} first-time enrollees</p>
                   </div>
                   <div className={`rounded-xl border p-3.5 ${subCardBg}`}>
                     <p className={`text-[11px] font-bold uppercase ${mutedText}`}>Confirmed Repeat Visits</p>
@@ -1145,7 +1231,7 @@ export default function MerchantDashboardClient({
                       {dashboard.loyalty.confirmedSubsequentVisitsCount}
                     </p>
                     <p className={`text-xs ${mutedText}`}>
-                      {formatMoneyCents(dashboard.loyalty.confirmedSubsequentVisitsRevenueCents)} repeat rev.
+                      {formatMoneyCents(dashboard.loyalty.confirmedSubsequentVisitsRevenueCents)} repeat sales
                     </p>
                   </div>
                 </div>
@@ -1276,6 +1362,13 @@ export default function MerchantDashboardClient({
                   </button>
                 </div>
 
+                {pdfExportError && (
+                  <div role="alert" className="rounded-xl border border-red-300 bg-red-50 p-4 text-xs text-red-900">
+                    <p className="font-bold">{pdfExportError.message}</p>
+                    {pdfExportError.guidance && <p className="mt-1">{pdfExportError.guidance}</p>}
+                  </div>
+                )}
+
                 {reports.length === 0 ? (
                   <p className={`rounded-xl border p-5 text-center text-xs ${subCardBg} ${mutedText}`}>
                     No approved campaign reports available for this filter yet.
@@ -1324,12 +1417,13 @@ export default function MerchantDashboardClient({
                           >
                             Preview HTML
                           </a>
-                          <a
-                            href={`/api/bridge/reports/${rp.id}/pdf?format=pdf`}
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadPdf(rp.id, rp.campaignName, rp.versionNumber)}
                             className="rounded-lg bg-[#143B2E] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#1C503F]"
                           >
                             Download PDF
-                          </a>
+                          </button>
                         </div>
                       </div>
                     ))}

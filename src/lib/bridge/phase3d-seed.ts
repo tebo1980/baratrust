@@ -938,7 +938,7 @@ export async function seedPhase3dAcceptanceScenarios(
       campaignId: IDS.campaigns.lanternWednesday,
       start: '2026-05-01T00:00:00-04:00',
       end: '2026-05-31T23:59:59-04:00',
-      note: 'Four-week Wednesday Mystery historical baseline achieved 40 verified dine-in visits and positive modeled ROI at 60% assumed incrementality.',
+      note: 'Four-week Wednesday Mystery historical baseline achieved 40 verified dine-in visits and positive modeled return assuming 60% genuinely additional sales.',
     },
     {
       merchantId: IDS.merchants.fairwayPines,
@@ -974,11 +974,17 @@ export async function seedPhase3dAcceptanceScenarios(
       campaignId: target.campaignId,
       reportingPeriodStartIso: target.start,
       reportingPeriodEndIso: target.end,
-      operatorCommentary: { executiveSummaryNote: target.note },
+      operatorCommentary: {
+        executiveSummaryNote: target.note,
+        preparedByDisplayName: 'BaraTrust Campaign Operations (Fictional Sample)',
+      },
       isFictionalTestData: true,
       now: new Date('2026-05-31T20:00:00-04:00'),
     });
-    const approved = await approveCampaignReport(adapter, adminId, draft.id);
+    const approved = await approveCampaignReport(adapter, adminId, draft.id, {
+      approvedAt: new Date('2026-06-02T14:30:00-04:00'),
+      reviewerDisplayName: 'BaraTrust Demo Review Team (Fictional Sample)',
+    });
     approvedSampleReportIds.push(approved.id);
   }
 

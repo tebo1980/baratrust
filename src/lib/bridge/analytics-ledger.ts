@@ -80,12 +80,55 @@ export interface LoyaltyDashboardSummary {
   accepted: number;
   declined: number;
   existingMembers: number;
+  /** Invited guests who were NOT already existing loyalty members (`invitations - existingMembers`). */
+  eligibleNonMembers: number;
+  /** Accepted / eligibleNonMembers * 100 (`null` when eligibleNonMembers === 0). */
+  eligibleEnrollmentRatePercent: number | null;
+  /** Accepted / invitations * 100 (`null` when invitations === 0). */
+  overallInvitationConversionPercent: number | null;
+  /** Backwards-compatible alias for `eligibleEnrollmentRatePercent`. */
   conversionRatePercent: number | null;
   firstTimeVisitorsEnrolled: number;
   returningVisitorsCount: number;
   confirmedSubsequentVisitsCount: number;
   confirmedSubsequentVisitsRevenueCents: number;
   identityLimitationNote: string;
+}
+
+/**
+ * Pure shared loyalty denominator calculator used across dashboard, BI, PDF reports,
+ * and Business Pulse exports.
+ */
+export function computeLoyaltyConversionMetrics(input: {
+  invitations: number;
+  accepted: number;
+  declined: number;
+  existingMembers: number;
+}): {
+  invitations: number;
+  eligibleNonMembers: number;
+  eligibleEnrollmentRatePercent: number | null;
+  overallInvitationConversionPercent: number | null;
+} {
+  const accepted = Math.max(0, Math.round(input.accepted));
+  const declined = Math.max(0, Math.round(input.declined));
+  const existingMembers = Math.max(0, Math.round(input.existingMembers));
+  const invitations = Math.max(
+    Math.max(0, Math.round(input.invitations)),
+    accepted + declined + existingMembers
+  );
+  const eligibleNonMembers = Math.max(0, invitations - existingMembers);
+  const eligibleEnrollmentRatePercent =
+    eligibleNonMembers > 0 ? round1((accepted / eligibleNonMembers) * 100) : null;
+  const overallInvitationConversionPercent =
+    invitations > 0 ? round1((accepted / invitations) * 100) : null;
+
+  return {
+    invitations,
+    eligibleNonMembers,
+    eligibleEnrollmentRatePercent,
+    overallInvitationConversionPercent,
+  };
 }
 
 export interface BusinessPulseHandoffExport {
@@ -127,7 +170,11 @@ export interface BusinessPulseHandoffExport {
     customerBillDiscountsCents: number;
     recordedPhysicalFulfillmentCostCents: number;
     confirmedSubsequentVisits: number;
+    loyaltyInvitations: number;
+    loyaltyEligibleNonMembers: number;
     loyaltyAccepted: number;
+    loyaltyEligibleEnrollmentRatePercent: number | null;
+    loyaltyOverallInvitationConversionPercent: number | null;
   };
   modeledBaselineScenarioB: {
     incrementalityPercent: number;
@@ -835,24 +882,25 @@ export async function loadMerchantDashboardAnalyticsTx(
       loyaltyExisting += 1;
     }
   }
-  // If invitations weren't logged as separate 'invited' rows, derive total invitations cleanly
-  const totalInvitations = Math.max(
-    loyaltyInvited,
-    loyaltyAccepted + loyaltyDeclined + loyaltyExisting
-  );
-  const nonExistingInvites = loyaltyAccepted + loyaltyDeclined;
-  const loyaltyConversionPct =
-    nonExistingInvites > 0 ? round1((loyaltyAccepted / nonExistingInvites) * 100) : null;
+  const loyaltyCalc = computeLoyaltyConversionMetrics({
+    invitations: loyaltyInvited,
+    accepted: loyaltyAccepted,
+    declined: loyaltyDeclined,
+    existingMembers: loyaltyExisting,
+  });
 
   const loyaltyMode = (primaryCamp?.loyalty_mode ?? 'none') as LoyaltyDashboardSummary['loyaltyMode'];
 
   const loyaltySummary: LoyaltyDashboardSummary = {
     loyaltyMode,
-    invitations: totalInvitations,
+    invitations: loyaltyCalc.invitations,
     accepted: loyaltyAccepted,
     declined: loyaltyDeclined,
     existingMembers: loyaltyExisting,
-    conversionRatePercent: loyaltyConversionPct,
+    eligibleNonMembers: loyaltyCalc.eligibleNonMembers,
+    eligibleEnrollmentRatePercent: loyaltyCalc.eligibleEnrollmentRatePercent,
+    overallInvitationConversionPercent: loyaltyCalc.overallInvitationConversionPercent,
+    conversionRatePercent: loyaltyCalc.eligibleEnrollmentRatePercent,
     firstTimeVisitorsEnrolled,
     returningVisitorsCount: financials.recorded.returningCustomerCount,
     confirmedSubsequentVisitsCount: financials.recorded.confirmedSubsequentVisitCount,
@@ -922,7 +970,10 @@ export async function loadMerchantDashboardAnalyticsTx(
         accepted: loyaltySummary.accepted,
         declined: loyaltySummary.declined,
         existingMembers: loyaltySummary.existingMembers,
-        conversionRatePercent: loyaltySummary.conversionRatePercent,
+        eligibleNonMembers: loyaltySummary.eligibleNonMembers,
+        eligibleEnrollmentRatePercent: loyaltySummary.eligibleEnrollmentRatePercent,
+        overallInvitationConversionPercent: loyaltySummary.overallInvitationConversionPercent,
+        conversionRatePercent: loyaltySummary.eligibleEnrollmentRatePercent,
       },
     },
     now
@@ -1086,7 +1137,12 @@ export function buildBusinessPulseHandoffExport(
       recordedPhysicalFulfillmentCostCents:
         dashboard.financials.recorded.recordedPhysicalFulfillmentCostCents,
       confirmedSubsequentVisits: dashboard.loyalty.confirmedSubsequentVisitsCount,
+      loyaltyInvitations: dashboard.loyalty.invitations,
+      loyaltyEligibleNonMembers: dashboard.loyalty.eligibleNonMembers,
       loyaltyAccepted: dashboard.loyalty.accepted,
+      loyaltyEligibleEnrollmentRatePercent: dashboard.loyalty.eligibleEnrollmentRatePercent,
+      loyaltyOverallInvitationConversionPercent:
+        dashboard.loyalty.overallInvitationConversionPercent,
     },
     modeledBaselineScenarioB: {
       incrementalityPercent: scenB.assumptions.incrementalityPercent,
@@ -1307,6 +1363,7 @@ export async function loadOperatorConsoleOverview(
       version_number: number;
       status: string;
       is_fictional_test_data: boolean;
+      operator_commentary_json: { reviewerDisplayName?: string } | null;
       approved_by_name: string | null;
       approved_at: Date | string | null;
       created_at: Date | string;
@@ -1314,6 +1371,7 @@ export async function loadOperatorConsoleOverview(
       `SELECT rp.id, rp.merchant_id, m.business_name AS merchant_name,
               rp.campaign_id, c.name AS campaign_name,
               rp.version_number, rp.status, rp.is_fictional_test_data,
+              rp.operator_commentary_json,
               u.display_name AS approved_by_name, rp.approved_at, rp.created_at
          FROM bridge_campaign_reports rp
          JOIN bridge_merchants m ON m.id = rp.merchant_id
@@ -1464,19 +1522,31 @@ export async function loadOperatorConsoleOverview(
         isActive: Boolean(s.is_active),
         revokedAtIso: s.revoked_at ? toIso(s.revoked_at) : null,
       })),
-      reports: reportsRes.rows.map((rp) => ({
-        id: rp.id,
-        merchantId: rp.merchant_id,
-        merchantName: rp.merchant_name,
-        campaignId: rp.campaign_id,
-        campaignName: rp.campaign_name,
-        versionNumber: Number(rp.version_number),
-        status: rp.status,
-        isFictionalTestData: Boolean(rp.is_fictional_test_data),
-        approvedByName: rp.approved_by_name,
-        approvedAtIso: rp.approved_at ? toIso(rp.approved_at) : null,
-        createdAtIso: toIso(rp.created_at),
-      })),
+      reports: reportsRes.rows.map((rp) => {
+        const isFictional = Boolean(rp.is_fictional_test_data);
+        const configured = rp.operator_commentary_json?.reviewerDisplayName?.trim();
+        const rawApprover = rp.approved_by_name?.trim() || null;
+        const cleanApprover =
+          configured ||
+          (rawApprover && /^baratrust local admin$/i.test(rawApprover)
+            ? isFictional
+              ? 'BaraTrust Demo Review Team (Fictional Sample)'
+              : 'BaraTrust Review Team'
+            : rawApprover);
+        return {
+          id: rp.id,
+          merchantId: rp.merchant_id,
+          merchantName: rp.merchant_name,
+          campaignId: rp.campaign_id,
+          campaignName: rp.campaign_name,
+          versionNumber: Number(rp.version_number),
+          status: rp.status,
+          isFictionalTestData: isFictional,
+          approvedByName: cleanApprover,
+          approvedAtIso: rp.approved_at ? toIso(rp.approved_at) : null,
+          createdAtIso: toIso(rp.created_at),
+        };
+      }),
       deliveryLogs: deliveryLogsRes.rows.map((dl) => ({
         id: dl.id,
         campaignId: dl.campaign_id,

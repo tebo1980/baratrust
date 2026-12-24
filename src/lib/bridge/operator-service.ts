@@ -981,6 +981,57 @@ export async function resolveRedemptionReviewFlag(
   });
 }
 
+/**
+ * Resolves a clean customer-facing reviewer display name.
+ * Replaces internal synthetic admin names (e.g., "BaraTrust Local Admin") with an explicit
+ * configurable display name without ever fabricating Todd's or Noelah's real approval on sample data.
+ */
+export function resolveCustomerFacingReviewerName(
+  rawDisplayName: string | null | undefined,
+  options: { isFictionalTestData: boolean; configuredDisplayName?: string | null }
+): string | null {
+  const configured = options.configuredDisplayName?.trim();
+  if (configured) return configured;
+  if (!rawDisplayName) return null;
+  const trimmed = rawDisplayName.trim();
+  if (!trimmed) return null;
+  if (
+    /^baratrust local admin$/i.test(trimmed) ||
+    /^local admin$/i.test(trimmed) ||
+    /local test/i.test(trimmed)
+  ) {
+    return options.isFictionalTestData
+      ? 'BaraTrust Demo Review Team (Fictional Sample)'
+      : 'BaraTrust Review Team';
+  }
+  return trimmed;
+}
+
+export async function recordReportPdfExportFailureAudit(
+  adapter: BridgeTransactionAdapter,
+  params: {
+    merchantId: string;
+    actorUserId: string;
+    reportId: string;
+    versionNumber: number;
+    errorCode: string;
+  }
+): Promise<void> {
+  await withBridgeTransaction(adapter, async (tx) => {
+    await appendBridgeAuditEventTx(tx, {
+      merchantId: params.merchantId,
+      actorUserId: params.actorUserId,
+      eventType: 'report_pdf_export_failed',
+      entityType: 'bridge_campaign_report',
+      entityId: params.reportId,
+      metadata: {
+        versionNumber: params.versionNumber,
+        errorCode: params.errorCode,
+      },
+    });
+  });
+}
+
 // =============================================================================
 // HUMAN-REVIEWED MERCHANT REPORTS — DRAFT, EDIT, APPROVE IMMUTABLE SNAPSHOT
 // =============================================================================
@@ -1031,6 +1082,12 @@ export async function createCampaignReportDraft(
       customRecommendationsNote: params.operatorCommentary?.customRecommendationsNote ?? '',
       merchantQuestionsNote: params.operatorCommentary?.merchantQuestionsNote ?? '',
       limitationsDisclosure: params.operatorCommentary?.limitationsDisclosure ?? '',
+      ...(params.operatorCommentary?.preparedByDisplayName
+        ? { preparedByDisplayName: params.operatorCommentary.preparedByDisplayName }
+        : {}),
+      ...(params.operatorCommentary?.reviewerDisplayName
+        ? { reviewerDisplayName: params.operatorCommentary.reviewerDisplayName }
+        : {}),
     };
 
     const insRes = await tx.query<{ id: string; created_at: Date | string; updated_at: Date | string }>(
@@ -1038,13 +1095,13 @@ export async function createCampaignReportDraft(
          merchant_id, campaign_id, version_number, status,
          reporting_period_start, reporting_period_end,
          assumptions_json, frozen_snapshot_json, bi_assessment_json, operator_commentary_json,
-         is_fictional_test_data, created_by_user_id
+         is_fictional_test_data, created_by_user_id, created_at, updated_at
        )
        VALUES (
          $1, $2, $3, 'draft',
          $4::timestamptz, $5::timestamptz,
          $6::jsonb, $7::jsonb, $8::jsonb, $9::jsonb,
-         $10, $11
+         $10, $11, $12::timestamptz, $12::timestamptz
        )
        RETURNING id, created_at, updated_at`,
       [
@@ -1059,6 +1116,7 @@ export async function createCampaignReportDraft(
         JSON.stringify(commentary),
         params.isFictionalTestData ?? true,
         actorUserId,
+        now.toISOString(),
       ]
     );
 
@@ -1076,6 +1134,13 @@ export async function createCampaignReportDraft(
       metadata: { campaignId: params.campaignId, versionNumber },
     });
 
+    const isFictional = params.isFictionalTestData ?? true;
+    const preparedByName =
+      resolveCustomerFacingReviewerName(actorRes.rows[0]?.display_name ?? 'BaraTrust Operations Team', {
+        isFictionalTestData: isFictional,
+        configuredDisplayName: commentary.preparedByDisplayName,
+      }) ?? 'BaraTrust Operations Team';
+
     return {
       id: insRes.rows[0].id,
       merchantId: params.merchantId,
@@ -1084,8 +1149,8 @@ export async function createCampaignReportDraft(
       status: 'draft',
       reportingPeriodStartIso: periodStart,
       reportingPeriodEndIso: periodEnd,
-      isFictionalTestData: params.isFictionalTestData ?? true,
-      createdByName: actorRes.rows[0]?.display_name ?? 'BaraTrust Operator',
+      isFictionalTestData: isFictional,
+      createdByName: preparedByName,
       approvedByName: null,
       approvedAtIso: null,
       createdAtIso: new Date(insRes.rows[0].created_at).toISOString(),
@@ -1154,8 +1219,10 @@ export async function updateDraftReportCommentary(
 export async function approveCampaignReport(
   adapter: BridgeTransactionAdapter,
   actorUserId: string,
-  reportId: string
+  reportId: string,
+  options?: { approvedAt?: Date; reviewerDisplayName?: string }
 ): Promise<StoredBridgeCampaignReport> {
+  const approvedAt = options?.approvedAt ?? new Date();
   return withBridgeTransaction(adapter, async (tx) => {
     const repRes = await tx.query<{
       id: string;
@@ -1163,8 +1230,9 @@ export async function approveCampaignReport(
       campaign_id: string;
       version_number: number;
       status: string;
+      operator_commentary_json: OperatorReportCommentary;
     }>(
-      `SELECT id, merchant_id, campaign_id, version_number, status
+      `SELECT id, merchant_id, campaign_id, version_number, status, operator_commentary_json
          FROM bridge_campaign_reports
         WHERE id = $1
         FOR UPDATE`,
@@ -1179,19 +1247,32 @@ export async function approveCampaignReport(
     // Supersede any previously approved version for this campaign (preserving its immutable snapshot!)
     await tx.query(
       `UPDATE bridge_campaign_reports
-          SET status = 'superseded', updated_at = NOW()
+          SET status = 'superseded', updated_at = $3::timestamptz
         WHERE campaign_id = $1 AND status = 'approved' AND id <> $2`,
-      [rep.campaign_id, rep.id]
+      [rep.campaign_id, rep.id, approvedAt.toISOString()]
     );
+
+    const updatedCommentary: OperatorReportCommentary = {
+      ...(rep.operator_commentary_json ?? {
+        executiveSummaryNote: '',
+        customRecommendationsNote: '',
+        merchantQuestionsNote: '',
+        limitationsDisclosure: '',
+      }),
+      ...(options?.reviewerDisplayName?.trim()
+        ? { reviewerDisplayName: options.reviewerDisplayName.trim() }
+        : {}),
+    };
 
     await tx.query(
       `UPDATE bridge_campaign_reports
           SET status = 'approved',
               approved_by_user_id = $2,
-              approved_at = NOW(),
-              updated_at = NOW()
+              approved_at = $3::timestamptz,
+              operator_commentary_json = $4::jsonb,
+              updated_at = $3::timestamptz
         WHERE id = $1`,
-      [rep.id, actorUserId]
+      [rep.id, actorUserId, approvedAt.toISOString(), JSON.stringify(updatedCommentary)]
     );
 
     await appendBridgeAuditEventTx(tx, {
@@ -1248,6 +1329,14 @@ async function loadStoredReportByIdTx(
   const r = res.rows[0];
   if (!r) return null;
 
+  const isFictional = Boolean(r.is_fictional_test_data);
+  const commentary = r.operator_commentary_json ?? {
+    executiveSummaryNote: '',
+    customRecommendationsNote: '',
+    merchantQuestionsNote: '',
+    limitationsDisclosure: '',
+  };
+
   return {
     id: r.id,
     merchantId: r.merchant_id,
@@ -1256,15 +1345,22 @@ async function loadStoredReportByIdTx(
     status: r.status,
     reportingPeriodStartIso: new Date(r.reporting_period_start).toISOString(),
     reportingPeriodEndIso: new Date(r.reporting_period_end).toISOString(),
-    isFictionalTestData: Boolean(r.is_fictional_test_data),
-    createdByName: r.created_by_name,
-    approvedByName: r.approved_by_name,
+    isFictionalTestData: isFictional,
+    createdByName:
+      resolveCustomerFacingReviewerName(r.created_by_name, {
+        isFictionalTestData: isFictional,
+        configuredDisplayName: commentary.preparedByDisplayName,
+      }) ?? 'BaraTrust Operations Team',
+    approvedByName: resolveCustomerFacingReviewerName(r.approved_by_name, {
+      isFictionalTestData: isFictional,
+      configuredDisplayName: commentary.reviewerDisplayName,
+    }),
     approvedAtIso: r.approved_at ? new Date(r.approved_at).toISOString() : null,
     createdAtIso: new Date(r.created_at).toISOString(),
     updatedAtIso: new Date(r.updated_at).toISOString(),
     frozenSnapshot: r.frozen_snapshot_json,
     biAssessment: r.bi_assessment_json,
-    operatorCommentary: r.operator_commentary_json,
+    operatorCommentary: commentary,
   };
 }
 
@@ -1315,19 +1411,26 @@ export async function listCampaignReportsForMerchant(
         ORDER BY rp.created_at DESC`,
       [merchantId, options?.campaignId ?? null, options?.includeDrafts ?? false]
     );
-    return res.rows.map((r) => ({
-      id: r.id,
-      campaignId: r.campaign_id,
-      campaignName: r.campaign_name,
-      versionNumber: Number(r.version_number),
-      status: r.status,
-      reportingPeriodStartIso: new Date(r.reporting_period_start).toISOString(),
-      reportingPeriodEndIso: new Date(r.reporting_period_end).toISOString(),
-      isFictionalTestData: Boolean(r.is_fictional_test_data),
-      createdByName: r.created_by_name,
-      approvedByName: r.approved_by_name,
-      approvedAtIso: r.approved_at ? new Date(r.approved_at).toISOString() : null,
-      createdAtIso: new Date(r.created_at).toISOString(),
-    }));
+    return res.rows.map((r) => {
+      const isFictional = Boolean(r.is_fictional_test_data);
+      return {
+        id: r.id,
+        campaignId: r.campaign_id,
+        campaignName: r.campaign_name,
+        versionNumber: Number(r.version_number),
+        status: r.status,
+        reportingPeriodStartIso: new Date(r.reporting_period_start).toISOString(),
+        reportingPeriodEndIso: new Date(r.reporting_period_end).toISOString(),
+        isFictionalTestData: isFictional,
+        createdByName:
+          resolveCustomerFacingReviewerName(r.created_by_name, { isFictionalTestData: isFictional }) ??
+          'BaraTrust Operations Team',
+        approvedByName: resolveCustomerFacingReviewerName(r.approved_by_name, {
+          isFictionalTestData: isFictional,
+        }),
+        approvedAtIso: r.approved_at ? new Date(r.approved_at).toISOString() : null,
+        createdAtIso: new Date(r.created_at).toISOString(),
+      };
+    });
   });
 }

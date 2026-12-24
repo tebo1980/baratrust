@@ -15,6 +15,7 @@ import {
 } from '../src/lib/bridge/financials';
 import {
   buildBusinessPulseHandoffExport,
+  computeLoyaltyConversionMetrics,
   loadMerchantDashboardAnalytics,
   loadOperatorConsoleOverview,
 } from '../src/lib/bridge/analytics-ledger';
@@ -27,11 +28,14 @@ import {
   loadStoredCampaignReport,
   logOperatorDeliveryTime,
   manageMerchantStaffAccess,
+  recordReportPdfExportFailureAudit,
+  resolveCustomerFacingReviewerName,
   transitionCampaignLifecycle,
   updateDraftReportCommentary,
   updateMerchantRecord,
 } from '../src/lib/bridge/operator-service';
 import {
+  BridgePdfRenderError,
   generateMerchantReportPdfBuffer,
   renderMerchantReportHtml,
 } from '../src/lib/bridge/report-pdf';
@@ -514,19 +518,101 @@ test('Phase 3D Local PostgreSQL — Migration 0006, 3-Merchant 9-Scenario Accept
     assert.equal(repV1After?.status, 'superseded');
     assert.equal(repV1After?.frozenSnapshot.financials.activeModel.assumptions.incrementalityPercent, 60);
 
-    // Verify HTML & PDF generation (fallback pure PDF for fast unit tests + real HTML layout check)
+    // Verify HTML rendering, ZERO silent PDF degradation, and clean customer-facing language
     const html = renderMerchantReportHtml(approvedV2);
     assert.match(html, /HUMAN-REVIEWED &amp; APPROVED/);
-    assert.match(html, /FICTIONAL DEMONSTRATION &amp; TEST DATA/);
+    assert.match(html, /FICTIONAL SAMPLE REPORT/);
     assert.equal(html.includes('effectiveHourlyRealizationCents'), false);
 
-    const { pdfBuffer } = await generateMerchantReportPdfBuffer(approvedV2, { preferFallback: true });
-    assert.equal(pdfBuffer.subarray(0, 5).toString('utf8'), '%PDF-');
+    // Phase 3D.1 — Verify ZERO silent fallback when Chromium is unavailable or rendering fails
+    await assert.rejects(
+      () => generateMerchantReportPdfBuffer(approvedV2, { executablePathOverride: null }),
+      (err: unknown) => {
+        assert.ok(err instanceof BridgePdfRenderError);
+        assert.equal(err.code, 'CHROMIUM_UNAVAILABLE');
+        assert.equal(err.retryable, true);
+        return true;
+      }
+    );
+    await assert.rejects(
+      () => generateMerchantReportPdfBuffer(approvedV2, { simulateRenderFailure: 'intentional timeout' }),
+      (err: unknown) => {
+        assert.ok(err instanceof BridgePdfRenderError);
+        assert.equal(err.code, 'PDF_RENDER_FAILED');
+        assert.equal(err.retryable, true);
+        return true;
+      }
+    );
 
-    // Verify Business Pulse Handoff Export JSON & Operator Overview
+    // Export failure audit logging preserves the approved report snapshot intact for retry
+    await recordReportPdfExportFailureAudit(adapter, {
+      merchantId: IDS.merchants.lanternLane,
+      actorUserId: IDS.users.baratrustAdmin,
+      reportId: approvedV2.id,
+      versionNumber: approvedV2.versionNumber,
+      errorCode: 'CHROMIUM_UNAVAILABLE',
+    });
+    const stillIntactAfterFailure = await loadStoredCampaignReport(
+      adapter,
+      approvedV2.id,
+      IDS.merchants.lanternLane
+    );
+    assert.equal(stillIntactAfterFailure?.status, 'approved');
+    assert.equal(stillIntactAfterFailure?.versionNumber, 2);
+
+    // Verify ALL THREE seeded merchant HTML reports contain ZERO raw internal identifiers or generic Local Admin labels
+    const forbiddenCustomerTokens = [
+      'baratrust_assisted',
+      'existing_program',
+      'physicalCogs=',
+      'completedTx=',
+      'peakBucket',
+      'netPaid=',
+      'BaraTrust Local Admin',
+      'effectiveHourlyRealizationCents',
+    ];
+    for (const sampleRepId of seedRes.approvedSampleReportIds) {
+      const rep = await loadStoredCampaignReport(adapter, sampleRepId, null);
+      assert.ok(rep);
+      const renderedHtml = renderMerchantReportHtml(rep);
+      for (const badToken of forbiddenCustomerTokens) {
+        assert.equal(
+          renderedHtml.includes(badToken),
+          false,
+          `Customer-facing report ${sampleRepId} must NOT contain raw internal token "${badToken}"`
+        );
+      }
+    }
+
+    // Verify Lantern Lane loyalty both denominators & Fairway Pines >100% break-even in rendered HTML
+    const llSampleRep = await loadStoredCampaignReport(adapter, seedRes.approvedSampleReportIds[0], null);
+    assert.ok(llSampleRep);
+    const llHtml = renderMerchantReportHtml(llSampleRep);
+    assert.match(llHtml, /22 of 48/);
+    assert.match(llHtml, /45\.8%/);
+    assert.match(llHtml, /22 of 60/);
+    assert.match(llHtml, /36\.7%/);
+
+    const fpSampleRep = await loadStoredCampaignReport(adapter, seedRes.approvedSampleReportIds[1], null);
+    assert.ok(fpSampleRep);
+    const fpHtml = renderMerchantReportHtml(fpSampleRep);
+    assert.match(fpHtml, /\$364\.00/);
+    assert.match(fpHtml, /-\$305\.00|\$305\.00/);
+    assert.match(fpHtml, /Extra \$150\.00/);
+
+    const rgSampleRep = await loadStoredCampaignReport(adapter, seedRes.approvedSampleReportIds[2], null);
+    assert.ok(rgSampleRep);
+    const rgHtml = renderMerchantReportHtml(rgSampleRep);
+    assert.match(rgHtml, /Too Early/);
+    assert.match(rgHtml, /Illustrative Only/);
+
+    // Verify Business Pulse Handoff Export JSON & Operator Overview (including both loyalty conversion rates!)
     const pulseExport = buildBusinessPulseHandoffExport(llDash);
     assert.equal(pulseExport.schemaVersion, 'baratrust_pulse_handoff_v1');
     assert.equal(pulseExport.verifiedMetrics.associatedNetPaidRevenueCents, 172500);
+    assert.equal(pulseExport.verifiedMetrics.loyaltyEligibleNonMembers, 48);
+    assert.equal(pulseExport.verifiedMetrics.loyaltyEligibleEnrollmentRatePercent, 45.8);
+    assert.equal(pulseExport.verifiedMetrics.loyaltyOverallInvitationConversionPercent, 36.7);
 
     const overview = await loadOperatorConsoleOverview(adapter);
     assert.ok(overview.summary.totalMerchants >= 4);
@@ -541,4 +627,88 @@ test('Phase 3D Local PostgreSQL — Migration 0006, 3-Merchant 9-Scenario Accept
   } finally {
     await db.close();
   }
+});
+
+test('Phase 3D.1 Corrective Math — Loyalty Denominators (including Zero Eligible), Structural Break-Even > 100%, and Reviewer Display Names', () => {
+  // 1. Loyalty denominator reconciliation (Lantern Lane 60 / 22 / 26 / 12)
+  const llLoyalty = computeLoyaltyConversionMetrics({
+    invitations: 60,
+    accepted: 22,
+    declined: 26,
+    existingMembers: 12,
+  });
+  assert.equal(llLoyalty.invitations, 60);
+  assert.equal(llLoyalty.eligibleNonMembers, 48);
+  assert.equal(llLoyalty.eligibleEnrollmentRatePercent, 45.8);
+  assert.equal(llLoyalty.overallInvitationConversionPercent, 36.7);
+
+  // Zero eligible non-members (all 12 invited guests were existing members)
+  const allExisting = computeLoyaltyConversionMetrics({
+    invitations: 12,
+    accepted: 0,
+    declined: 0,
+    existingMembers: 12,
+  });
+  assert.equal(allExisting.eligibleNonMembers, 0);
+  assert.equal(allExisting.eligibleEnrollmentRatePercent, null);
+  assert.equal(allExisting.overallInvitationConversionPercent, 0);
+
+  // Zero invitations
+  const zeroInv = computeLoyaltyConversionMetrics({
+    invitations: 0,
+    accepted: 0,
+    declined: 0,
+    existingMembers: 0,
+  });
+  assert.equal(zeroInv.eligibleNonMembers, 0);
+  assert.equal(zeroInv.eligibleEnrollmentRatePercent, null);
+  assert.equal(zeroInv.overallInvitationConversionPercent, null);
+
+  // 2. Fairway Pines structural break-even > 100%: $560 * 65% = $364 contribution - $669 cost = -$305 loss
+  const fpTx = Array.from({ length: 10 }, (_, i) => ({
+    id: `fp-${i}`,
+    subtotalCents: 5600,
+    discountCents: 0,
+    netPaidCents: 5600,
+    physicalCogsCents: 200,
+    status: 'completed' as const,
+    partySize: 2,
+    customerType: i < 8 ? ('returning' as const) : ('new' as const),
+  }));
+  const fpFin = computeCampaignFinancialSummary({
+    transactions: fpTx,
+    reversals: [],
+    assumptions: {
+      incrementalityBps: 6000,
+      contributionMarginBps: 6500,
+      campaignFeeCents: 49900,
+      additionalMerchantExpensesCents: 15000,
+    },
+  });
+  assert.equal(fpFin.activeModel.totalCampaignCostCents, 66900);
+  assert.equal(fpFin.activeModel.breakEvenExceedsAssociatedRevenue, true);
+  assert.equal(fpFin.activeModel.breakEvenIncrementalityPercent, 183.79);
+  const s = fpFin.activeModel.structuralBreakEvenAnalysis;
+  assert.ok(s);
+  assert.equal(s.modeledContributionAt100PctCents, 36400); // $364.00
+  assert.equal(s.modeledProfitAt100PctCents, -30500); // -$305.00
+  assert.equal(s.additionalQualifyingRevenueNeededAt100PctCents, 46923); // $1,029.23 - $560.00
+  assert.equal(s.requiredAvgTransactionAt100PctCents, 10292); // $102.92
+  assert.equal(s.estimatedVisitsRequiredAt100Pct, 19);
+  assert.equal(s.estimatedVisitsRequiredAtBaseline60Pct, 31);
+  assert.equal(s.maxSustainableCampaignCostAt100PctCents, 36400);
+  assert.equal(s.maxSustainableCampaignCostAtBaseline60PctCents, 21840);
+
+  // 3. Reviewer display name mapping (never prints "BaraTrust Local Admin" or fabricates real owner names)
+  assert.equal(
+    resolveCustomerFacingReviewerName('BaraTrust Local Admin', { isFictionalTestData: true }),
+    'BaraTrust Demo Review Team (Fictional Sample)'
+  );
+  assert.equal(
+    resolveCustomerFacingReviewerName('BaraTrust Local Admin', {
+      isFictionalTestData: false,
+      configuredDisplayName: 'BaraTrust Campaign Review Desk',
+    }),
+    'BaraTrust Campaign Review Desk'
+  );
 });

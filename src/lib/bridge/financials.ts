@@ -82,6 +82,33 @@ export interface RecordedFinancialLedgerTotals {
   confirmedSubsequentVisitRevenueCents: number;
 }
 
+export interface StructuralBreakEvenAnalysis {
+  /** True because break-even requires > 100% of recorded net-paid sales under current cost/margin assumptions. */
+  cannotBreakEvenAtCurrentVolume: true;
+  /** Modeled contribution if 100% of recorded sales were genuinely additional: associatedRevenue * margin. */
+  modeledContributionAt100PctCents: number;
+  /** Modeled profit/loss at 100% incrementality: contributionAt100Pct - totalCampaignCost (always < 0). */
+  modeledProfitAt100PctCents: number;
+  /** Modeled ROI at 100% incrementality (null if totalCampaignCost === 0). */
+  modeledRoiAt100PctPercent: number | null;
+  /** Additional qualifying net-paid sales needed just to break even if 100% of sales were incremental. */
+  additionalQualifyingRevenueNeededAt100PctCents: number;
+  /** Total qualifying net-paid sales needed to break even at the 60% baseline incrementality assumption. */
+  requiredTotalRevenueAtBaseline60PctCents: number;
+  /** Additional qualifying sales needed above current recorded revenue at 60% incrementality. */
+  additionalRevenueNeededAtBaseline60PctCents: number;
+  /** Average net-paid purchase required per visit at current visit volume (100% incrementality ceiling). */
+  requiredAvgTransactionAt100PctCents: number | null;
+  /** Estimated total visits required at current average purchase size to break even at 100% incrementality. */
+  estimatedVisitsRequiredAt100Pct: number | null;
+  /** Estimated total visits required at current average purchase size to break even at 60% incrementality. */
+  estimatedVisitsRequiredAtBaseline60Pct: number | null;
+  /** Maximum total campaign cost sustainable at current recorded volume even at 100% incrementality. */
+  maxSustainableCampaignCostAt100PctCents: number;
+  /** Maximum total campaign cost sustainable at current recorded volume under 60% baseline incrementality. */
+  maxSustainableCampaignCostAtBaseline60PctCents: number;
+}
+
 export interface ModeledCampaignEconomics {
   scenarioKey: 'A_30' | 'B_60' | 'C_80' | 'CUSTOM';
   scenarioLabel: string;
@@ -110,6 +137,8 @@ export interface ModeledCampaignEconomics {
   breakEvenIncrementalityPercent: number | null;
   /** True when modeled break-even requires > 100% of associated revenue. */
   breakEvenExceedsAssociatedRevenue: boolean;
+  /** Populated whenever recorded transaction volume cannot break even even at 100% incrementality. */
+  structuralBreakEvenAnalysis: StructuralBreakEvenAnalysis | null;
   costPerRedemptionCents: number | null;
   estimatedCostPerIncrementalVisitCents: number | null;
   disclosures: string[];
@@ -349,6 +378,62 @@ export function evaluateModeledEconomics(
   const breakEvenExceedsAssociatedRevenue =
     breakEvenIncrementalityPercent !== null && breakEvenIncrementalityPercent > 100;
 
+  let structuralBreakEvenAnalysis: StructuralBreakEvenAnalysis | null = null;
+  if (
+    breakEvenExceedsAssociatedRevenue &&
+    breakEvenIncrementalRevenueCents !== null &&
+    contributionMarginBps > 0
+  ) {
+    const modeledContributionAt100PctCents = Math.round(
+      (associatedRevenueCents * contributionMarginBps) / 10000
+    );
+    const modeledProfitAt100PctCents =
+      modeledContributionAt100PctCents - totalCampaignCostCents;
+    const modeledRoiAt100PctPercent =
+      totalCampaignCostCents > 0
+        ? round2((modeledProfitAt100PctCents / totalCampaignCostCents) * 100)
+        : null;
+    const additionalQualifyingRevenueNeededAt100PctCents = Math.max(
+      0,
+      breakEvenIncrementalRevenueCents - associatedRevenueCents
+    );
+    const requiredTotalRevenueAtBaseline60PctCents = Math.round(
+      (breakEvenIncrementalRevenueCents * 10000) / 6000
+    );
+    const additionalRevenueNeededAtBaseline60PctCents = Math.max(
+      0,
+      requiredTotalRevenueAtBaseline60PctCents - associatedRevenueCents
+    );
+    const avgTx = recorded.averageQualifyingTransactionCents;
+    const requiredAvgTransactionAt100PctCents =
+      recorded.completedTransactionCount > 0
+        ? Math.round(breakEvenIncrementalRevenueCents / recorded.completedTransactionCount)
+        : null;
+    const estimatedVisitsRequiredAt100Pct =
+      avgTx && avgTx > 0 ? Math.ceil(breakEvenIncrementalRevenueCents / avgTx) : null;
+    const estimatedVisitsRequiredAtBaseline60Pct =
+      avgTx && avgTx > 0 ? Math.ceil(requiredTotalRevenueAtBaseline60PctCents / avgTx) : null;
+    const maxSustainableCampaignCostAt100PctCents = modeledContributionAt100PctCents;
+    const maxSustainableCampaignCostAtBaseline60PctCents = Math.round(
+      (associatedRevenueCents * 6000 * contributionMarginBps) / (10000 * 10000)
+    );
+
+    structuralBreakEvenAnalysis = {
+      cannotBreakEvenAtCurrentVolume: true,
+      modeledContributionAt100PctCents,
+      modeledProfitAt100PctCents,
+      modeledRoiAt100PctPercent,
+      additionalQualifyingRevenueNeededAt100PctCents,
+      requiredTotalRevenueAtBaseline60PctCents,
+      additionalRevenueNeededAtBaseline60PctCents,
+      requiredAvgTransactionAt100PctCents,
+      estimatedVisitsRequiredAt100Pct,
+      estimatedVisitsRequiredAtBaseline60Pct,
+      maxSustainableCampaignCostAt100PctCents,
+      maxSustainableCampaignCostAtBaseline60PctCents,
+    };
+  }
+
   const costPerRedemptionCents =
     recorded.completedTransactionCount > 0
       ? Math.round(totalCampaignCostCents / recorded.completedTransactionCount)
@@ -401,6 +486,7 @@ export function evaluateModeledEconomics(
     breakEvenIncrementalRevenueCents,
     breakEvenIncrementalityPercent,
     breakEvenExceedsAssociatedRevenue,
+    structuralBreakEvenAnalysis,
     costPerRedemptionCents,
     estimatedCostPerIncrementalVisitCents,
     disclosures,

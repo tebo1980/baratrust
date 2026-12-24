@@ -4,16 +4,23 @@ import {
 } from '@/lib/bridge/financials';
 
 /**
- * BaraTrust Bridge — Deterministic Business Intelligence Engine (Phase 3D)
+ * BaraTrust Bridge — Deterministic Business Intelligence Engine (Phase 3D.1)
  *
  * Operates strictly on verified campaign records and the shared financial engine.
- * ZERO paid AI APIs, ZERO external inference, ZERO manufactured recommendations.
+ * ZERO paid AI APIs, ZERO external inference, ZERO hardcoded merchant names, ZERO manufactured claims.
  *
- * Evidence Standards:
+ * Evidence & Language Standards (Phase 3D.1):
  * - Strictly separates Verified Campaign Observations from Commercial Assumptions & Modeled Estimates.
- * - Every finding explicitly cites its supporting data or marks itself as a testable hypothesis.
- * - Refuses to fabricate actionable optimization advice when insufficient evidence exists.
- * - Supports discontinuing an unsuccessful campaign as a first-class recommendation outcome.
+ * - Customer-facing titles and details use plain business English (no raw DB codes or debug tokens).
+ * - Machine-readable `supportingData` is preserved strictly for internal auditability and never printed
+ *   raw in merchant-facing PDF reports.
+ * - Loyalty conversion explicitly reports BOTH eligible non-member enrollment rate AND overall
+ *   invitation conversion rate.
+ * - When break-even exceeds 100% of recorded sales, explicitly calculates and explains the 100%
+ *   incrementality ceiling loss and concrete structural requirements (revenue, visits, average ticket,
+ *   or sustainable cost).
+ * - Minimum redemption threshold is a configurable internal review guideline (default 10), never
+ *   described as automatic statistical proof.
  */
 
 export type BiVerdict =
@@ -27,6 +34,7 @@ export interface BiFindingItem {
   id: string;
   title: string;
   detail: string;
+  /** Internal audit trace string — preserved in stored snapshots, NEVER printed raw in merchant PDFs. */
   supportingData: string;
   evidenceStatus: 'verified_observation' | 'modeled_estimate' | 'testable_hypothesis';
 }
@@ -46,7 +54,7 @@ export interface BiRewardBreakdownInput {
 }
 
 export interface BiTimingBucketInput {
-  label: string; // e.g., "Wed 5:00 PM – 6:59 PM" or "Early Window"
+  label: string;
   redemptionCount: number;
   netPaidCents: number;
 }
@@ -57,6 +65,13 @@ export interface BiLoyaltyInput {
   accepted: number;
   declined: number;
   existingMembers: number;
+  /** Count of invited guests who were NOT already existing loyalty members. */
+  eligibleNonMembers: number;
+  /** Accepted / eligibleNonMembers * 100 (null when eligibleNonMembers === 0). */
+  eligibleEnrollmentRatePercent: number | null;
+  /** Accepted / invitations * 100 (null when invitations === 0). */
+  overallInvitationConversionPercent: number | null;
+  /** Backwards-compatible alias for eligibleEnrollmentRatePercent. */
   conversionRatePercent: number | null;
 }
 
@@ -79,14 +94,18 @@ export interface BiCampaignAssessmentInput {
   rewards: readonly BiRewardBreakdownInput[];
   timingBuckets: readonly BiTimingBucketInput[];
   loyalty: BiLoyaltyInput;
+  /** Configurable internal review guideline for minimum verified redemptions (default 10). */
+  minRedemptionsReviewGuideline?: number;
 }
 
 export interface BiCampaignAssessment {
   generatedAtIso: string;
-  engineVersion: 'phase3d_deterministic_v1';
+  engineVersion: 'phase3d1_deterministic_v2';
   verdict: BiVerdict;
   verdictLabel: string;
   verdictSummary: string;
+  mostImportantFinding: string;
+  primaryRecommendation: string;
   sufficientEvidence: boolean;
   minimumRedemptionsForActionableReview: number;
   verifiedObservations: BiFindingItem[];
@@ -98,7 +117,62 @@ export interface BiCampaignAssessment {
   conditionsForModifyingOrDiscontinuing: string[];
 }
 
-const MIN_REDEMPTIONS_FOR_EVIDENCE = 5;
+export const DEFAULT_MIN_REDEMPTIONS_REVIEW_GUIDELINE = 10;
+
+export function formatBusinessObjectiveLabel(objective: string): string {
+  switch (objective) {
+    case 'increase_slow_period_traffic':
+      return 'Increase Slow-Period Traffic';
+    case 'encourage_first_time_visits':
+      return 'Encourage First-Time Visits';
+    case 'increase_repeat_visits':
+      return 'Increase Repeat Visits';
+    case 'increase_avg_transaction':
+      return 'Increase Average Purchase Size';
+    case 'promote_specific_products':
+      return 'Promote Featured Items or Services';
+    case 'encourage_loyalty_enrollment':
+      return 'Encourage Optional Loyalty Enrollment';
+    default:
+      return 'Generate Measurable In-Store Visits';
+  }
+}
+
+export function formatLoyaltyModeLabel(
+  mode: 'existing_program' | 'baratrust_assisted' | 'none' | string
+): string {
+  switch (mode) {
+    case 'baratrust_assisted':
+      return 'BaraTrust-Assisted Optional Loyalty';
+    case 'existing_program':
+      return 'Existing Merchant Loyalty Program';
+    case 'none':
+      return 'No Loyalty Invitation Enabled';
+    default:
+      return 'Optional Loyalty Program';
+  }
+}
+
+export function formatCampaignStatusLabel(status: string): string {
+  switch (status) {
+    case 'active':
+      return 'Active Campaign';
+    case 'paused':
+      return 'Paused Campaign';
+    case 'ended':
+      return 'Completed Campaign';
+    case 'draft':
+      return 'Draft (Not Published)';
+    case 'scheduled':
+      return 'Scheduled Campaign';
+    case 'archived':
+      return 'Archived Campaign';
+    case 'merchant_summary':
+      return 'Merchant-Wide Summary';
+    default:
+      return 'Campaign Summary';
+  }
+}
 
 function round1(val: number): number {
   return Math.round(val * 10) / 10;
@@ -114,11 +188,16 @@ export function generateDeterministicCampaignAssessment(
   const scenA = financials.scenarios.scenarioA;
   const scenB = financials.scenarios.scenarioB;
   const scenC = financials.scenarios.scenarioC;
+  const structural = active.structuralBreakEvenAnalysis;
 
+  const minGuideline = Math.max(
+    1,
+    Math.round(input.minRedemptionsReviewGuideline ?? DEFAULT_MIN_REDEMPTIONS_REVIEW_GUIDELINE)
+  );
   const completedCount = rec.completedTransactionCount;
   const redemptionRatePct =
     input.rewardsIssued > 0 ? round1((input.rewardsRedeemed / input.rewardsIssued) * 100) : null;
-  const sufficientEvidence = completedCount >= MIN_REDEMPTIONS_FOR_EVIDENCE;
+  const sufficientEvidence = completedCount >= minGuideline;
 
   const verifiedObservations: BiFindingItem[] = [];
   const commercialAssumptionsAndEstimates: BiFindingItem[] = [];
@@ -129,41 +208,46 @@ export function generateDeterministicCampaignAssessment(
   const conditionsForModifyingOrDiscontinuing: string[] = [];
 
   // ---------------------------------------------------------------------------
-  // 1. VERIFIED CAMPAIGN OBSERVATIONS (STRICTLY OBSERVED DB DATA — ZERO ESTIMATES)
+  // 1. VERIFIED CAMPAIGN OBSERVATIONS (PLAIN ENGLISH; AUDIT TRACE KEPT INTERNAL)
   // ---------------------------------------------------------------------------
   verifiedObservations.push({
     id: 'obs_funnel',
-    title: 'Observed participation and redemption volume',
+    title: 'Customer participation and verified visits',
     detail:
       input.rewardsIssued === 0
-        ? `Recorded ${input.viewsCount} campaign views and 0 issued rewards to date.`
-        : `Recorded ${input.viewsCount} campaign views, ${input.uniqueParticipants} estimated unique browser sessions, ${input.rewardsIssued} issued rewards, and ${input.rewardsRedeemed} verified redemptions (${redemptionRatePct ?? 0}% redemption rate).`,
-    supportingData: `views=${input.viewsCount}, sessions=${input.uniqueParticipants}, issued=${input.rewardsIssued}, redeemed=${input.rewardsRedeemed}`,
+        ? `Recorded ${input.viewsCount} campaign page views and 0 claimed rewards during this reporting period.`
+        : `Recorded ${input.viewsCount} campaign views across ${input.uniqueParticipants} estimated browser sessions, resulting in ${input.rewardsIssued} rewards claimed and ${input.rewardsRedeemed} verified in-store redemptions (${redemptionRatePct ?? 0}% of claimed rewards redeemed).`,
+    supportingData: `views=${input.viewsCount}; sessions=${input.uniqueParticipants}; issued=${input.rewardsIssued}; redeemed=${input.rewardsRedeemed}`,
     evidenceStatus: 'verified_observation',
   });
 
   if (completedCount === 0) {
     verifiedObservations.push({
       id: 'obs_zero_tx',
-      title: 'No completed qualifying transactions recorded',
-      detail: `Associated net-paid transaction revenue is $0.00 across 0 completed transactions (${rec.voidedTransactionCount} voided, ${rec.refundedTransactionCount} refunded).`,
-      supportingData: `completedTx=0, voided=${rec.voidedTransactionCount}, refunded=${rec.refundedTransactionCount}`,
+      title: 'No completed purchases recorded yet',
+      detail: `Sales recorded during reward redemptions totaled $0.00 across 0 completed visits (${rec.voidedTransactionCount} voided, ${rec.refundedTransactionCount} refunded).`,
+      supportingData: `completedTx=0; voided=${rec.voidedTransactionCount}; refunded=${rec.refundedTransactionCount}`,
       evidenceStatus: 'verified_observation',
     });
   } else {
     verifiedObservations.push({
       id: 'obs_revenue_and_discounts',
-      title: 'Verified qualifying checkout totals (strict net-paid accounting)',
-      detail: `${completedCount} completed qualifying visits generated ${formatMoneyCents(rec.preDiscountSubtotalCents)} in pre-discount subtotals, ${formatMoneyCents(rec.customerBillDiscountsCents)} in customer bill discounts, and ${formatMoneyCents(rec.actualNetPaidCents)} in actual net-paid revenue (average net transaction ${formatMoneyCents(rec.averageQualifyingTransactionCents)}).`,
-      supportingData: `completedTx=${completedCount}, preDiscount=${rec.preDiscountSubtotalCents}c, discounts=${rec.customerBillDiscountsCents}c, netPaid=${rec.actualNetPaidCents}c`,
+      title: 'Sales recorded during reward redemptions',
+      detail: `${completedCount} completed visits generated ${formatMoneyCents(rec.preDiscountSubtotalCents)} in pre-discount order totals, ${formatMoneyCents(rec.customerBillDiscountsCents)} in customer bill discounts, and ${formatMoneyCents(rec.actualNetPaidCents)} in net sales paid by customers (average net purchase of ${formatMoneyCents(rec.averageQualifyingTransactionCents)} per visit).`,
+      supportingData: `completedTx=${completedCount}; preDiscountCents=${rec.preDiscountSubtotalCents}; discountCents=${rec.customerBillDiscountsCents}; netPaidCents=${rec.actualNetPaidCents}`,
       evidenceStatus: 'verified_observation',
     });
 
+    const reversalNote =
+      rec.refundedTransactionCount > 0 || rec.voidedTransactionCount > 0
+        ? ` (${formatMoneyCents(rec.completedPhysicalFulfillmentCostCents)} on completed visits plus ${formatMoneyCents(rec.refundedIncurredFulfillmentCostCents)} in unrecoverable item cost on ${rec.refundedTransactionCount} refunded visit${rec.refundedTransactionCount === 1 ? '' : 's'}; ${rec.voidedTransactionCount} voided order${rec.voidedTransactionCount === 1 ? '' : 's'} had recovered item costs excluded)`
+        : ' (customer bill discounts are already subtracted from net sales and are never charged a second time as fulfillment cost)';
+
     verifiedObservations.push({
       id: 'obs_fulfillment_costs',
-      title: 'Recorded physical fulfillment costs and reversals',
-      detail: `Recorded physical reward fulfillment costs totaled ${formatMoneyCents(rec.recordedPhysicalFulfillmentCostCents)} (${formatMoneyCents(rec.completedPhysicalFulfillmentCostCents)} on completed visits + ${formatMoneyCents(rec.refundedIncurredFulfillmentCostCents)} unrecoverable COGS on ${rec.refundedTransactionCount} refunded visits; ${rec.voidedTransactionCount} recoverable voids excluded).`,
-      supportingData: `physicalCogs=${rec.recordedPhysicalFulfillmentCostCents}c, voids=${rec.voidedTransactionCount}, refunds=${rec.refundedTransactionCount}`,
+      title: 'Recorded reward fulfillment costs',
+      detail: `Actual physical reward fulfillment costs totaled ${formatMoneyCents(rec.recordedPhysicalFulfillmentCostCents)}${reversalNote}.`,
+      supportingData: `physicalFulfillmentCents=${rec.recordedPhysicalFulfillmentCostCents}; voids=${rec.voidedTransactionCount}; refunds=${rec.refundedTransactionCount}`,
       evidenceStatus: 'verified_observation',
     });
 
@@ -173,36 +257,48 @@ export function generateDeterministicCampaignAssessment(
 
     verifiedObservations.push({
       id: 'obs_customer_mix',
-      title: 'Observed customer classification and confirmed repeat visits',
-      detail: `Cashier-recorded visits included ${rec.newCustomerCount} new, ${rec.returningCustomerCount} returning (${formatMoneyCents(rec.returningCustomerRevenueCents)} net paid), and ${rec.unknownCustomerCount} unclassified visits. ${rec.confirmedSubsequentVisitCount} visits were explicitly linked to an earlier campaign visit (${formatMoneyCents(rec.confirmedSubsequentVisitRevenueCents)}).${returningSharePct !== null ? ` Returning guests represented ${returningSharePct}% of classified visits.` : ''}`,
-      supportingData: `new=${rec.newCustomerCount}, returning=${rec.returningCustomerCount}, unknown=${rec.unknownCustomerCount}, linkedSubsequent=${rec.confirmedSubsequentVisitCount}`,
+      title: 'New versus returning visitors and repeat visits',
+      detail: `Staff-recorded checkouts included ${rec.newCustomerCount} new visitors, ${rec.returningCustomerCount} returning customers (${formatMoneyCents(rec.returningCustomerRevenueCents)} in net sales), and ${rec.unknownCustomerCount} unclassified visits.${returningSharePct !== null ? ` Returning customers represented ${returningSharePct}% of classified visits.` : ''} ${rec.confirmedSubsequentVisitCount} visit${rec.confirmedSubsequentVisitCount === 1 ? '' : 's'} were directly linked to an earlier campaign visit (${formatMoneyCents(rec.confirmedSubsequentVisitRevenueCents)} in net sales).`,
+      supportingData: `new=${rec.newCustomerCount}; returning=${rec.returningCustomerCount}; unknown=${rec.unknownCustomerCount}; linkedSubsequent=${rec.confirmedSubsequentVisitCount}`,
       evidenceStatus: 'verified_observation',
     });
   }
 
   // Peak timing observation (only when redemptions exist)
-  if (timingBuckets.length > 0 && completedCount > 0) {
-    const sortedBuckets = [...timingBuckets].sort((a, b) => b.redemptionCount - a.redemptionCount);
-    const peak = sortedBuckets[0];
-    if (peak && peak.redemptionCount > 0) {
-      const peakShare = round1((peak.redemptionCount / completedCount) * 100);
-      verifiedObservations.push({
-        id: 'obs_timing',
-        title: 'Observed redemption timing concentration',
-        detail: `Highest redemption volume occurred during ${peak.label} with ${peak.redemptionCount} redemptions (${peakShare}% of completed visits, ${formatMoneyCents(peak.netPaidCents)} net paid).`,
-        supportingData: `peakBucket=${peak.label}, count=${peak.redemptionCount}, sharePct=${peakShare}%`,
-        evidenceStatus: 'verified_observation',
-      });
-    }
+  const sortedBuckets = [...timingBuckets].sort((a, b) => b.redemptionCount - a.redemptionCount);
+  const peakBucket = sortedBuckets[0];
+  const quietestBucket = sortedBuckets.length > 1 ? sortedBuckets[sortedBuckets.length - 1] : null;
+  const peakSharePct =
+    peakBucket && completedCount > 0
+      ? round1((peakBucket.redemptionCount / completedCount) * 100)
+      : null;
+
+  if (peakBucket && peakBucket.redemptionCount > 0 && peakSharePct !== null) {
+    verifiedObservations.push({
+      id: 'obs_timing',
+      title: 'Busiest redemption time window',
+      detail: `The highest redemption concentration occurred during ${peakBucket.label}, accounting for ${peakBucket.redemptionCount} of ${completedCount} verified visits (${peakSharePct}% of visits and ${formatMoneyCents(peakBucket.netPaidCents)} in net sales)${quietestBucket ? `, compared with ${quietestBucket.redemptionCount} visits during ${quietestBucket.label}` : ''}.`,
+      supportingData: `peakWindow=${peakBucket.label}; count=${peakBucket.redemptionCount}; sharePct=${peakSharePct}`,
+      evidenceStatus: 'verified_observation',
+    });
   }
 
-  // Loyalty observation
+  // Loyalty observation — explicitly distinguishes eligible non-member conversion vs total invitation conversion
   if (loyalty.loyaltyMode !== 'none' && loyalty.invitations > 0) {
+    const eligibleSummary =
+      loyalty.eligibleNonMembers > 0 && loyalty.eligibleEnrollmentRatePercent !== null
+        ? `${loyalty.accepted} of ${loyalty.eligibleNonMembers} eligible non-members enrolled (${loyalty.eligibleEnrollmentRatePercent}%)`
+        : '0 eligible non-members were available to enroll (all invited guests were already existing members)';
+    const overallSummary =
+      loyalty.overallInvitationConversionPercent !== null
+        ? `${loyalty.accepted} of ${loyalty.invitations} total invitations resulted in enrollment (${loyalty.overallInvitationConversionPercent}%)`
+        : 'overall invitation conversion is N/A';
+
     verifiedObservations.push({
       id: 'obs_loyalty',
-      title: 'Optional loyalty invitation outcomes',
-      detail: `Presented ${loyalty.invitations} optional loyalty invitations: ${loyalty.accepted} accepted (${loyalty.conversionRatePercent ?? 0}% acceptance rate), ${loyalty.declined} declined (rewards preserved), and ${loyalty.existingMembers} identified as existing members. First-time enrollments are tracked separately from returning-visitor counts.`,
-      supportingData: `mode=${loyalty.loyaltyMode}, invitations=${loyalty.invitations}, accepted=${loyalty.accepted}, declined=${loyalty.declined}, existing=${loyalty.existingMembers}`,
+      title: 'Optional loyalty invitation results',
+      detail: `Presented ${loyalty.invitations} optional loyalty invitations (${formatLoyaltyModeLabel(loyalty.loyaltyMode)}): ${eligibleSummary}, and ${overallSummary}. ${loyalty.declined} guests declined while keeping their earned reward, and ${loyalty.existingMembers} were already existing members. First-time sign-ups are never counted as returning visits.`,
+      supportingData: `mode=${loyalty.loyaltyMode}; invitations=${loyalty.invitations}; eligibleNonMembers=${loyalty.eligibleNonMembers}; accepted=${loyalty.accepted}; declined=${loyalty.declined}; existing=${loyalty.existingMembers}`,
       evidenceStatus: 'verified_observation',
     });
   }
@@ -211,225 +307,333 @@ export function generateDeterministicCampaignAssessment(
   if (input.rewardsIssued > 0 && input.remainingIssuanceCapacity === 0) {
     verifiedObservations.push({
       id: 'obs_exhausted',
-      title: 'Configured issuance capacity reached',
-      detail: `All configured reward inventory has been issued (${input.rewardsIssued} issued). ${input.outstandingEligibleRewards} previously issued rewards remain outstanding and eligible under the campaign stop policy.`,
-      supportingData: `remainingCapacity=0, outstandingEligible=${input.outstandingEligibleRewards}`,
+      title: 'Configured reward inventory fully claimed',
+      detail: `All ${input.rewardsIssued} configured rewards have been claimed. ${input.outstandingEligibleRewards} previously issued passes remain valid and redeemable under the campaign stop policy.`,
+      supportingData: `remainingCapacity=0; outstandingEligible=${input.outstandingEligibleRewards}`,
       evidenceStatus: 'verified_observation',
     });
   }
 
   // ---------------------------------------------------------------------------
-  // 2. COMMERCIAL ASSUMPTIONS & MODELED ESTIMATES (NEVER LABELED AS VERIFIED)
+  // 2. COMMERCIAL ASSUMPTIONS & MODELED ESTIMATES (PLAIN ENGLISH)
   // ---------------------------------------------------------------------------
+  const costBreakdownText =
+    active.assumptions.additionalMerchantExpensesCents > 0
+      ? `${formatMoneyCents(active.assumptions.physicalFulfillmentCostCents)} reward fulfillment cost + ${formatMoneyCents(active.assumptions.campaignFeeCents)} BaraTrust campaign fee + ${formatMoneyCents(active.assumptions.additionalMerchantExpensesCents)} additional merchant expenses`
+      : `${formatMoneyCents(active.assumptions.physicalFulfillmentCostCents)} reward fulfillment cost + ${formatMoneyCents(active.assumptions.campaignFeeCents)} BaraTrust campaign fee + $0.00 additional merchant expenses`;
+
   commercialAssumptionsAndEstimates.push({
     id: 'est_active_model',
-    title: `Active modeled profitability (${active.scenarioLabel})`,
-    detail: `Assuming ${active.assumptions.incrementalityPercent}% incrementality and ${active.assumptions.contributionMarginPercent}% contribution margin before rewards against ${formatMoneyCents(active.totalCampaignCostCents)} total modeled cost (${formatMoneyCents(active.assumptions.physicalFulfillmentCostCents)} physical fulfillment + ${formatMoneyCents(active.assumptions.campaignFeeCents)} campaign fee + ${formatMoneyCents(active.assumptions.additionalMerchantExpensesCents)} additional expenses), estimated incremental revenue is ${formatMoneyCents(active.estimatedIncrementalRevenueCents)}, estimated contribution is ${formatMoneyCents(active.estimatedIncrementalContributionCents)}, and estimated campaign profit is ${formatMoneyCents(active.estimatedCampaignProfitCents)}${active.estimatedRoiPercent !== null ? ` (${active.estimatedRoiPercent}% estimated ROI)` : ''}.`,
-    supportingData: `incrementality=${active.assumptions.incrementalityPercent}%, margin=${active.assumptions.contributionMarginPercent}%, totalCost=${active.totalCampaignCostCents}c, profit=${active.estimatedCampaignProfitCents}c`,
+    title: sufficientEvidence
+      ? `Baseline modeled financial outcome (${active.assumptions.incrementalityPercent}% estimated additional sales)`
+      : `Illustrative financial model (${active.assumptions.incrementalityPercent}% assumed additional sales — too early for ROI conclusions)`,
+    detail: `If ${active.assumptions.incrementalityPercent}% of the ${formatMoneyCents(rec.actualNetPaidCents)} in recorded sales were genuinely additional business and your profit margin before reward costs is ${active.assumptions.contributionMarginPercent}%, estimated additional sales would be ${formatMoneyCents(active.estimatedIncrementalRevenueCents)} and estimated gross contribution would be ${formatMoneyCents(active.estimatedIncrementalContributionCents)}. Against ${formatMoneyCents(active.totalCampaignCostCents)} in total campaign expenses (${costBreakdownText}), the modeled result is ${formatMoneyCents(active.estimatedCampaignProfitCents)}${active.estimatedRoiPercent !== null ? ` (${active.estimatedRoiPercent}% modeled return)` : ''}.`,
+    supportingData: `incrementalityPct=${active.assumptions.incrementalityPercent}; marginPct=${active.assumptions.contributionMarginPercent}; totalCostCents=${active.totalCampaignCostCents}; profitCents=${active.estimatedCampaignProfitCents}`,
     evidenceStatus: 'modeled_estimate',
   });
 
-  commercialAssumptionsAndEstimates.push({
-    id: 'est_scenario_sensitivity',
-    title: 'Profitability sensitivity across incrementality scenarios (A / B / C)',
-    detail: `Scenario A (30%): ${formatMoneyCents(scenA.estimatedCampaignProfitCents)} | Scenario B (60%): ${formatMoneyCents(scenB.estimatedCampaignProfitCents)} | Scenario C (80%): ${formatMoneyCents(scenC.estimatedCampaignProfitCents)}. ${active.breakEvenIncrementalityPercent !== null ? `Break-even requires approximately ${active.breakEvenIncrementalityPercent}% of associated net-paid revenue (${formatMoneyCents(active.breakEvenIncrementalRevenueCents)}) to be genuinely incremental.` : 'Break-even incrementality cannot be computed until qualifying net-paid transactions and a positive contribution margin are present.'}`,
-    supportingData: `scenA=${scenA.estimatedCampaignProfitCents}c, scenB=${scenB.estimatedCampaignProfitCents}c, scenC=${scenC.estimatedCampaignProfitCents}c, breakEvenPct=${active.breakEvenIncrementalityPercent ?? 'N/A'}`,
-    evidenceStatus: 'modeled_estimate',
-  });
+  if (structural) {
+    commercialAssumptionsAndEstimates.push({
+      id: 'est_structural_break_even',
+      title: 'Why current sales volume cannot break even under current costs',
+      detail: `Break-even requires ${formatMoneyCents(active.breakEvenIncrementalRevenueCents)} in genuinely additional sales (${active.breakEvenIncrementalityPercent}% of recorded sales), which exceeds 100% of recorded volume. Even if every single dollar of the ${formatMoneyCents(rec.actualNetPaidCents)} in recorded sales were brand-new business (100% additional), ${formatMoneyCents(rec.actualNetPaidCents)} × ${active.assumptions.contributionMarginPercent}% margin equals ${formatMoneyCents(structural.modeledContributionAt100PctCents)} in contribution minus ${formatMoneyCents(active.totalCampaignCostCents)} in campaign expenses — still a ${formatMoneyCents(Math.abs(structural.modeledProfitAt100PctCents))} modeled loss. Breaking even at 100% additional sales would require ${formatMoneyCents(structural.additionalQualifyingRevenueNeededAt100PctCents)} more in recorded sales (${structural.estimatedVisitsRequiredAt100Pct ?? 'more'} total visits at your current average ticket, or ${formatMoneyCents(structural.requiredAvgTransactionAt100PctCents)} average spend across ${completedCount} visits), or keeping total campaign costs at or below ${formatMoneyCents(structural.maxSustainableCampaignCostAt100PctCents)}.`,
+      supportingData: `breakEvenPct=${active.breakEvenIncrementalityPercent}; profitAt100PctCents=${structural.modeledProfitAt100PctCents}; addlRevNeeded100PctCents=${structural.additionalQualifyingRevenueNeededAt100PctCents}; maxCost100PctCents=${structural.maxSustainableCampaignCostAt100PctCents}`,
+      evidenceStatus: 'modeled_estimate',
+    });
+  } else {
+    commercialAssumptionsAndEstimates.push({
+      id: 'est_scenario_sensitivity',
+      title: 'How estimated profit changes across three scenarios (30% / 60% / 80% additional sales)',
+      detail: `Conservative (30% additional): ${formatMoneyCents(scenA.estimatedCampaignProfitCents)} | Baseline (60% additional): ${formatMoneyCents(scenB.estimatedCampaignProfitCents)} | Strong Lift (80% additional): ${formatMoneyCents(scenC.estimatedCampaignProfitCents)}. ${active.breakEvenIncrementalityPercent !== null ? `Breaking even requires approximately ${active.breakEvenIncrementalityPercent}% of recorded redemption sales (${formatMoneyCents(active.breakEvenIncrementalRevenueCents)}) to be genuinely additional business.` : 'Break-even share cannot be computed until completed purchases and a positive profit margin are entered.'}`,
+      supportingData: `scenACents=${scenA.estimatedCampaignProfitCents}; scenBCents=${scenB.estimatedCampaignProfitCents}; scenCCents=${scenC.estimatedCampaignProfitCents}; breakEvenPct=${active.breakEvenIncrementalityPercent ?? 'N/A'}`,
+      evidenceStatus: 'modeled_estimate',
+    });
+  }
 
   if (active.assumptions.additionalMerchantExpensesCents > 0) {
     commercialAssumptionsAndEstimates.push({
       id: 'est_extra_expenses',
-      title: 'Additional merchant operating/advertising expense impact',
-      detail: `Additional recorded merchant expenses of ${formatMoneyCents(active.assumptions.additionalMerchantExpensesCents)} increase the break-even revenue requirement and directly reduce modeled profitability.`,
-      supportingData: `additionalMerchantExpenses=${active.assumptions.additionalMerchantExpensesCents}c`,
+      title: 'Impact of additional merchant advertising and operating expenses',
+      detail: `Additional recorded merchant expenses of ${formatMoneyCents(active.assumptions.additionalMerchantExpensesCents)} raise the sales required to break even and directly reduce modeled profitability.`,
+      supportingData: `additionalExpensesCents=${active.assumptions.additionalMerchantExpensesCents}`,
       evidenceStatus: 'modeled_estimate',
     });
   }
 
   // ---------------------------------------------------------------------------
-  // 3. VERDICT & EVIDENCE-BACKED OPPORTUNITIES / HYPOTHESES
+  // 3. VERDICT, CONTEXTUAL OPPORTUNITIES & NEXT STEPS (ZERO HARDCODED NAMES)
   // ---------------------------------------------------------------------------
   let verdict: BiVerdict;
   let verdictLabel: string;
   let verdictSummary: string;
+  let mostImportantFinding: string;
+  let primaryRecommendation: string;
 
   if (!sufficientEvidence) {
     verdict = 'insufficient_evidence';
-    verdictLabel = 'Insufficient Evidence — Continue Observing Before Deciding';
-    verdictSummary = `Only ${completedCount} completed qualifying redemption${completedCount === 1 ? '' : 's'} have been recorded (minimum ${MIN_REDEMPTIONS_FOR_EVIDENCE} required for reliable commercial assessment). BaraTrust will not manufacture optimization recommendations without sufficient observed evidence.`;
+    verdictLabel = 'Too Early to Judge — Gather More Activity First';
+    verdictSummary = `Only ${completedCount} verified redemption${completedCount === 1 ? '' : 's'} have been recorded so far, which is below BaraTrust's internal review guideline of ${minGuideline} verified redemptions (a practical directional checkpoint, not a guarantee of statistical certainty). Modeled financial outcomes remain illustrative only until more customer activity is observed.`;
+    mostImportantFinding =
+      input.rewardsIssued > 0
+        ? `${input.rewardsIssued} customers claimed a reward, but only ${completedCount} have redeemed in store so far (${formatMoneyCents(rec.actualNetPaidCents)} in recorded sales). The immediate bottleneck appears to be distribution reach or in-store redemption follow-through, not proven offer economics.`
+        : `No rewards have been redeemed yet (${input.viewsCount} campaign views). Distribution visibility needs to be verified before evaluating commercial results.`;
+    primaryRecommendation = `Do not spend additional budget or redesign reward values yet. Verify signage visibility, staff reminders, and customer awareness, then reassess once the campaign reaches at least ${minGuideline} verified redemptions or completes 2–4 weeks of active promotion.`;
+
+    potentialOpportunities.push({
+      id: 'opp_distribution_reach',
+      title: 'Check campaign visibility, signage, and redemption friction before spending more',
+      detail: `With ${input.viewsCount} views, ${input.rewardsIssued} passes claimed, and ${completedCount} redemptions, low volume may reflect limited QR signage placement, infrequent social sharing, or hesitation at checkout rather than weak customer interest. Confirming awareness and front-counter familiarity is a zero-cost diagnostic first step.`,
+      supportingData: `views=${input.viewsCount}; issued=${input.rewardsIssued}; redeemed=${completedCount}`,
+      evidenceStatus: 'testable_hypothesis',
+    });
 
     questionsForMerchant.push(
-      'Where and how often was the campaign link or QR code shared with customers during this period?',
-      'Did staff encounter any friction verifying codes at the register or host stand?'
+      'Where are QR signs, table tents, or social links currently placed, and how many customers see them on an average day?',
+      'Have counter staff been reminding shoppers about the offer, or has anyone had trouble claiming or scanning a pass?',
+      'Are the eligible days, hours, or minimum purchase threshold creating unintentional friction for typical midweek shoppers?'
     );
     recommendedNextActions.push(
-      'Do not commit additional campaign budget or alter reward economics yet — gather at least 5–15 verified redemptions or verify distribution reach first.',
-      'Confirm that printed QR codes, social posts, and staff prompts are visibly active during the target promotional window.'
+      `Hold off on additional promotional spend or reward changes until distribution reach is confirmed and at least ${minGuideline} verified redemptions are recorded (reassessment checkpoint).`,
+      'Audit in-store QR signage placement at the entrance and register, share the campaign link on local social channels, and run a 2-minute refresher with counter staff.',
+      'Re-evaluate campaign performance after 2–4 active weeks of confirmed visibility to decide whether the offer resonates.'
     );
     conditionsForRepeating.push(
-      'Clear customer distribution volume and at least 10+ verified redemptions showing sustainable transaction averages.'
+      `Confirmed active distribution producing at least ${minGuideline}+ verified redemptions at a sustainable average purchase size.`
     );
     conditionsForModifyingOrDiscontinuing.push(
-      'If distribution was active for 2+ weeks and redemptions still remain near zero, discontinue or test a simpler guaranteed offer.'
+      `If signage, social sharing, and staff prompts are active for 2–4 weeks and verified redemptions still remain below ${minGuideline}, test a simpler offer or discontinue the campaign.`
     );
   } else {
-    // Evaluate concrete patterns strictly backed by DB metrics
     const classifiedTotal = rec.newCustomerCount + rec.returningCustomerCount;
     const returningSharePct =
       classifiedTotal > 0 ? (rec.returningCustomerCount / classifiedTotal) * 100 : 0;
 
-    // Pattern A: Cannibalization risk
+    // Pattern A: High returning-customer concentration / cannibalization hypothesis
     if (classifiedTotal >= 5 && returningSharePct >= 55) {
       potentialOpportunities.push({
         id: 'opp_cannibalization',
-        title: 'Potential existing-customer cannibalization risk',
-        detail: `${round1(returningSharePct)}% of classified redemptions came from returning customers. If many of those guests would have visited anyway, true incrementality may be closer to Scenario A (30%) than Scenario B (60%).`,
-        supportingData: `returning=${rec.returningCustomerCount}, new=${rec.newCustomerCount}, returningShare=${round1(returningSharePct)}%`,
+        title: 'High share of returning customers may indicate discounted regular visits',
+        detail: `${round1(returningSharePct)}% of classified redemptions came from returning customers (${rec.returningCustomerCount} of ${classifiedTotal} classified visits). If those regulars would have visited during the same hours anyway, the true share of genuinely additional sales is likely closer to 30% than 60%. Verify whether regulars shifted their visit into quieter off-peak capacity or simply used a reward on an existing habit.`,
+        supportingData: `returning=${rec.returningCustomerCount}; new=${rec.newCustomerCount}; returningSharePct=${round1(returningSharePct)}`,
         evidenceStatus: 'testable_hypothesis',
       });
       questionsForMerchant.push(
-        'Did returning customers using this reward visit on a day or time they normally skip, or were they regular customers receiving a discount on an existing habit?'
+        'Did returning customers who redeemed this offer shift into quieter off-peak slots that would otherwise sit unused, or were they regulars receiving a reward on visits they already make every week?'
       );
     }
 
-    // Pattern B: Reward cost concentration or underperforming reward
+    // Pattern B: Timing concentration during slow-period traffic campaigns
+    if (
+      input.businessObjective === 'increase_slow_period_traffic' &&
+      peakBucket &&
+      quietestBucket &&
+      peakSharePct !== null &&
+      peakSharePct >= 55 &&
+      completedCount >= minGuideline
+    ) {
+      potentialOpportunities.push({
+        id: 'opp_timing_shift',
+        title: `Redemptions clustered during ${peakBucket.label} rather than quieter hours`,
+        detail: `${peakSharePct}% of verified visits (${peakBucket.redemptionCount} of ${completedCount}) occurred during ${peakBucket.label}, while ${quietestBucket.label} saw only ${quietestBucket.redemptionCount} visits. Testing targeted reminders, tighter eligible hours, or a small early-window incentive could help test whether demand can shift into underperforming hours where open capacity is highest.`,
+        supportingData: `peak=${peakBucket.label}:${peakBucket.redemptionCount}; quiet=${quietestBucket.label}:${quietestBucket.redemptionCount}`,
+        evidenceStatus: 'testable_hypothesis',
+      });
+      questionsForMerchant.push(
+        `Was your business already busy during ${peakBucket.label}, or did you have ample open capacity during both ${quietestBucket.label} and ${peakBucket.label}?`
+      );
+    }
+
+    // Pattern C: Additional advertising/operating expense pressure
+    if (active.assumptions.additionalMerchantExpensesCents > 0) {
+      potentialOpportunities.push({
+        id: 'opp_ad_spend_efficiency',
+        title: 'Additional advertising spend significantly raised the break-even bar',
+        detail: `Adding ${formatMoneyCents(active.assumptions.additionalMerchantExpensesCents)} in extra expenses pushed total campaign costs to ${formatMoneyCents(active.totalCampaignCostCents)}. Before paying for outside ads again, verify whether those ads drove measurable new-customer visits rather than reaching existing regulars.`,
+        supportingData: `extraExpensesCents=${active.assumptions.additionalMerchantExpensesCents}; totalCostCents=${active.totalCampaignCostCents}`,
+        evidenceStatus: 'testable_hypothesis',
+      });
+      questionsForMerchant.push(
+        `Did the ${formatMoneyCents(active.assumptions.additionalMerchantExpensesCents)} in additional advertising reach genuinely new local prospects, and how much unused capacity remained open during promotional hours?`
+      );
+    }
+
+    // Pattern D: Reward cost concentration or weak reward conversion
     const totalActualRewardCost = rewards.reduce(
       (sum, r) => sum + r.actualPhysicalCostCents + r.actualDiscountCents,
       0
     );
     for (const r of rewards) {
       const rewardCost = r.actualPhysicalCostCents + r.actualDiscountCents;
-      if (totalActualRewardCost > 0 && rewards.length > 1 && rewardCost / totalActualRewardCost >= 0.55) {
+      if (totalActualRewardCost > 0 && rewards.length > 1 && rewardCost / totalActualRewardCost >= 0.45) {
         potentialOpportunities.push({
           id: `opp_cost_conc_${r.rewardDefinitionId}`,
-          title: `Promotional cost concentration in "${r.title}"`,
-          detail: `"${r.title}" accounted for ${round1((rewardCost / totalActualRewardCost) * 100)}% of total reward fulfillment and discount cost (${formatMoneyCents(rewardCost)} across ${r.redeemedCount} redemptions). Testing a lower-cost alternative or adjusted minimum spend could improve margins.`,
-          supportingData: `rewardCost=${rewardCost}c, totalRewardCost=${totalActualRewardCost}c, redeemed=${r.redeemedCount}`,
+          title: `Promotional cost concentrated in "${r.title}"`,
+          detail: `"${r.title}" accounted for ${round1((rewardCost / totalActualRewardCost) * 100)}% of combined reward fulfillment and bill-discount value (${formatMoneyCents(rewardCost)} across ${r.redeemedCount} redemptions). Testing a lower-cost complimentary item or slightly higher minimum spend on this reward could improve margins without eliminating customer appeal.`,
+          supportingData: `rewardCostCents=${rewardCost}; totalRewardCostCents=${totalActualRewardCost}; redeemed=${r.redeemedCount}`,
           evidenceStatus: 'testable_hypothesis',
         });
       }
       if (r.issuedCount >= 10 && r.redeemedCount / r.issuedCount < 0.1) {
         potentialOpportunities.push({
           id: `opp_low_redemption_${r.rewardDefinitionId}`,
-          title: `Low redemption conversion on "${r.title}"`,
-          detail: `"${r.title}" was issued ${r.issuedCount} times but redeemed only ${r.redeemedCount} times (${round1((r.redeemedCount / r.issuedCount) * 100)}%). Minimum purchase (${formatMoneyCents(r.minSpendCents)}) or offer appeal may warrant testing.`,
-          supportingData: `issued=${r.issuedCount}, redeemed=${r.redeemedCount}, minSpend=${r.minSpendCents}c`,
+          title: `Low redemption follow-through on "${r.title}"`,
+          detail: `"${r.title}" was claimed ${r.issuedCount} times but redeemed only ${r.redeemedCount} times (${round1((r.redeemedCount / r.issuedCount) * 100)}%). The ${formatMoneyCents(r.minSpendCents)} minimum purchase requirement or offer wording may be limiting in-store follow-through.`,
+          supportingData: `issued=${r.issuedCount}; redeemed=${r.redeemedCount}; minSpendCents=${r.minSpendCents}`,
           evidenceStatus: 'testable_hypothesis',
         });
       }
     }
 
-    // Pattern C: Low-value transaction / minimum spend hypothesis
+    // Pattern E: Low average ticket size
     if (rec.averageQualifyingTransactionCents !== null && rec.averageQualifyingTransactionCents < 2500) {
       potentialOpportunities.push({
         id: 'opp_min_spend',
-        title: 'Low average qualifying ticket size',
-        detail: `Average net-paid checkout was ${formatMoneyCents(rec.averageQualifyingTransactionCents)}. Testing a higher minimum qualifying purchase threshold could increase contribution per redemption, though it may lower total redemption volume.`,
-        supportingData: `avgNetPaid=${rec.averageQualifyingTransactionCents}c, completedTx=${completedCount}`,
+        title: 'Small average purchase size limits contribution per visit',
+        detail: `Average net customer spend was ${formatMoneyCents(rec.averageQualifyingTransactionCents)}. Testing a slightly higher minimum purchase threshold could raise gross profit per redemption, though it may also reduce total redemption count.`,
+        supportingData: `avgNetPaidCents=${rec.averageQualifyingTransactionCents}; completedTx=${completedCount}`,
         evidenceStatus: 'testable_hypothesis',
       });
     }
 
-    // Pattern D: Refund/void friction
+    // Pattern F: Elevated void/refund rate
     const totalAttempts = completedCount + rec.voidedTransactionCount + rec.refundedTransactionCount;
     if (totalAttempts > 0 && (rec.voidedTransactionCount + rec.refundedTransactionCount) / totalAttempts >= 0.1) {
       potentialOpportunities.push({
         id: 'opp_reversals',
-        title: 'Elevated void or refund rate on promotional transactions',
-        detail: `${rec.voidedTransactionCount} voids and ${rec.refundedTransactionCount} refunds occurred (${round1(((rec.voidedTransactionCount + rec.refundedTransactionCount) / totalAttempts) * 100)}% of transaction attempts), including ${formatMoneyCents(rec.refundedIncurredFulfillmentCostCents)} in unrecoverable physical fulfillment cost.`,
-        supportingData: `voids=${rec.voidedTransactionCount}, refunds=${rec.refundedTransactionCount}, incurredRefundCogs=${rec.refundedIncurredFulfillmentCostCents}c`,
+        title: 'Higher-than-normal void or refund activity on promotional checkouts',
+        detail: `${rec.voidedTransactionCount} voids and ${rec.refundedTransactionCount} refunds occurred (${round1(((rec.voidedTransactionCount + rec.refundedTransactionCount) / totalAttempts) * 100)}% of checkout attempts), leaving ${formatMoneyCents(rec.refundedIncurredFulfillmentCostCents)} in unrecoverable reward fulfillment cost.`,
+        supportingData: `voids=${rec.voidedTransactionCount}; refunds=${rec.refundedTransactionCount}; incurredRefundCents=${rec.refundedIncurredFulfillmentCostCents}`,
         evidenceStatus: 'verified_observation',
       });
       questionsForMerchant.push(
-        'What operational or customer issue drove the voided or refunded promotional visits?'
+        'What operational or customer issue led to the voided or refunded promotional transactions?'
       );
     }
 
-    // Pattern E: Participation strong vs redemption weak
+    // Pattern G: Strong online claims vs weak in-store follow-through
     if (input.rewardsIssued >= 25 && redemptionRatePct !== null && redemptionRatePct < 15) {
       potentialOpportunities.push({
         id: 'opp_weak_redemption',
-        title: 'Strong issuance but weak in-store redemption conversion',
-        detail: `${input.rewardsIssued} rewards were claimed online, yet only ${redemptionRatePct}% were redeemed in person. Eligible hours, expiration length, or reminder timing may be limiting follow-through.`,
-        supportingData: `issued=${input.rewardsIssued}, redeemed=${input.rewardsRedeemed}, rate=${redemptionRatePct}%`,
+        title: 'Strong online claims but low in-store redemption rate',
+        detail: `${input.rewardsIssued} customers claimed a reward online, yet only ${redemptionRatePct}% redeemed it in store. Eligible hours, expiration length, or reminder cadence may be limiting follow-through.`,
+        supportingData: `issued=${input.rewardsIssued}; redeemed=${input.rewardsRedeemed}; ratePct=${redemptionRatePct}`,
         evidenceStatus: 'testable_hypothesis',
       });
     }
 
-    // Pattern F: Loyalty traction
-    if (loyalty.loyaltyMode !== 'none' && loyalty.invitations >= 10 && (loyalty.conversionRatePercent ?? 0) >= 25) {
+    // Pattern H: Loyalty traction (uses BOTH eligible non-member rate and overall invitation rate!)
+    if (
+      loyalty.loyaltyMode !== 'none' &&
+      loyalty.eligibleNonMembers >= 10 &&
+      (loyalty.eligibleEnrollmentRatePercent ?? 0) >= 25
+    ) {
       potentialOpportunities.push({
         id: 'opp_loyalty_traction',
-        title: 'Promising optional loyalty opt-in rate',
-        detail: `${loyalty.accepted} of ${loyalty.invitations} invited guests (${loyalty.conversionRatePercent}%) opted in voluntarily. Subsequent repeat visits still require ongoing observation before attributing long-term retention.`,
-        supportingData: `accepted=${loyalty.accepted}, invitations=${loyalty.invitations}, conversion=${loyalty.conversionRatePercent}%`,
+        title: 'Strong voluntary loyalty sign-up rate among eligible non-members',
+        detail: `${loyalty.accepted} of ${loyalty.eligibleNonMembers} eligible non-members enrolled (${loyalty.eligibleEnrollmentRatePercent}% eligible conversion; ${loyalty.overallInvitationConversionPercent ?? 0}% across all ${loyalty.invitations} invitations including ${loyalty.existingMembers} existing members). Ongoing observation is still needed to measure whether new enrollees return without a discount.`,
+        supportingData: `accepted=${loyalty.accepted}; eligibleNonMembers=${loyalty.eligibleNonMembers}; invitations=${loyalty.invitations}`,
         evidenceStatus: 'verified_observation',
       });
     }
 
-    // Determine Honest Commercial Verdict from Active + Scenario Economics
-    if (scenB.estimatedCampaignProfitCents < 0 && scenC.estimatedCampaignProfitCents <= 0) {
+    // Determine Honest Commercial Verdict
+    if (structural || (scenB.estimatedCampaignProfitCents < 0 && scenC.estimatedCampaignProfitCents <= 0)) {
       verdict = 'discontinue_or_redesign';
-      verdictLabel = 'Discontinue or Fundamentally Redesign — Costs Exceed Modeled Contribution';
-      verdictSummary = `Even under optimistic 80% assumed incrementality (Scenario C), estimated campaign profit is ${formatMoneyCents(scenC.estimatedCampaignProfitCents)} against ${formatMoneyCents(scenB.totalCampaignCostCents)} total campaign costs. Do not spend further money repeating this structure as-is.`;
+      verdictLabel = 'Do Not Repeat As-Is — Costs Exceed Modeled Contribution';
+
+      if (structural) {
+        verdictSummary = `Recorded sales (${formatMoneyCents(rec.actualNetPaidCents)}) cannot cover total campaign expenses (${formatMoneyCents(active.totalCampaignCostCents)}) under a ${active.assumptions.contributionMarginPercent}% margin — even if 100% of visits were brand-new, the campaign still produces a modeled loss of ${formatMoneyCents(Math.abs(structural.modeledProfitAt100PctCents))} (${formatMoneyCents(structural.modeledContributionAt100PctCents)} contribution minus ${formatMoneyCents(active.totalCampaignCostCents)} cost).`;
+        mostImportantFinding = `Even at 100% genuinely additional sales, ${formatMoneyCents(rec.actualNetPaidCents)} in recorded revenue generates ${formatMoneyCents(structural.modeledContributionAt100PctCents)} in gross contribution against ${formatMoneyCents(active.totalCampaignCostCents)} in total campaign expenses — a ${formatMoneyCents(Math.abs(structural.modeledProfitAt100PctCents))} modeled shortfall${returningSharePct >= 55 ? `, compounded by ${round1(returningSharePct)}% returning-customer usage` : ''}.`;
+        primaryRecommendation = `Pause and do not repeat this campaign structure. To become financially viable, the promotion would need materially higher volume (${structural.estimatedVisitsRequiredAt100Pct ?? 'significantly more'} visits even at 100% additional sales, or ~${structural.estimatedVisitsRequiredAtBaseline60Pct ?? 'more'} visits at 60%), a higher average purchase size, or total costs reduced below ${formatMoneyCents(structural.maxSustainableCampaignCostAt100PctCents)}.`;
+      } else {
+        verdictSummary = `Even under an optimistic 80% additional-sales assumption, modeled profit is ${formatMoneyCents(scenC.estimatedCampaignProfitCents)} against ${formatMoneyCents(scenB.totalCampaignCostCents)} in campaign expenses. Do not repeat this structure without material changes.`;
+        mostImportantFinding = `Total campaign expenses (${formatMoneyCents(scenB.totalCampaignCostCents)}) exceed modeled gross contribution across all three scenarios (30%, 60%, and 80% additional sales).`;
+        primaryRecommendation = `Stop further spending under the current offer and cost structure until minimum spend, reward costs, and non-regular customer reach are materially redesigned.`;
+      }
 
       recommendedNextActions.push(
-        'Recommend NO further promotional spending under the current reward economics and expense structure.',
-        'Review whether baseline weekday demand can support a higher minimum purchase or lower-cost reward, or discontinue this campaign entirely.'
+        'Do not spend additional budget repeating the current campaign structure as-is.',
+        ...(active.assumptions.additionalMerchantExpensesCents > 0
+          ? [
+              `Eliminate or validate the ${formatMoneyCents(active.assumptions.additionalMerchantExpensesCents)} in additional advertising expense before running another promotion.`,
+            ]
+          : []),
+        ...(returningSharePct >= 55
+          ? [
+              'Investigate whether returning customers shifted into unused off-peak capacity or simply discounted visits they already make.',
+            ]
+          : []),
+        structural
+          ? `Only consider a redesigned test if a concrete path exists to reach at least ${formatMoneyCents(structural.requiredTotalRevenueAtBaseline60PctCents)} in qualifying sales (~${structural.estimatedVisitsRequiredAtBaseline60Pct ?? 'more'} visits at 60% additional sales) or reduce total campaign expenses below ${formatMoneyCents(structural.maxSustainableCampaignCostAtBaseline60PctCents)}.`
+          : 'Rework offer economics (higher minimum spend, lower-cost reward, or tighter new-customer targeting) or discontinue the campaign.'
       );
-    } else if (active.estimatedCampaignProfitCents < 0 || (classifiedTotal >= 5 && returningSharePct >= 65 && scenB.estimatedCampaignProfitCents < 5000)) {
+    } else if (
+      active.estimatedCampaignProfitCents < 0 ||
+      (classifiedTotal >= 5 && returningSharePct >= 65 && scenB.estimatedCampaignProfitCents < 5000)
+    ) {
       verdict = 'pause_and_investigate';
       verdictLabel = 'Pause and Investigate Before Repeating';
-      verdictSummary = `Under current modeling assumptions (${active.assumptions.incrementalityPercent}% incrementality), estimated campaign profit is ${formatMoneyCents(active.estimatedCampaignProfitCents)} (break-even requires ${active.breakEvenIncrementalityPercent !== null ? `${active.breakEvenIncrementalityPercent}%` : 'unreached'} incrementality). Investigate cannibalization, additional expenses, and reward economics before repeating.`;
+      verdictSummary = `Under the active modeling assumption (${active.assumptions.incrementalityPercent}% additional sales), estimated profit is ${formatMoneyCents(active.estimatedCampaignProfitCents)} and break-even requires ${active.breakEvenIncrementalityPercent !== null ? `${active.breakEvenIncrementalityPercent}%` : 'an unreached share'} of recorded sales to be genuinely additional. Verify baseline store lift and regular-customer overlap before repeating.`;
+      mostImportantFinding = `Campaign profitability depends heavily on how many visits were genuinely additional (break-even requires ${active.breakEvenIncrementalityPercent ?? 'N/A'}% additional sales).`;
+      primaryRecommendation = 'Pause additional spending until register totals from comparable non-campaign weeks confirm genuine incremental sales.';
 
       recommendedNextActions.push(
-        'Pause additional promotional spend until existing-customer cannibalization and true contribution margins are verified with the business owner.',
-        'Compare campaign-day total POS register sales against prior non-campaign baseline weeks before authorizing another run.'
+        'Compare total register sales on campaign days against the four preceding non-campaign weeks before deciding to repeat.',
+        'Review returning-customer overlap, extra expenses, and reward fulfillment costs before authorizing another run.'
       );
     } else if (scenB.estimatedCampaignProfitCents >= 0 && scenA.estimatedCampaignProfitCents < 0) {
       verdict = 'adjust_and_repeat';
       verdictLabel = 'Adjust and Repeat in a Controlled Follow-Up';
-      verdictSummary = `Modeled baseline (Scenario B, 60% incrementality) is modestly positive at ${formatMoneyCents(scenB.estimatedCampaignProfitCents)} (${scenB.estimatedRoiPercent ?? 0}% estimated ROI), while conservative Scenario A (30%) is negative (${formatMoneyCents(scenA.estimatedCampaignProfitCents)}). A controlled repeat with targeted cost/spend adjustments is reasonable after validating baseline weekday sales.`;
+      verdictSummary = `Under the baseline assumption (60% genuinely additional sales), modeled profit is ${formatMoneyCents(scenB.estimatedCampaignProfitCents)} (${scenB.estimatedRoiPercent ?? 0}% modeled return), while the conservative 30% scenario shows ${formatMoneyCents(scenA.estimatedCampaignProfitCents)}. A controlled follow-up with targeted adjustments is justified once baseline weekday register sales are verified.`;
+      mostImportantFinding = `${completedCount} verified visits generated ${formatMoneyCents(rec.actualNetPaidCents)} in net sales against ${formatMoneyCents(active.totalCampaignCostCents)} in campaign expenses (break-even requires ${active.breakEvenIncrementalityPercent ?? 'N/A'}% genuinely additional sales)${peakBucket && peakSharePct !== null && peakSharePct >= 55 ? `, with ${peakSharePct}% of visits concentrated during ${peakBucket.label}` : ''}.`;
+      primaryRecommendation = `Confirm total register lift against prior non-campaign weeks, then run a controlled follow-up testing lower-cost rewards${peakBucket && quietestBucket && peakSharePct !== null && peakSharePct >= 55 ? ` and ways to shift redemptions into quieter ${quietestBucket.label} hours` : ''}.`;
 
       recommendedNextActions.push(
-        'Verify whether total store sales on promotional days rose versus comparable non-campaign weeks.',
-        'Test tightening reward costs or minimum spend on high-cost items in a controlled repeat run before expanding.'
+        'Compare total store sales on promotional days against the same weekdays in the four weeks prior to confirm genuine lift.',
+        ...(peakBucket && quietestBucket && peakSharePct !== null && peakSharePct >= 55
+          ? [
+              `Test shifting redemptions from busy ${peakBucket.label} hours into quieter ${quietestBucket.label} hours (where open capacity is highest).`,
+            ]
+          : []),
+        'Test moderating fulfillment costs or raising the minimum spend slightly on the highest-cost reward before scaling up.'
       );
     } else {
       verdict = 'expand_carefully';
-      verdictLabel = 'Expand Carefully After Validating Baseline Lift and Capacity';
-      verdictSummary = `Modeled economics are positive across baseline and conservative scenarios (Scenario B: ${formatMoneyCents(scenB.estimatedCampaignProfitCents)}, ${scenB.estimatedRoiPercent ?? 0}% estimated ROI). Validate true baseline store lift and staff capacity before expanding.`;
+      verdictLabel = 'Expand Carefully After Confirming Baseline Lift and Capacity';
+      verdictSummary = `Modeled outcomes are positive across both conservative and baseline assumptions (60% baseline: ${formatMoneyCents(scenB.estimatedCampaignProfitCents)}, ${scenB.estimatedRoiPercent ?? 0}% modeled return). Confirm true register lift and staff capacity before expanding.`;
+      mostImportantFinding = `${completedCount} verified visits produced ${formatMoneyCents(rec.actualNetPaidCents)} in net sales with modeled profitability remaining positive even under conservative assumptions.`;
+      primaryRecommendation = 'Verify register baseline sales lift and operational capacity, then test a measured expansion without adding unmanaged ad spend.';
 
       recommendedNextActions.push(
-        'Confirm with POS baseline sales records that observed visits represent genuinely new revenue rather than shifted regular traffic.',
-        'Validate kitchen/staff capacity and additional marketing costs before scaling inventory caps or adding days.'
+        'Verify with register baseline totals that observed visits represent genuine net-new store sales.',
+        'Confirm staffing, inventory, and service capacity before increasing reward caps or adding promotional days.'
       );
     }
 
-    // Standard owner input questions & repeat/stop conditions
     questionsForMerchant.push(
-      'How did total store sales on campaign days compare with the same days during the four weeks prior to the campaign?',
-      `Does our assumed ${active.assumptions.contributionMarginPercent}% contribution margin accurately reflect your actual variable cost on these qualifying orders?`
+      'How did total store sales on campaign days compare with the same weekdays during the four weeks before the campaign began?',
+      `Does our assumed ${active.assumptions.contributionMarginPercent}% profit margin before reward costs reasonably match your actual variable cost on these qualifying orders?`
     );
     conditionsForRepeating.push(
-      'Comparable non-campaign baseline sales confirm genuine incremental traffic during target slow hours.',
-      'Total campaign investment remains comfortably below expected incremental contribution under conservative incrementality assumptions.'
+      'Register comparisons against comparable non-campaign days confirm genuine additional customer traffic.',
+      'Total campaign expenses stay comfortably below expected gross contribution even under conservative assumptions.'
     );
     conditionsForModifyingOrDiscontinuing.push(
-      'Discontinue or redesign if baseline POS comparison shows existing regulars received discounts without net store revenue lift.',
-      'Discontinue if unrecoverable fulfillment costs, additional ad spend, or staff friction outweigh modeled contribution.'
+      'Discontinue or fundamentally redesign if register comparisons show existing regulars received rewards without lifting total store sales.',
+      'Discontinue if unrecoverable reward costs, outside ad expenses, or counter friction outweigh modeled contribution.'
     );
   }
 
   return {
     generatedAtIso: now.toISOString(),
-    engineVersion: 'phase3d_deterministic_v1',
+    engineVersion: 'phase3d1_deterministic_v2',
     verdict,
     verdictLabel,
     verdictSummary,
+    mostImportantFinding,
+    primaryRecommendation,
     sufficientEvidence,
-    minimumRedemptionsForActionableReview: MIN_REDEMPTIONS_FOR_EVIDENCE,
+    minimumRedemptionsForActionableReview: minGuideline,
     verifiedObservations,
     commercialAssumptionsAndEstimates,
     potentialOpportunities,

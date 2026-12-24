@@ -4,8 +4,12 @@ import {
   getBridgeActiveDbAdapter,
   resolveServerBridgeStaffSession,
 } from '@/lib/bridge/server-auth';
-import { loadStoredCampaignReport } from '@/lib/bridge/operator-service';
 import {
+  loadStoredCampaignReport,
+  recordReportPdfExportFailureAudit,
+} from '@/lib/bridge/operator-service';
+import {
+  BridgePdfRenderError,
   generateMerchantReportPdfBuffer,
   renderMerchantReportHtml,
 } from '@/lib/bridge/report-pdf';
@@ -14,9 +18,10 @@ export const dynamic = 'force-dynamic';
 
 /**
  * GET /api/bridge/reports/[reportId]/pdf?format=pdf|html
- * Serves an immutable HTML preview or real Letter-size PDF download from a stored
+ * Serves an immutable HTML preview or full Letter-size Chromium PDF download from a stored
  * campaign report snapshot. Strictly enforces tenant isolation, blocks counter staff,
- * and prevents merchants from viewing unapproved drafts.
+ * prevents merchants from viewing unapproved drafts, and NEVER silently falls back to
+ * an abbreviated PDF when rendering fails.
  */
 export async function GET(
   req: Request,
@@ -78,16 +83,51 @@ export async function GET(
     });
   }
 
-  const { pdfBuffer } = await generateMerchantReportPdfBuffer(report);
-  const safeSlug = report.frozenSnapshot.merchant.slug.replace(/[^a-z0-9-]/gi, '');
-  const filename = `baratrust-bridge-${safeSlug}-v${report.versionNumber}-${report.status}.pdf`;
+  try {
+    const { pdfBuffer } = await generateMerchantReportPdfBuffer(report);
+    const safeSlug = report.frozenSnapshot.merchant.slug.replace(/[^a-z0-9-]/gi, '');
+    const filename = `baratrust-bridge-${safeSlug}-v${report.versionNumber}-${report.status}.pdf`;
 
-  return new Response(new Uint8Array(pdfBuffer), {
-    status: 200,
-    headers: {
-      'Content-Type': 'application/pdf',
-      'Content-Disposition': `attachment; filename="${filename}"`,
-      'Cache-Control': 'no-store',
-    },
-  });
+    return new Response(new Uint8Array(pdfBuffer), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `attachment; filename="${filename}"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  } catch (err) {
+    const renderErr =
+      err instanceof BridgePdfRenderError
+        ? err
+        : new BridgePdfRenderError(
+            'PDF_RENDER_FAILED',
+            'Unable to render the approved PDF report right now.',
+            'Your approved report snapshot remains intact. Please retry PDF export or open the HTML Preview.'
+          );
+
+    // Record a sanitized audit event (NO PII, NO filesystem paths, NO secrets)
+    await recordReportPdfExportFailureAudit(adapter, {
+      merchantId: report.merchantId,
+      actorUserId: session.bridgeUserId,
+      reportId: report.id,
+      versionNumber: report.versionNumber,
+      errorCode: renderErr.code,
+    }).catch(() => {});
+
+    console.error(
+      `[Bridge PDF export failed] reportId=${report.id} version=${report.versionNumber} code=${renderErr.code}`
+    );
+
+    return NextResponse.json(
+      {
+        error: 'Unable to generate the complete PDF report right now.',
+        code: renderErr.code,
+        retryable: renderErr.retryable,
+        snapshotPreserved: true,
+        guidance: renderErr.actionableGuidance,
+      },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
 }

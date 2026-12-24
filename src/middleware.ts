@@ -1,22 +1,27 @@
-import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
+import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server';
 import { NextResponse } from 'next/server';
+import {
+  evaluateBridgeStagingSafety,
+  isAllowedBridgeStagingRoute,
+  isBridgeStagingOrPreviewDeployment,
+} from '@/lib/bridge/staging-guard';
 
 // 1. Define the VIP area (customer dashboard, merchant staff routes, operator workspace, and internal APIs)
 const isProtectedRoute = createRouteMatcher([
-  "/dashboard(.*)",
-  "/internal(.*)",
-  "/api/internal(.*)",
-  "/merchant(.*)",
-  "/leads(.*)",
-  "/agents(.*)",
-  "/pioneer(.*)",
+  '/dashboard(.*)',
+  '/internal(.*)',
+  '/api/internal(.*)',
+  '/merchant(.*)',
+  '/leads(.*)',
+  '/agents(.*)',
+  '/pioneer(.*)',
 ]);
 
 export function isPublicGameRoute(pathname: string): boolean {
   return (
-    pathname === "/game" ||
-    pathname === "/game/" ||
-    pathname.startsWith("/game-assets/")
+    pathname === '/game' ||
+    pathname === '/game/' ||
+    pathname.startsWith('/game-assets/')
   );
 }
 
@@ -28,30 +33,74 @@ const clerkHandler = clerkMiddleware(
     }
   },
   {
-    signInUrl: "/sign-in",
-    signUpUrl: "/sign-up",
+    signInUrl: '/sign-in',
+    signUpUrl: '/sign-up',
   }
 );
 
 export default function middleware(req: any, evt: any) {
-  const pathname = req?.nextUrl?.pathname || "";
-  const isStagingOrPreview =
-    process.env.BRIDGE_RUNTIME_ENV === 'staging' || process.env.VERCEL_ENV === 'preview';
+  const pathname = req?.nextUrl?.pathname || '';
+  const isStagingOrPreview = isBridgeStagingOrPreviewDeployment(process.env);
 
-  const attachNoIndexIfStaging = (res: any) => {
+  const attachStagingHeaders = (res: any) => {
     if (isStagingOrPreview && res?.headers?.set) {
       res.headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+      res.headers.set('X-Bridge-Staging-Isolated', 'true');
     }
     return res;
   };
 
-  if (isPublicGameRoute(pathname)) {
-    return attachNoIndexIfStaging(NextResponse.next());
+  // Phase 3E.2 Hard Staging Isolation:
+  // On any staging/preview deployment, fail CLOSED if staging config is incomplete/invalid
+  // AND block all non-Bridge routes/APIs so nothing can touch inherited production services.
+  if (isStagingOrPreview) {
+    if (!isAllowedBridgeStagingRoute(pathname)) {
+      const isApi = pathname.startsWith('/api/');
+      const blockedRes = isApi
+        ? NextResponse.json(
+            {
+              error:
+                'Non-Bridge route disabled on isolated Bridge staging deployment to prevent any production database, Stripe, or email access.',
+              code: 'STAGING_ROUTE_ISOLATED',
+            },
+            { status: 503 }
+          )
+        : new NextResponse(
+            'Non-Bridge route is disabled on this isolated BaraTrust Bridge staging environment.',
+            { status: 503, headers: { 'content-type': 'text/plain; charset=utf-8' } }
+          );
+      return attachStagingHeaders(blockedRes);
+    }
+
+    const safety = evaluateBridgeStagingSafety(process.env);
+    if (!safety.safeToServeStaging) {
+      const isApi = pathname.startsWith('/api/');
+      const failClosedRes = isApi
+        ? NextResponse.json(
+            {
+              error:
+                'Bridge staging environment failed mandatory fail-closed isolation checks. Serving is blocked.',
+              code: 'STAGING_SAFETY_BLOCKED',
+              blockingIssueCount: safety.blockingIssues.length,
+            },
+            { status: 503 }
+          )
+        : new NextResponse(
+            'BaraTrust Bridge staging is unavailable: mandatory staging isolation configuration checks failed (fail-closed).',
+            { status: 503, headers: { 'content-type': 'text/plain; charset=utf-8' } }
+          );
+      return attachStagingHeaders(failClosedRes);
+    }
   }
+
+  if (isPublicGameRoute(pathname)) {
+    return attachStagingHeaders(NextResponse.next());
+  }
+
   const isProdRuntime =
     process.env.VERCEL_ENV === 'production' || process.env.BRIDGE_RUNTIME_ENV === 'production';
   if (!isProdRuntime && (process.env.NODE_ENV === 'test' || process.env.TEST_ENV === 'true')) {
-    return attachNoIndexIfStaging(NextResponse.next());
+    return attachStagingHeaders(NextResponse.next());
   }
   return clerkHandler(req, evt);
 }

@@ -240,6 +240,8 @@ export interface MerchantDashboardAnalyticsPayload {
   }>;
   funnel: {
     campaignViews: number;
+    /** False when view tracking recorded 0 views while sessions/claims exist (display "Unavailable", never an unsupported 0). */
+    campaignViewsAvailable: boolean;
     uniqueParticipants: number;
     uniqueParticipantsLimitationNote: string;
     rewardsIssued: number;
@@ -248,6 +250,7 @@ export interface MerchantDashboardAnalyticsPayload {
     rewardsCancelled: number;
     outstandingEligibleRewards: number;
     redemptionRatePercent: number | null;
+    completedVisitRatePercent: number | null;
   };
   financials: FullCampaignFinancialSummary;
   inventory: {
@@ -902,6 +905,13 @@ export async function loadMerchantDashboardAnalyticsTx(
     (a, b) => a.weekdayIndex - b.weekdayIndex || a.hourStart - b.hourStart
   );
 
+  const campaignViewsAvailable =
+    totalViews > 0 || (sessionsRes.rows.length === 0 && totalIssuedCount === 0);
+  const completedVisitRatePercent =
+    totalIssuedCount > 0
+      ? Math.round((financials.recorded.completedTransactionCount / totalIssuedCount) * 1000) / 10
+      : null;
+
   // Run Deterministic Business Intelligence Engine on verified ledger results
   const intelligence = generateDeterministicCampaignAssessment(
     {
@@ -913,7 +923,7 @@ export async function loadMerchantDashboardAnalyticsTx(
       campaignStatus:
         scopedCampaigns.length === 1 && primaryCamp ? primaryCamp.status : 'multi_campaign',
       businessObjective: primaryCamp?.business_objective ?? 'increase_slow_period_traffic',
-      viewsCount: totalViews,
+      viewsCount: campaignViewsAvailable ? totalViews : null,
       uniqueParticipants: sessionsRes.rows.length,
       rewardsIssued: totalIssuedCount,
       rewardsRedeemed: totalRedeemedRewards,
@@ -995,6 +1005,7 @@ export async function loadMerchantDashboardAnalyticsTx(
     })),
     funnel: {
       campaignViews: totalViews,
+      campaignViewsAvailable,
       uniqueParticipants: sessionsRes.rows.length,
       uniqueParticipantsLimitationNote:
         'Estimated from distinct anonymous browser sessions; clearing browser storage, private browsing, or switching devices may create additional sessions.',
@@ -1004,6 +1015,7 @@ export async function loadMerchantDashboardAnalyticsTx(
       rewardsCancelled: totalCancelledRewards,
       outstandingEligibleRewards: totalOutstandingEligible,
       redemptionRatePercent,
+      completedVisitRatePercent,
     },
     financials,
     inventory: {

@@ -1,8 +1,10 @@
 import { Pool as NeonPool, type PoolClient as NeonPoolClient } from '@neondatabase/serverless';
 import { Pool as PgPool, type PoolClient as PgPoolClient } from 'pg';
 import {
-  isBridgeStagingRuntime,
+  evaluateBridgeStagingSafety,
+  isBridgeStagingOrPreviewDeployment,
   resolveBridgeStagingDatabaseUrl,
+  verifyStagingDatabaseIdentity,
 } from '@/lib/bridge/staging-guard';
 
 /**
@@ -181,17 +183,55 @@ export function createNeonBridgeTransactionAdapter(
  * Safety guard: In non-production local Bridge API runs, `BRIDGE_LOCAL_DATABASE_URL`
  * takes priority so accidental fallback to a production Neon URL never occurs.
  */
+const verifiedStagingDbTargets = new Set<string>();
+
+function wrapStagingIdentityGuardedAdapter(
+  inner: BridgeTransactionAdapter,
+  targetUrl: string,
+  expectedIdentity: string
+): BridgeTransactionAdapter {
+  const cacheKey = `${targetUrl}::${expectedIdentity}`;
+  return {
+    async executeInTransaction<T>(fn: (tx: BridgeSqlRunner) => Promise<T>): Promise<T> {
+      return inner.executeInTransaction(async (tx) => {
+        if (!verifiedStagingDbTargets.has(cacheKey)) {
+          const check = await verifyStagingDatabaseIdentity(tx.query, expectedIdentity, 'runtime');
+          if (!check.ok) {
+            throw new Error(
+              `Bridge staging database identity verification failed: ${check.reason ?? 'unverified target database'}`
+            );
+          }
+          verifiedStagingDbTargets.add(cacheKey);
+        }
+        return fn(tx);
+      });
+    },
+  };
+}
+
+export function clearVerifiedStagingDbIdentityCache(): void {
+  verifiedStagingDbTargets.clear();
+}
+
 export function resolveBridgeTransactionAdapter(): BridgeTransactionAdapter {
-  // Staging mode: strictly isolated — NEVER falls back to production DATABASE_URL or POSTGRES_*
-  if (isBridgeStagingRuntime()) {
+  // Staging / Preview mode: strictly isolated — fails CLOSED even if BRIDGE_RUNTIME_ENV is missing/wrong,
+  // NEVER falls back to production DATABASE_URL or POSTGRES_*, and independently verifies DB identity!
+  if (isBridgeStagingOrPreviewDeployment()) {
+    const audit = evaluateBridgeStagingSafety();
+    if (!audit.safeToServeStaging) {
+      throw new Error(
+        `Bridge staging safety guard blocked database access: ${audit.blockingIssues.join(' | ')}`
+      );
+    }
     const stagingDb = resolveBridgeStagingDatabaseUrl();
     if (!stagingDb.ok) {
       throw new Error(stagingDb.reason);
     }
-    if (isLocalPostgresUrl(stagingDb.url)) {
-      return createPgBridgeTransactionAdapter(stagingDb.url);
-    }
-    return createNeonBridgeTransactionAdapter(stagingDb.url);
+    const expectedIdentity = (process.env.BRIDGE_EXPECTED_STAGING_DB_IDENTITY ?? '').trim();
+    const baseAdapter = isLocalPostgresUrl(stagingDb.url)
+      ? createPgBridgeTransactionAdapter(stagingDb.url)
+      : createNeonBridgeTransactionAdapter(stagingDb.url);
+    return wrapStagingIdentityGuardedAdapter(baseAdapter, stagingDb.url, expectedIdentity);
   }
 
   const localUrl = process.env.BRIDGE_LOCAL_DATABASE_URL?.trim();

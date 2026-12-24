@@ -80,7 +80,8 @@ export interface BiCampaignAssessmentInput {
   merchantName: string;
   campaignStatus: string;
   businessObjective: string;
-  viewsCount: number;
+  /** Recorded campaign page views, or null when view-tracking data is unavailable. */
+  viewsCount: number | null;
   uniqueParticipants: number;
   rewardsIssued: number;
   rewardsRedeemed: number;
@@ -210,14 +211,27 @@ export function generateDeterministicCampaignAssessment(
   // ---------------------------------------------------------------------------
   // 1. VERIFIED CAMPAIGN OBSERVATIONS (PLAIN ENGLISH; AUDIT TRACE KEPT INTERNAL)
   // ---------------------------------------------------------------------------
+  const viewsPhrase =
+    input.viewsCount === null
+      ? 'Campaign page view tracking was unavailable for this period; recorded'
+      : `Recorded ${input.viewsCount} campaign views across`;
+  const completedRatePct =
+    input.rewardsIssued > 0 ? round1((completedCount / input.rewardsIssued) * 100) : null;
+  const reversalSuffix =
+    input.rewardsRedeemed !== completedCount
+      ? ` (${input.rewardsRedeemed} total passes scanned including ${rec.voidedTransactionCount} voided and ${rec.refundedTransactionCount} refunded)`
+      : '';
+
   verifiedObservations.push({
     id: 'obs_funnel',
     title: 'Customer participation and verified visits',
     detail:
       input.rewardsIssued === 0
-        ? `Recorded ${input.viewsCount} campaign page views and 0 claimed rewards during this reporting period.`
-        : `Recorded ${input.viewsCount} campaign views across ${input.uniqueParticipants} estimated browser sessions, resulting in ${input.rewardsIssued} rewards claimed and ${input.rewardsRedeemed} verified in-store redemptions (${redemptionRatePct ?? 0}% of claimed rewards redeemed).`,
-    supportingData: `views=${input.viewsCount}; sessions=${input.uniqueParticipants}; issued=${input.rewardsIssued}; redeemed=${input.rewardsRedeemed}`,
+        ? input.viewsCount === null
+          ? 'Campaign page view tracking was unavailable and 0 claimed rewards were recorded during this reporting period.'
+          : `Recorded ${input.viewsCount} campaign page views and 0 claimed rewards during this reporting period.`
+        : `${viewsPhrase} ${input.uniqueParticipants} estimated browser sessions, resulting in ${input.rewardsIssued} rewards claimed and ${completedCount} verified completed visits (${completedRatePct ?? 0}% of claimed rewards completed${reversalSuffix}).`,
+    supportingData: `views=${input.viewsCount ?? 'unavailable'}; sessions=${input.uniqueParticipants}; issued=${input.rewardsIssued}; redeemedPasses=${input.rewardsRedeemed}; completedVisits=${completedCount}`,
     evidenceStatus: 'verified_observation',
   });
 
@@ -396,14 +410,14 @@ export function generateDeterministicCampaignAssessment(
     mostImportantFinding =
       input.rewardsIssued > 0
         ? `${input.rewardsIssued} customers claimed a reward, but only ${completedCount} have redeemed in store so far (${formatMoneyCents(rec.actualNetPaidCents)} in recorded sales). The immediate bottleneck appears to be distribution reach or in-store redemption follow-through, not proven offer economics.`
-        : `No rewards have been redeemed yet (${input.viewsCount} campaign views). Distribution visibility needs to be verified before evaluating commercial results.`;
+        : `No rewards have been redeemed yet (${input.viewsCount === null ? 'campaign view tracking unavailable' : `${input.viewsCount} campaign views`}). Distribution visibility needs to be verified before evaluating commercial results.`;
     primaryRecommendation = `Do not spend additional budget or redesign reward values yet. Verify signage visibility, staff reminders, and customer awareness, then reassess once the campaign reaches at least ${minGuideline} verified redemptions or completes 2–4 weeks of active promotion.`;
 
     potentialOpportunities.push({
       id: 'opp_distribution_reach',
       title: 'Check campaign visibility, signage, and redemption friction before spending more',
-      detail: `With ${input.viewsCount} views, ${input.rewardsIssued} passes claimed, and ${completedCount} redemptions, low volume may reflect limited QR signage placement, infrequent social sharing, or hesitation at checkout rather than weak customer interest. Confirming awareness and front-counter familiarity is a zero-cost diagnostic first step.`,
-      supportingData: `views=${input.viewsCount}; issued=${input.rewardsIssued}; redeemed=${completedCount}`,
+      detail: `With ${input.viewsCount === null ? 'unavailable view tracking' : `${input.viewsCount} views`}, ${input.rewardsIssued} passes claimed, and ${completedCount} redemptions, low volume may reflect limited QR signage placement, infrequent social sharing, or hesitation at checkout rather than weak customer interest. Confirming awareness and front-counter familiarity is a zero-cost diagnostic first step.`,
+      supportingData: `views=${input.viewsCount ?? 'unavailable'}; issued=${input.rewardsIssued}; redeemed=${completedCount}`,
       evidenceStatus: 'testable_hypothesis',
     });
 

@@ -187,12 +187,15 @@ test('Phase 3E.1 (Section 4) — Staging Safety Guard Refuses Production DB Fall
   const validStaging = evaluateBridgeStagingSafety({
     BRIDGE_RUNTIME_ENV: 'staging',
     VERCEL_ENV: 'preview',
+    VERCEL_GIT_COMMIT_REF: 'staging/bridge-pilot',
     DATABASE_URL: 'postgres://prod.neon.tech/neondb',
-    BRIDGE_STAGING_DATABASE_URL: 'postgres://staging-branch.neon.tech/neondb',
+    BRIDGE_STAGING_DATABASE_URL: 'postgres://staging-branch.neon.tech/stagingdb',
+    BRIDGE_EXPECTED_STAGING_DB_IDENTITY: 'bridge_staging_synthetic',
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_dev_instance',
     CLERK_SECRET_KEY: 'sk_test_dev_instance',
     BRIDGE_SESSION_SECRET: 'staging-secret-with-more-than-thirty-two-chars-0123456789',
     CUSTOMER_AUTO_ACK_ENABLED: 'false',
+    BRIDGE_LOCAL_TEST_AUTH_ENABLED: 'false',
   });
   assert.equal(validStaging.safeToServeStaging, true);
   assert.equal(validStaging.blockingIssues.length, 0);

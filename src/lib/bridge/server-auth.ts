@@ -7,7 +7,7 @@ import {
 import { isBridgeProductionRuntime } from '@/lib/bridge/production-guard';
 import {
   evaluateBridgeStagingSafety,
-  isBridgeStagingRuntime,
+  isBridgeStagingOrPreviewDeployment,
 } from '@/lib/bridge/staging-guard';
 import {
   isLocalPostgresUrl,
@@ -27,7 +27,7 @@ export const BRIDGE_LOCAL_TEST_CLOCK_COOKIE = 'bt_bridge_test_now';
 export function isBridgeLocalTestAuthEnabled(
   env: Record<string, string | undefined> = process.env
 ): boolean {
-  if (isBridgeProductionRuntime(env)) {
+  if (isBridgeProductionRuntime(env) || isBridgeStagingOrPreviewDeployment(env)) {
     return false;
   }
   return env.BRIDGE_LOCAL_TEST_AUTH_ENABLED === 'true';
@@ -45,7 +45,7 @@ export function isBridgeLocalDbConfigured(
 }
 
 export function getBridgeActiveDbAdapter(): BridgeTransactionAdapter | null {
-  if (isBridgeStagingRuntime()) {
+  if (isBridgeStagingOrPreviewDeployment()) {
     const stagingAudit = evaluateBridgeStagingSafety();
     if (!stagingAudit.safeToServeStaging) {
       console.error(

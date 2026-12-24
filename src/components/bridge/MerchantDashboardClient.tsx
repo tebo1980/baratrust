@@ -643,18 +643,25 @@ export default function MerchantDashboardClient({
                     mutedText={mutedText}
                     label="How many participated?"
                     value={`${dashboard.funnel.uniqueParticipants} sessions`}
-                    sub={`${dashboard.funnel.campaignViews} views · anonymous session estimate`}
+                    sub={
+                      dashboard.funnel.campaignViewsAvailable === false
+                        ? 'Page views unavailable · anonymous session estimate'
+                        : `${dashboard.funnel.campaignViews} views · anonymous session estimate`
+                    }
                     badge="VERIFIED"
                   />
                   <KpiCard
                     cardBg={cardBg}
                     mutedText={mutedText}
                     label="Rewards issued & came in?"
-                    value={`${dashboard.funnel.rewardsRedeemed} of ${dashboard.funnel.rewardsIssued}`}
+                    value={`${rec.completedTransactionCount} of ${dashboard.funnel.rewardsIssued}`}
                     sub={
-                      dashboard.funnel.redemptionRatePercent !== null
-                        ? `${dashboard.funnel.redemptionRatePercent}% redemption rate`
-                        : 'No rewards issued yet'
+                      dashboard.funnel.completedVisitRatePercent !== null &&
+                      dashboard.funnel.completedVisitRatePercent !== undefined
+                        ? `${dashboard.funnel.completedVisitRatePercent}% completed visits${dashboard.funnel.rewardsRedeemed !== rec.completedTransactionCount ? ` (${dashboard.funnel.rewardsRedeemed} scanned incl. voids/refunds)` : ''}`
+                        : dashboard.funnel.redemptionRatePercent !== null
+                          ? `${dashboard.funnel.redemptionRatePercent}% redemption rate`
+                          : 'No rewards issued yet'
                     }
                     badge="VERIFIED"
                   />
@@ -735,22 +742,47 @@ export default function MerchantDashboardClient({
                     </p>
                     <div className="mt-4 space-y-3">
                       {[
-                        { label: 'Campaign Views', val: dashboard.funnel.campaignViews },
-                        { label: 'Unique Browser Sessions', val: dashboard.funnel.uniqueParticipants },
-                        { label: 'Rewards Issued', val: dashboard.funnel.rewardsIssued },
-                        { label: 'Verified Redemptions', val: dashboard.funnel.rewardsRedeemed },
+                        {
+                          label: 'Campaign Views',
+                          val: dashboard.funnel.campaignViews,
+                          display:
+                            dashboard.funnel.campaignViewsAvailable === false
+                              ? 'Unavailable'
+                              : String(dashboard.funnel.campaignViews),
+                        },
+                        {
+                          label: 'Unique Browser Sessions',
+                          val: dashboard.funnel.uniqueParticipants,
+                          display: String(dashboard.funnel.uniqueParticipants),
+                        },
+                        {
+                          label: 'Rewards Issued',
+                          val: dashboard.funnel.rewardsIssued,
+                          display: String(dashboard.funnel.rewardsIssued),
+                        },
+                        {
+                          label: 'Verified Completed Visits',
+                          val: rec.completedTransactionCount,
+                          display: String(rec.completedTransactionCount),
+                        },
                       ].map((row) => {
                         const maxVal = Math.max(
                           1,
-                          dashboard.funnel.campaignViews,
+                          dashboard.funnel.campaignViewsAvailable === false
+                            ? 0
+                            : dashboard.funnel.campaignViews,
+                          dashboard.funnel.uniqueParticipants,
                           dashboard.funnel.rewardsIssued
                         );
-                        const pct = Math.min(100, Math.round((row.val / maxVal) * 100));
+                        const pct =
+                          row.display === 'Unavailable'
+                            ? 0
+                            : Math.min(100, Math.round((row.val / maxVal) * 100));
                         return (
                           <div key={row.label}>
                             <div className="flex justify-between text-xs font-semibold">
                               <span>{row.label}</span>
-                              <span>{row.val}</span>
+                              <span>{row.display}</span>
                             </div>
                             <div className="mt-1 h-3 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
                               <div

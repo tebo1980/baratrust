@@ -504,7 +504,7 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
       <div class="kpi-card">
         <div class="kpi-label">Verified Visits</div>
         <div class="kpi-val">${rec.completedTransactionCount}</div>
-        <div class="kpi-sub">${snap.funnel.rewardsRedeemed} of ${snap.funnel.rewardsIssued} claimed passes redeemed${snap.funnel.redemptionRatePercent !== null ? ` (${snap.funnel.redemptionRatePercent}%)` : ''}</div>
+        <div class="kpi-sub">${rec.completedTransactionCount} of ${snap.funnel.rewardsIssued} claimed passes completed${snap.funnel.completedVisitRatePercent !== null && snap.funnel.completedVisitRatePercent !== undefined ? ` (${snap.funnel.completedVisitRatePercent}%)` : snap.funnel.redemptionRatePercent !== null ? ` (${snap.funnel.redemptionRatePercent}%)` : ''}${snap.funnel.rewardsRedeemed !== rec.completedTransactionCount ? ` · ${snap.funnel.rewardsRedeemed} scanned incl. voids/refunds` : ''}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Recorded Sales (Net Paid)</div>
@@ -563,7 +563,7 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
     <table>
       <thead><tr><th>Verified Activity (Recorded Visits)</th><th class="num">Result</th></tr></thead>
       <tbody>
-        <tr><td>Campaign Page Views</td><td class="num">${snap.funnel.campaignViews}</td></tr>
+        <tr><td>Campaign Page Views</td><td class="num">${snap.funnel.campaignViewsAvailable === false ? 'Unavailable' : snap.funnel.campaignViews}</td></tr>
         <tr><td>Estimated Unique Browser Sessions*</td><td class="num">${snap.funnel.uniqueParticipants}</td></tr>
         <tr><td>Rewards Claimed Online</td><td class="num">${snap.funnel.rewardsIssued}</td></tr>
         <tr><td>Verified In-Store Visits (Completed)</td><td class="num"><strong>${rec.completedTransactionCount}</strong></td></tr>

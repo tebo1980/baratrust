@@ -491,6 +491,85 @@
   line-height: 1.55;
 }
 
+/* Clean availability status line (day & night theme adaptive, zero visual clutter) */
+.landing-wrapper .bridge-availability-line {
+  margin: 4px 0 12px;
+  font-size: 0.92rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.landing-wrapper .bridge-availability-line strong {
+  color: var(--mint-dark);
+  font-weight: 800;
+}
+
+.landing-wrapper[data-theme="dark"] .bridge-availability-line strong {
+  color: var(--mint);
+}
+
+/* Two-column comparison & explanation boxes (Available Today vs Coming Soon, Associated vs Incremental) */
+.landing-wrapper .bridge-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 18px;
+  margin-top: 26px;
+}
+
+.landing-wrapper .bridge-compare-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 22px 24px;
+}
+
+.landing-wrapper .bridge-compare-card h3 {
+  font-size: 1.04rem;
+  margin: 0 0 8px;
+}
+
+.landing-wrapper .bridge-compare-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.55;
+}
+
+.landing-wrapper .bridge-compare-kicker {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--mint-dark);
+}
+
+.landing-wrapper[data-theme="dark"] .bridge-compare-kicker {
+  color: var(--mint);
+}
+
+/* Concise Founding Merchant Program card */
+.landing-wrapper .bridge-founding-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: 32px;
+  max-width: 820px;
+}
+
+.landing-wrapper .bridge-founding-card h2 {
+  margin-top: 6px;
+  margin-bottom: 12px;
+}
+
+.landing-wrapper .bridge-founding-card p {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
 @media (max-width: 1040px) {
   .landing-wrapper .bridge-concepts-grid {
     grid-template-columns: repeat(2, 1fr);
@@ -509,14 +588,16 @@
 @media (max-width: 850px) {
   .landing-wrapper .bridge-steps-grid,
   .landing-wrapper .bridge-industries-grid,
-  .landing-wrapper .bridge-faq-grid {
+  .landing-wrapper .bridge-faq-grid,
+  .landing-wrapper .bridge-compare-grid {
     grid-template-columns: 1fr;
   }
 }
 
 @media (max-width: 560px) {
-  .landing-wrapper .bridge-analytics-shell {
-    padding: 18px;
+  .landing-wrapper .bridge-analytics-shell,
+  .landing-wrapper .bridge-founding-card {
+    padding: 20px;
   }
   .landing-wrapper .bridge-kpi-grid,
   .landing-wrapper .bridge-concepts-grid,

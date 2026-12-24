@@ -117,7 +117,7 @@ export default function LandingPage() {
         </div>
         <div className="mobile-subnav" aria-label="Quick navigation">
           <div className="wrap mobile-subnav-inner">
-            <Link href="/bridge" style={{ fontWeight: 800 }}>BaraTrust Bridge</Link>
+            <Link href="/bridge/demo" style={{ fontWeight: 800 }}>Try the Demo</Link>
             <a href="#implementation">Services</a>
             <a href="#pulse">Pulse · $99/mo</a>
             <Link href="/contact">Contact</Link>
@@ -158,6 +158,12 @@ export default function LandingPage() {
                   onClick={() => trackPublicConversionEvent("sample_pulse_viewed", "hero")}
                 >
                   See a Sample Report
+                </Link>
+                <Link
+                  className="btn secondary"
+                  href="/bridge/demo"
+                >
+                  Try the Demo
                 </Link>
                 <a
                   className="btn secondary"
@@ -255,7 +261,7 @@ export default function LandingPage() {
               <article className="capability-card">
                 <span className="capability-num">06</span>
                 <h3>Interactive customer engagement</h3>
-                <p>Branded interactive promotions, loyalty enrollment experiences, and measurable customer visits built through BaraTrust Bridge — campaigns starting at $499.</p>
+                <p>Branded interactive promotions, loyalty enrollment experiences, and measurable customer visits through BaraTrust Bridge — planned campaign pricing starting at $499 (merchant campaigns coming soon).</p>
               </article>
             </div>
 
@@ -282,42 +288,44 @@ export default function LandingPage() {
           <div className="wrap who-grid">
             <div>
               <p className="eyebrow">BaraTrust Bridge</p>
-              <h2>Turn online attention into real-world customers.</h2>
+              <p className="bridge-availability-line">
+                <strong>Interactive Demo Available</strong>
+                <span aria-hidden="true"> · </span>
+                <span>Merchant Campaigns Coming Soon</span>
+              </p>
+              <h2>Turn online engagement into measurable in-store visits.</h2>
               <p className="bridge-subhead">
-                Have a slow Wednesday? Empty tables? Unused appointment slots? Customers who visit once and never return?
+                Create interactive promotions, reward customers and discover what brings them back.
               </p>
               <p>
-                BaraTrust Bridge creates interactive experiences designed to bring customers through your doors, encourage repeat visits and help you understand what your promotions actually accomplish.
-              </p>
-              <p>
-                <strong>Find the opportunity. Build the bridge. Measure the results.</strong> Campaigns starting at $499. Includes campaign planning, a branded interactive experience, reward configuration, redemption setup and a campaign performance review. No Business Pulse subscription required.
+                <strong>Find the opportunity. Build the bridge. Measure the results.</strong> Planned campaign pricing starting at $499. Merchant campaigns coming soon. No Business Pulse subscription required.
               </p>
 
               <div className="cta-row" style={{ marginTop: "24px" }}>
                 <Link href="/bridge/demo" className="btn primary">
-                  Try the Interactive Demo
+                  Try the Demo
                 </Link>
-                <Link href="/bridge" className="btn secondary">
-                  Explore BaraTrust Bridge
-                </Link>
-              </div>
-              <p className="micro">
-                Fictional merchant preview: Lantern Lane Arcade &amp; Kitchen · No login or personal form fields · Merchant-funded rewards, advertising, specialized integrations and third-party costs may be additional; your complete scope and pricing are agreed upon before work begins ·{" "}
                 <Link
                   href="/contact?interest=bridge"
                   onClick={() =>
-                    trackBridgeAnalyticsEvent("bridge_contact_cta_clicked", "bridge_section")
+                    trackBridgeAnalyticsEvent("bridge_interest_cta_clicked", "bridge_section")
                   }
-                  className="hero-inline-link"
+                  className="btn secondary"
                 >
-                  Let’s Build Your Bridge
+                  Register Your Interest
+                </Link>
+              </div>
+              <p className="micro">
+                Fictional merchant preview: Lantern Lane Arcade &amp; Kitchen · No login or personal form fields ·{" "}
+                <Link href="/bridge" className="hero-inline-link">
+                  Learn About BaraTrust Bridge
                 </Link>
                 .
               </p>
             </div>
 
             <MysteryLanternPreviewCard
-              ctaLabel="Try the Interactive Demo"
+              ctaLabel="Try the Demo"
               href="/bridge/demo"
               idPrefix="home-bridge-lantern"
             />

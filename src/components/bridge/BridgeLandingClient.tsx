@@ -68,20 +68,24 @@ interface BridgeFaqItem {
 
 const BRIDGE_FAQS: readonly BridgeFaqItem[] = [
   {
-    q: 'Do I need Business Pulse first?',
-    a: 'No. No Business Pulse subscription required. You can commission a BaraTrust Bridge campaign independently without subscribing to Business Pulse ($99/month).',
+    q: 'Is BaraTrust Bridge available for merchant campaigns right now?',
+    a: 'The interactive customer and simulated merchant demonstration is available to try today. Live merchant campaigns are coming soon — you can register your interest now with no obligation or payment required.',
   },
   {
-    q: 'How much does a campaign cost?',
-    a: 'Campaigns starting at $499. Includes campaign planning, a branded interactive experience, reward configuration, redemption setup and a campaign performance review. No Business Pulse subscription required. Merchant-funded rewards, advertising, specialized integrations and third-party costs may be additional. Your complete scope and pricing are agreed upon before work begins.',
+    q: 'Do I need Business Pulse first?',
+    a: 'No. No Business Pulse subscription required. When merchant campaigns open, you will be able to run a BaraTrust Bridge campaign independently without subscribing to Business Pulse ($99/month).',
+  },
+  {
+    q: 'How much will a campaign cost?',
+    a: 'Planned campaign pricing starting at $499. Merchant campaigns coming soon. Planned campaigns include campaign planning, a branded interactive experience, reward configuration, redemption setup and a campaign performance review. No Business Pulse subscription required. Merchant-funded rewards, advertising, specialized integrations and third-party costs may be additional. Your complete scope and pricing are agreed upon before work begins.',
   },
   {
     q: 'How much work will this create for my employees?',
-    a: 'Redemption procedures are planned around your existing team workflow and agreed upon before launch, so verifying a customer reward fits naturally into counter, dining room, or checkout operations.',
+    a: 'Upcoming merchant campaigns are being designed for a quick smartphone or tablet redemption check — scanning a customer’s QR code or entering a short fallback code, recording the qualifying purchase, and confirming in seconds.',
   },
   {
     q: 'Can I control how much the promotion costs me?',
-    a: 'Yes. Campaigns can include configurable reward quantities, eligibility rules, minimum-purchase requirements, redemption windows, expiration dates, and promotional limits, subject to the agreed implementation.',
+    a: 'Yes. Planned campaigns include configurable reward quantities, eligibility rules, minimum-purchase requirements, redemption windows, expiration dates, and promotional limits agreed upon before launch.',
   },
   {
     q: 'How long does a campaign run?',
@@ -109,7 +113,7 @@ const BRIDGE_FAQS: readonly BridgeFaqItem[] = [
   },
   {
     q: 'Does the experience have to be a game?',
-    a: 'No. Games and mystery reveals are just one option. Bridge can also be built around trivia, educational experiences, digital coupons, seasonal promotions, video engagement, or loyalty enrollment.',
+    a: 'No. Games and mystery reveals are just one option. Bridge can also be scoped around trivia, educational experiences, digital coupons, seasonal promotions, video engagement, or loyalty enrollment.',
   },
   {
     q: 'Can it match my business branding?',
@@ -121,7 +125,7 @@ const BRIDGE_FAQS: readonly BridgeFaqItem[] = [
   },
   {
     q: 'How do you measure campaign results?',
-    a: 'We review participation, verified redemptions, associated customer payments, promotional fulfillment costs, and human-reviewed takeaways — clearly separating observed activity from modeled incremental profitability.',
+    a: 'We review participation, verified redemptions, associated customer payments, promotional fulfillment costs, and human-reviewed takeaways — clearly separating observed activity and associated revenue from modeled incremental revenue and profitability.',
   },
 ];
 
@@ -133,7 +137,9 @@ export default function BridgeLandingClient() {
   useEffect(() => {
     if (!landingViewedRef.current) {
       landingViewedRef.current = true;
-      trackBridgeAnalyticsEvent('bridge_landing_viewed', 'bridge_page');
+      trackBridgeAnalyticsEvent('bridge_landing_viewed', 'bridge_page', {
+        dedupeKey: 'bridge_landing_page_visit',
+      });
     }
 
     const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
@@ -189,7 +195,7 @@ export default function BridgeLandingClient() {
             <Link href="/sample-pulse">Sample Report</Link>
             <Link href="/contact?interest=bridge">Contact</Link>
             <Link className="nav-cta" href="/bridge/demo">
-              Try Interactive Demo
+              Try the Demo
             </Link>
             <button
               id="theme-toggle"
@@ -205,8 +211,8 @@ export default function BridgeLandingClient() {
         <div className="mobile-subnav" aria-label="Quick navigation">
           <div className="wrap mobile-subnav-inner">
             <Link href="/">Home</Link>
-            <Link href="/bridge" aria-current="page" style={{ fontWeight: 800 }}>
-              BaraTrust Bridge
+            <Link href="/bridge/demo" style={{ fontWeight: 800 }}>
+              Try the Demo
             </Link>
             <Link href="/pricing">Pricing</Link>
             <Link href="/contact?interest=bridge">Contact</Link>
@@ -220,19 +226,24 @@ export default function BridgeLandingClient() {
           <div className="wrap hero-grid">
             <div>
               <p className="eyebrow">BaraTrust Bridge</p>
-              <h1>Give customers a reason to walk through your door.</h1>
+              <p className="bridge-availability-line">
+                <strong>Interactive Demo Available</strong>
+                <span aria-hidden="true"> · </span>
+                <span>Merchant Campaigns Coming Soon</span>
+              </p>
+              <h1>Turn online engagement into measurable in-store visits.</h1>
               <p className="hero-copy">
-                We create interactive promotions that connect online engagement with in-store visits, purchases and repeat business. Then we help you understand what worked, what it cost and what to do next.
+                BaraTrust Bridge is our upcoming interactive promotions service designed to reward customers, verify in-store redemptions, and help you discover what brings people back.
               </p>
               <div className="hero-proof-block">
                 <p className="hero-tagline">
                   Find the opportunity. Build the bridge. Measure the results.
                 </p>
                 <p className="hero-trust-line">
-                  Campaigns starting at $499. No Business Pulse subscription required.
+                  Planned campaign pricing starting at $499. Merchant campaigns coming soon.
                 </p>
                 <p className="hero-pricing-line">
-                  Includes campaign planning, a branded interactive experience, reward configuration, redemption setup and a campaign performance review.
+                  Planned commercial campaigns will include campaign planning, a branded interactive experience, reward configuration, redemption setup and a campaign performance review — with no Business Pulse subscription required.
                 </p>
               </div>
               <div className="cta-row">
@@ -240,16 +251,18 @@ export default function BridgeLandingClient() {
                   href="/bridge/demo"
                   className="btn primary"
                 >
-                  Try the Interactive Demo
+                  Try the Demo
                 </Link>
                 <Link
                   href="/contact?interest=bridge"
                   onClick={() =>
-                    trackBridgeAnalyticsEvent('bridge_contact_cta_clicked', 'bridge_page')
+                    trackBridgeAnalyticsEvent('bridge_interest_cta_clicked', 'bridge_page', {
+                      dedupeKey: 'bridge_page_hero_interest',
+                    })
                   }
                   className="btn secondary"
                 >
-                  Let’s Talk About Your Business
+                  Register Your Interest
                 </Link>
               </div>
               <p className="micro">
@@ -262,44 +275,62 @@ export default function BridgeLandingClient() {
             </div>
 
             <MysteryLanternPreviewCard
-              ctaLabel="Try the Interactive Demo"
+              ctaLabel="Try the Demo"
               href="/bridge/demo"
               idPrefix="bridge-hero-lantern"
             />
           </div>
         </section>
 
-        {/* SECTION B — HOW IT WORKS */}
+        {/* SECTION B — HOW IT WORKS (END-TO-END CUSTOMER + MERCHANT + MEASUREMENT FLOW) */}
         <section id="how-bridge-works" className="section alt">
           <div className="wrap">
             <p className="eyebrow">How BaraTrust Bridge works</p>
-            <h2>Find the opportunity. Build the bridge. Measure the results.</h2>
+            <h2>From online interaction to verified visit and plain-English review.</h2>
             <p className="section-intro">
-              Every Bridge campaign starts with a clear commercial goal and ends with an honest look at what actually happened.
+              Every Bridge campaign connects a simple customer experience with practical staff verification and transparent financial measurement.
             </p>
 
             <div className="bridge-steps-grid">
               <article className="bridge-step-card">
                 <span className="number">01</span>
-                <h3>Find the opportunity.</h3>
+                <h3>Interactive promotion &amp; digital reward</h3>
                 <p>
-                  Identify slower business periods, underused capacity, customer retention opportunities or other measurable commercial goals.
+                  Customers open your branded promotion from social media, your website, or a printed QR code — no app download or login required. One tap reveals a digital reward ticket with a scannable QR code, manual fallback code, eligibility rules, and expiration.
                 </p>
               </article>
 
               <article className="bridge-step-card">
                 <span className="number">02</span>
-                <h3>Build the bridge.</h3>
+                <h3>Simple merchant reward validation</h3>
                 <p>
-                  Create a branded experience that encourages customers to take a specific action.
+                  When the customer visits in person, staff will scan the QR code or enter the fallback code on an ordinary phone or tablet, confirm the qualifying purchase subtotal, and complete single-use redemption in seconds — preventing expired or screenshot reuse.
                 </p>
               </article>
 
               <article className="bridge-step-card">
                 <span className="number">03</span>
-                <h3>Measure the results.</h3>
+                <h3>Measured results &amp; human interpretation</h3>
                 <p>
-                  Review participation, verified redemptions, associated purchases, promotional costs and estimated financial impact.
+                  BaraTrust tracks participation, verified redemptions, associated customer payments, and promotional fulfillment costs — then Todd and Noelah review the numbers with you to explain what worked, what it cost, and whether to repeat, adjust, or stop.
+                </p>
+              </article>
+            </div>
+
+            <div className="bridge-compare-grid" aria-label="Interactive demonstration versus upcoming commercial capabilities">
+              <article className="bridge-compare-card">
+                <span className="bridge-compare-kicker">Available Today · Public Demo</span>
+                <h3>Interactive customer &amp; simulated merchant preview</h3>
+                <p>
+                  Try our fictional <strong>Lantern Lane Arcade &amp; Kitchen</strong> Mystery Lantern experience right now, receive a scannable demonstration QR ticket with a 5-minute browser cooldown, and test the single-device simulated cashier verification flow. All demo data is fictional and isolated in your browser.
+                </p>
+              </article>
+
+              <article className="bridge-compare-card">
+                <span className="bridge-compare-kicker">Coming Soon · Commercial Campaigns</span>
+                <h3>Live merchant campaigns &amp; server-verified redemptions</h3>
+                <p>
+                  We are completing production multi-merchant infrastructure for authenticated staff redemption, server-enforced inventory and exposure limits, verified transaction accounting, and human-reviewed campaign reports. Planned campaign pricing starts at $499.
                 </p>
               </article>
             </div>
@@ -425,8 +456,27 @@ export default function BridgeLandingClient() {
             <p className="eyebrow">What business owners can measure</p>
             <h2>Clear numbers — not vanity impressions.</h2>
             <p className="section-intro">
-              Most promotions leave owners guessing whether a discount helped or quietly lost money. Below is a read-only preview of the accounting and human-reviewed analysis from our fictional Lantern Lane demonstration cohort.
+              Most promotions leave owners guessing whether a discount helped or quietly lost money. Below is how upcoming Bridge reports will separate observed activity from modeled profitability, using our fictional Lantern Lane demonstration cohort.
             </p>
+
+            {/* Explicit distinction between Associated Revenue and Estimated Incremental Revenue */}
+            <div className="bridge-compare-grid" aria-label="Difference between associated revenue and estimated incremental revenue">
+              <article className="bridge-compare-card">
+                <span className="bridge-compare-kicker">Observed Transaction Activity</span>
+                <h3>Associated revenue</h3>
+                <p>
+                  The total qualifying purchases recorded when customers redeem a campaign reward (in the fictional example below, <strong>$1,760</strong> pre-discount and <strong>$1,725</strong> paid after $35 in bill discounts). Some of those guests might have visited your business even without the promotion.
+                </p>
+              </article>
+
+              <article className="bridge-compare-card">
+                <span className="bridge-compare-kicker">Disclosed Commercial Estimate</span>
+                <h3>Estimated incremental revenue</h3>
+                <p>
+                  The conservative share of associated revenue modeled as genuinely new business driven by the campaign (for example, <strong>60%</strong> assumed incrementality = <strong>$1,056</strong>). BaraTrust never treats total associated revenue as proven incremental revenue, and Todd and Noelah help you interpret the gap honestly.
+                </p>
+              </article>
+            </div>
 
             <div className="bridge-analytics-shell" aria-label="Read-only fictional demonstration analytics summary">
               <div className="bridge-analytics-banner">
@@ -570,44 +620,76 @@ export default function BridgeLandingClient() {
           </div>
         </section>
 
-        {/* SECTION G — BUSINESS PULSE CONNECTION */}
+        {/* SECTION G — BUSINESS PULSE CONNECTION & PLANNED PRICING */}
         <section id="pulse-connection" className="section alt">
           <div className="wrap who-grid">
             <div>
               <p className="eyebrow">Business Pulse + BaraTrust Bridge</p>
               <h2>One service can lead naturally to the other.</h2>
               <p className="section-intro">
-                <strong>Business Pulse ($99/month)</strong> helps uncover overlooked opportunities, slow periods, competitor shifts, and customer friction through ongoing human-reviewed research.
+                <strong>Business Pulse ($99/month)</strong> is available today and helps uncover overlooked opportunities, slow periods, competitor shifts, and customer friction through ongoing human-reviewed research.
               </p>
               <p>
-                When a Business Pulse report surfaces a clear customer-traffic or retention opportunity, <strong>BaraTrust Bridge</strong> gives you a practical way to build a branded, measurable promotion around it — and see whether the idea actually pays off.
+                When a Business Pulse report surfaces a clear customer-traffic or retention opportunity, upcoming <strong>BaraTrust Bridge</strong> campaigns will offer a practical way to build a branded, measurable promotion around it — and see whether the idea actually pays off.
               </p>
               <div className="starter-note">
                 <strong>No Business Pulse subscription required</strong>
                 <span>
-                  Purchasing Business Pulse is completely optional. You can purchase BaraTrust Bridge independently without subscribing to Business Pulse, or start with Business Pulse ($99/month) and add a Bridge campaign only if a worthwhile opportunity comes up.
+                  Purchasing Business Pulse is completely optional. When merchant campaigns launch, you will be able to run BaraTrust Bridge independently without subscribing to Business Pulse, or start with Business Pulse ($99/month) today and add a Bridge campaign later if a worthwhile opportunity comes up.
                 </span>
               </div>
             </div>
 
             <aside className="reality-card" style={{ marginTop: 0 }}>
-              <p className="card-kicker">BaraTrust Bridge · Campaigns Starting at $499</p>
+              <p className="card-kicker">Planned Campaign Pricing Starting at $499 · Coming Soon</p>
               <ul>
                 <li>Campaign planning around a clear commercial goal</li>
                 <li>A branded interactive experience tailored to your business</li>
                 <li>Reward configuration, eligibility rules, and promotional limits</li>
-                <li>Redemption setup aligned with your everyday workflow</li>
-                <li>A campaign performance review with plain-English takeaways</li>
+                <li>Redemption setup aligned with your everyday staff workflow</li>
+                <li>A human-reviewed campaign performance review with plain-English takeaways</li>
               </ul>
               <p className="card-bottom">
-                No Business Pulse subscription required. Merchant-funded rewards, advertising, specialized integrations and third-party costs may be additional. Your complete scope and pricing are agreed upon before work begins.
+                Merchant campaigns coming soon. No Business Pulse subscription required. Merchant-funded rewards, advertising, specialized integrations and third-party costs may be additional. Your complete scope and pricing are agreed upon before work begins.
               </p>
             </aside>
           </div>
         </section>
 
+        {/* FOUNDING MERCHANT PROGRAM */}
+        <section id="founding-merchants" className="section">
+          <div className="wrap">
+            <div className="bridge-founding-card">
+              <p className="eyebrow">Founding Merchant Program</p>
+              <h2>Explore early BaraTrust Bridge merchant campaigns.</h2>
+              <p>
+                Be among the first businesses to explore BaraTrust Bridge. We’re preparing our initial merchant campaigns and welcome business owners interested in bringing interactive promotions to their customers.
+              </p>
+              <p style={{ fontSize: '0.92rem' }}>
+                Planned campaign pricing starting at $499. Merchant campaigns coming soon. Registering your interest simply starts a conversation with Todd and Noelah — with no payment required and no obligation.
+              </p>
+              <div className="cta-row" style={{ marginTop: '20px' }}>
+                <Link
+                  href="/contact?interest=bridge"
+                  onClick={() =>
+                    trackBridgeAnalyticsEvent('bridge_interest_cta_clicked', 'bridge_page', {
+                      dedupeKey: 'bridge_page_founding_interest',
+                    })
+                  }
+                  className="btn primary"
+                >
+                  Register Your Interest
+                </Link>
+                <Link href="/bridge/demo" className="btn secondary">
+                  Try the Demo
+                </Link>
+              </div>
+            </div>
+          </div>
+        </section>
+
         {/* SECTION H — FREQUENTLY ASKED QUESTIONS */}
-        <section id="faq" className="section">
+        <section id="faq" className="section alt">
           <div className="wrap">
             <p className="eyebrow">Frequently asked questions</p>
             <h2>Plain answers before you spend a dollar.</h2>
@@ -626,23 +708,25 @@ export default function BridgeLandingClient() {
         {/* SECTION I — FINAL CTA */}
         <section className="section dark">
           <div className="wrap">
-            <p className="eyebrow">Start a conversation</p>
+            <p className="eyebrow">Merchant campaigns coming soon</p>
             <h2>What would you like more customers to do?</h2>
             <p className="section-intro light-copy">
-              Tell us about your business, your slower periods and what you would like to accomplish. We’ll help you determine whether a Bridge campaign makes sense.
+              Tell us about your business, your slower periods and what you would like to accomplish. Register your interest so Todd and Noelah can follow up as initial merchant campaigns open.
             </p>
             <div className="cta-row" style={{ marginTop: '24px' }}>
               <Link
                 href="/contact?interest=bridge"
                 onClick={() =>
-                  trackBridgeAnalyticsEvent('bridge_contact_cta_clicked', 'bridge_page')
+                  trackBridgeAnalyticsEvent('bridge_interest_cta_clicked', 'bridge_page', {
+                    dedupeKey: 'bridge_page_footer_interest',
+                  })
                 }
                 className="btn primary"
               >
-                Let’s Build Your Bridge
+                Register Your Interest
               </Link>
               <Link href="/bridge/demo" className="btn secondary">
-                Try the Interactive Demo
+                Try the Demo
               </Link>
               <BookingLink surface="bridge_page" className="btn secondary">
                 Book a Free 15-Minute Conversation

@@ -85,7 +85,7 @@ export default function ContactPage() {
               </h1>
               <p className="section-intro">
                 <strong>
-                  Reach Todd &amp; Noelah any time — day or night — for business research, implementation projects, BaraTrust Bridge campaigns, or personal research questions.
+                  Reach Todd &amp; Noelah any time — day or night — for business research, implementation projects, BaraTrust Bridge early merchant interest, or personal research questions.
                 </strong>
               </p>
               <p>
@@ -105,10 +105,11 @@ export default function ContactPage() {
                   across Protect, Improve, Grow, and Save
                 </li>
                 <li>
-                  <strong>BaraTrust Bridge — Campaigns starting at $499:</strong> Includes campaign planning, a branded interactive experience, reward configuration, redemption setup and a campaign performance review. No Business Pulse subscription required. Merchant-funded rewards, advertising, specialized integrations and third-party costs may be additional; your complete scope and pricing are agreed upon before work begins —{" "}
+                  <strong>BaraTrust Bridge — Planned campaign pricing starting at $499 (Merchant campaigns coming soon):</strong> Register your interest for early merchant campaigns with no obligation or payment required, or{" "}
                   <Link href="/bridge/demo" style={{ textDecoration: "underline", fontWeight: 700 }}>
-                    try the interactive demo
+                    try the interactive demo today
                   </Link>
+                  . No Business Pulse subscription will be required.
                 </li>
                 <li>
                   <strong>Individual Research &amp; Implementation Projects:</strong> Commission custom research, website development, or database/CRM and automation projects — purchasing Business Pulse is not required, and your complete scope and pricing are agreed upon before work begins.

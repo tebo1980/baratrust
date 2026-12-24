@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   LANTERN_LANE_PUBLIC_DEMO,
@@ -10,6 +10,7 @@ import {
   markPersistedPublicDemoRedeemed,
   resolvePublicDemoRewardById,
 } from '@/lib/bridge/public-demo-storage';
+import { trackBridgeAnalyticsEvent } from '@/lib/analytics';
 
 interface Props {
   demoReference: string;
@@ -42,8 +43,16 @@ export default function PublicDemoVerifyClient({
   const [subtotalInput, setSubtotalInput] = useState('44.00');
   const [redeemedSubtotal, setRedeemedSubtotal] = useState<number | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const merchantViewTrackedRef = useRef(false);
 
   useEffect(() => {
+    if (!merchantViewTrackedRef.current) {
+      merchantViewTrackedRef.current = true;
+      trackBridgeAnalyticsEvent('bridge_merchant_demo_viewed', 'bridge_demo_verify', {
+        dedupeKey: `merchant_demo_view:${demoReference.toUpperCase()}`,
+      });
+    }
+
     const { ticket } = loadPersistedPublicDemoTicket();
     if (ticket && ticket.demoReference.toUpperCase() === demoReference.toUpperCase()) {
       setRewardId(ticket.rewardId);
@@ -243,11 +252,24 @@ export default function PublicDemoVerifyClient({
                   </Link>
                   <Link
                     href="/contact?interest=bridge"
+                    onClick={() =>
+                      trackBridgeAnalyticsEvent('bridge_interest_cta_clicked', 'bridge_demo_verify', {
+                        dedupeKey: `merchant_demo_interest:${demoReference.toUpperCase()}`,
+                      })
+                    }
                     className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl border border-[#143B2E] bg-white px-4 py-2 text-xs font-bold text-[#143B2E] hover:bg-emerald-50"
                   >
-                    Build This for My Business
+                    Register Your Interest
                   </Link>
                 </div>
+                <p className="mt-3 text-center">
+                  <Link
+                    href="/bridge"
+                    className="font-semibold text-[#143B2E] underline underline-offset-4 hover:text-emerald-800"
+                  >
+                    Learn About BaraTrust Bridge
+                  </Link>
+                </p>
               </div>
             )}
 

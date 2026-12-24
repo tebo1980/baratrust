@@ -2,17 +2,17 @@ import type { Metadata } from 'next';
 import BridgeLandingClient from '@/components/bridge/BridgeLandingClient';
 
 export const metadata: Metadata = {
-  title: 'BaraTrust Bridge — Turn Online Attention Into Real-World Customers',
+  title: 'BaraTrust Bridge — Turn Online Engagement Into Measurable In-Store Visits',
   description:
-    'BaraTrust Bridge builds branded interactive promotions that connect online engagement with in-store visits, purchases, and repeat business. Campaigns starting at $499. No Business Pulse subscription required.',
+    'Interactive demo available today; merchant campaigns coming soon. BaraTrust Bridge connects online engagement with measurable in-store visits, rewards, and repeat business. Planned campaign pricing starting at $499.',
   alternates: {
     canonical: 'https://www.baratrust.com/bridge',
   },
   openGraph: {
     type: 'website',
-    title: 'BaraTrust Bridge — Give Customers a Reason to Walk Through Your Door',
+    title: 'BaraTrust Bridge — Interactive Demo Available · Merchant Campaigns Coming Soon',
     description:
-      'Find the opportunity. Build the bridge. Measure the results. Campaigns starting at $499, with no Business Pulse subscription required.',
+      'Turn online engagement into measurable in-store visits. Try the interactive demo today. Planned campaign pricing starting at $499; merchant campaigns coming soon.',
     url: 'https://www.baratrust.com/bridge',
     siteName: 'BaraTrust',
     images: [

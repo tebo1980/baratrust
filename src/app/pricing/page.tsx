@@ -156,7 +156,7 @@ export default function PricingPage() {
                 </li>
                 <li className="flex items-start gap-3">
                   <CheckCircle2 className="w-4 h-4 text-amber-400 mt-1 flex-shrink-0" />
-                  <span><strong>Hands-on implementation costs extra:</strong> Websites, database/CRM and automation implementation, custom research, and interactive customer engagement (including BaraTrust Bridge campaigns starting at $499) are optional and quoted upfront as a flat, pre-approved project fee</span>
+                  <span><strong>Hands-on implementation costs extra:</strong> Websites, database/CRM and automation implementation, custom research, and upcoming interactive customer engagement campaigns (BaraTrust Bridge planned starting at $499) are optional and quoted upfront as a flat, pre-approved project fee</span>
                 </li>
               </ul>
             </div>
@@ -177,28 +177,28 @@ export default function PricingPage() {
             </div>
           </div>
 
-          {/* Card 3: BaraTrust Bridge — Campaigns Starting at $499 */}
+          {/* Card 3: BaraTrust Bridge — Planned Campaign Pricing Starting at $499 (Coming Soon) */}
           <div className="bg-[#0A131C] border border-emerald-500/35 rounded-2xl p-8 md:p-9 shadow-xl flex flex-col justify-between relative overflow-hidden">
             <div className="absolute top-0 right-0 px-3.5 py-1.5 bg-emerald-400/15 border-b border-l border-emerald-400/30 text-emerald-300 font-mono font-bold text-[11px] uppercase tracking-wider rounded-bl-xl">
-              STANDALONE CAMPAIGN
+              COMING SOON
             </div>
 
             <div className="space-y-6">
               <div>
                 <span className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-400">
-                  Interactive Customer Engagement · Measurable Promotions
+                  Interactive Demo Available · Merchant Campaigns Coming Soon
                 </span>
                 <h2 className="text-2xl md:text-3xl font-bold text-white font-serif mt-1">
                   BaraTrust Bridge
                 </h2>
                 <p className="text-slate-400 text-sm mt-2">
-                  Campaigns starting at $499. Includes campaign planning, a branded interactive experience, reward configuration, redemption setup and a campaign performance review. No Business Pulse subscription required.
+                  Planned campaign pricing starting at $499. Merchant campaigns coming soon. Planned campaigns will include campaign planning, a branded interactive experience, reward configuration, redemption setup and a campaign performance review — with no Business Pulse subscription required.
                 </p>
               </div>
 
               <div className="flex items-baseline gap-2 pt-2 pb-4 border-b border-slate-800">
                 <span className="text-5xl font-bold text-white font-serif">$499</span>
-                <span className="text-slate-400 font-mono text-sm">starting · per campaign</span>
+                <span className="text-slate-400 font-mono text-sm">planned starting · coming soon</span>
               </div>
 
               <ul className="space-y-3.5 text-sm text-slate-300">
@@ -227,20 +227,24 @@ export default function PricingPage() {
 
             <div className="pt-8 space-y-3">
               <p className="text-xs text-slate-400 leading-relaxed pb-1">
-                Merchant-funded rewards, advertising, specialized integrations and third-party costs may be additional. Your complete scope and pricing are agreed upon before work begins.
+                Merchant campaigns coming soon. Merchant-funded rewards, advertising, specialized integrations and third-party costs may be additional. Your complete scope and pricing are agreed upon before work begins.
               </p>
               <Link
                 href="/bridge/demo"
                 className="w-full py-4 bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold rounded-lg text-base transition-colors flex items-center justify-center gap-2 shadow-lg"
               >
-                Try the Interactive Demo <ArrowRight className="w-5 h-5" />
+                Try the Demo <ArrowRight className="w-5 h-5" />
               </Link>
               <Link
                 href="/contact?interest=bridge"
-                onClick={() => trackBridgeAnalyticsEvent('bridge_contact_cta_clicked', 'pricing_page')}
+                onClick={() =>
+                  trackBridgeAnalyticsEvent('bridge_interest_cta_clicked', 'pricing_page', {
+                    dedupeKey: 'pricing_page_bridge_interest',
+                  })
+                }
                 className="w-full py-3 bg-slate-800/80 hover:bg-slate-800 text-slate-200 font-semibold rounded-lg text-sm transition-colors flex items-center justify-center border border-slate-700"
               >
-                Let’s Build Your Bridge
+                Register Your Interest
               </Link>
             </div>
           </div>
@@ -299,7 +303,7 @@ export default function PricingPage() {
               Act in-house for $0 extra — or get an upfront flat quote before we build anything.
             </h3>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Your $99/month Business Pulse never locks you into project fees — and purchasing Business Pulse is not required to commission individual research or implementation projects. Whether a report surfaces an opportunity or you already have a goal in mind (custom research, website development and improvement, database/CRM and automation implementation, or a BaraTrust Bridge interactive campaign), we agree on scope and pricing in writing before any work begins.
+              Your $99/month Business Pulse never locks you into project fees — and purchasing Business Pulse is not required to commission individual research or implementation projects. Whether a report surfaces an opportunity or you already have a goal in mind (custom research, website development and improvement, database/CRM and automation implementation, or registering interest for upcoming BaraTrust Bridge campaigns), we agree on scope and pricing in writing before any work begins.
             </p>
           </div>
           <div className="flex flex-col sm:flex-row gap-3">

@@ -906,15 +906,19 @@ test('Acquisition Engine V1 — Sample Business Pulse Illustrative Disclosures &
   assert.match(homeHtml, /Purchasing Business Pulse is not required to commission individual research or implementation projects\./);
   assert.match(homeHtml, /Let’s Talk About Your Project/);
 
-  // BaraTrust Bridge Section & Public Integration CTAs
+  // BaraTrust Bridge Section & Public Pre-Launch CTAs
   assert.match(homeHtml, /BaraTrust Bridge/);
-  assert.match(homeHtml, /Turn online attention into real-world customers\./);
-  assert.match(homeHtml, /Have a slow Wednesday\? Empty tables\? Unused appointment slots\?/);
+  assert.match(homeHtml, /Interactive Demo Available/);
+  assert.match(homeHtml, /Merchant Campaigns Coming Soon/);
+  assert.match(homeHtml, /Turn online engagement into measurable in-store visits\./);
+  assert.match(homeHtml, /Create interactive promotions, reward customers and discover what brings them back\./);
   assert.match(homeHtml, /Find the opportunity\. Build the bridge\. Measure the results\./);
-  assert.match(homeHtml, /Try the Interactive Demo/);
-  assert.match(homeHtml, /Explore BaraTrust Bridge/);
+  assert.match(homeHtml, /Planned campaign pricing starting at \$499\. Merchant campaigns coming soon\./);
+  assert.match(homeHtml, /Try the Demo/);
+  assert.match(homeHtml, /Register Your Interest/);
   assert.match(homeHtml, /href="\/bridge\/demo"/);
   assert.match(homeHtml, /href="\/bridge"/);
+  assert.match(homeHtml, /href="\/contact\?interest=bridge"/);
   assert.match(homeHtml, /Lantern Lane Arcade &amp; Kitchen/);
   // Honest commercial positioning, four pillars, preserved owner quote, Capybara Detective, and Privacy/Terms link
   assert.match(homeHtml, /Our recommendations are based on what makes sense for your business\./);

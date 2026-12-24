@@ -23,7 +23,7 @@ const dmSans = DM_Sans({
 export const metadata: Metadata = {
   metadataBase: new URL('https://www.baratrust.com'),
   title: 'BaraTrust — Watches Your Business So You Don’t Have To',
-  description: 'BaraTrust watches your business so you don’t have to — helping businesses uncover opportunities, solve everyday problems, and implement practical solutions. Business Pulse ($99/month), BaraTrust Bridge campaigns starting at $499, custom research, websites, automation, and a free automated Website Check.',
+  description: 'BaraTrust watches your business so you don’t have to — helping businesses uncover opportunities, solve everyday problems, and implement practical solutions. Business Pulse ($99/month), BaraTrust Bridge interactive demo available (planned campaign pricing starting at $499; merchant campaigns coming soon), custom research, websites, automation, and a free automated Website Check.',
   keywords: 'small business intelligence, Business Pulse, local business growth opportunities, vendor and supplier comparison, customer experience, business reality check, Southern Indiana, New Albany Indiana, Jeffersonville Indiana, Clarksville Indiana, Louisville Kentucky',
   alternates: {
     canonical: 'https://www.baratrust.com',
@@ -31,7 +31,7 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website',
     title: 'BaraTrust — Watches Your Business So You Don’t Have To',
-    description: 'Real people. Real research. Practical solutions. Business Pulse ($99/month), BaraTrust Bridge campaigns starting at $499, custom research, websites, CRM/automation, and a free automated Website Check.',
+    description: 'Real people. Real research. Practical solutions. Business Pulse ($99/month), BaraTrust Bridge interactive demo available (merchant campaigns coming soon, planned starting at $499), custom research, websites, CRM/automation, and a free automated Website Check.',
     url: 'https://www.baratrust.com',
     siteName: 'BaraTrust',
     images: [

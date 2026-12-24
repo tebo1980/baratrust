@@ -592,7 +592,9 @@ export async function submitWebsiteCustomerInquiry(
   const subjectLabel =
     segment === 'CONSUMER'
       ? `Personal Research Inquiry — ${cleanName || normalizedEmail}`
-      : `Business Inquiry — ${cleanOrgName || cleanName || normalizedEmail}`;
+      : serviceCategory === 'BUSINESS_BARATRUST_BRIDGE'
+        ? `BaraTrust Bridge Early Merchant Interest — ${cleanOrgName || cleanName || normalizedEmail}`
+        : `Business Inquiry — ${cleanOrgName || cleanName || normalizedEmail}`;
 
   let ackSubject: string | null = null;
   let ackBody: string | null = null;

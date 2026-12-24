@@ -80,7 +80,9 @@ export default function PublicBridgeDemoClient() {
   const timerRef = useRef<number | null>(null);
   const rewardHeadingRef = useRef<HTMLHeadingElement>(null);
   const demoCompletedForRevealRef = useRef(false);
-  const contactCtaTrackedRef = useRef(false);
+  const interestCtaTrackedRef = useRef(false);
+  const demoLaunchTrackedRef = useRef(false);
+  const launchCycleRef = useRef(1);
 
   const hydrateFromStorage = useCallback(() => {
     const { ticket, storageAvailable } = loadPersistedPublicDemoTicket();
@@ -107,6 +109,13 @@ export default function PublicBridgeDemoClient() {
 
   useEffect(() => {
     hydrateFromStorage();
+
+    if (!demoLaunchTrackedRef.current) {
+      demoLaunchTrackedRef.current = true;
+      trackBridgeAnalyticsEvent('bridge_demo_started', 'bridge_demo', {
+        dedupeKey: 'bridge_demo_launch_1',
+      });
+    }
 
     // Sync simulated redemption status if user opens `/bridge/demo/verify/...` in another tab
     const onStorage = () => hydrateFromStorage();
@@ -208,7 +217,7 @@ export default function PublicBridgeDemoClient() {
       const expiresAtIso = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
       demoCompletedForRevealRef.current = false;
-      contactCtaTrackedRef.current = false;
+      interestCtaTrackedRef.current = false;
       setRestoredFromStorage(false);
 
       const nextResult: ActivePublicDemoResult = {
@@ -244,7 +253,9 @@ export default function PublicBridgeDemoClient() {
       setResult(nextResult);
       setCopiedCode(false);
       playRewardRevealChime(soundEnabled);
-      trackBridgeAnalyticsEvent('bridge_reward_revealed', 'bridge_demo');
+      trackBridgeAnalyticsEvent('bridge_reward_revealed', 'bridge_demo', {
+        dedupeKey: `reveal:${demoReference}`,
+      });
       setLiveAnnouncement(
         `Fictional demonstration reward revealed: ${reward.title}. Demo code ${code}. Fictional demonstration, no cash value.`
       );
@@ -256,7 +267,9 @@ export default function PublicBridgeDemoClient() {
   const handleAnimatedReveal = useCallback(() => {
     if (isAnimating || result) return;
     setIsReplayMode(false);
-    trackBridgeAnalyticsEvent('bridge_demo_started', 'bridge_demo');
+    trackBridgeAnalyticsEvent('bridge_demo_started', 'bridge_demo', {
+      dedupeKey: `bridge_demo_launch_${launchCycleRef.current}`,
+    });
 
     if (prefersReducedMotion) {
       revealFictionalReward();
@@ -276,7 +289,9 @@ export default function PublicBridgeDemoClient() {
   const handleInstantReveal = useCallback(() => {
     if (isAnimating || result) return;
     setIsReplayMode(false);
-    trackBridgeAnalyticsEvent('bridge_demo_started', 'bridge_demo');
+    trackBridgeAnalyticsEvent('bridge_demo_started', 'bridge_demo', {
+      dedupeKey: `bridge_demo_launch_${launchCycleRef.current}`,
+    });
     revealFictionalReward();
   }, [isAnimating, result, revealFictionalReward]);
 
@@ -309,7 +324,8 @@ export default function PublicBridgeDemoClient() {
     }
     clearPersistedPublicDemoTicket();
     demoCompletedForRevealRef.current = false;
-    contactCtaTrackedRef.current = false;
+    interestCtaTrackedRef.current = false;
+    launchCycleRef.current += 1;
     setIsAnimating(false);
     setIsReplayMode(false);
     setRestoredFromStorage(false);
@@ -367,9 +383,11 @@ export default function PublicBridgeDemoClient() {
 
   const handleConsultationCtaClick = () => {
     markDemoCompletedOnce();
-    if (!contactCtaTrackedRef.current) {
-      contactCtaTrackedRef.current = true;
-      trackBridgeAnalyticsEvent('bridge_contact_cta_clicked', 'bridge_demo');
+    if (!interestCtaTrackedRef.current) {
+      interestCtaTrackedRef.current = true;
+      trackBridgeAnalyticsEvent('bridge_interest_cta_clicked', 'bridge_demo', {
+        dedupeKey: `bridge_demo_interest:${result?.demoReference ?? 'active'}`,
+      });
     }
   };
 
@@ -826,7 +844,7 @@ export default function PublicBridgeDemoClient() {
                     </span>
                   </div>
                   <span className="rounded-full border border-emerald-300/30 bg-emerald-400/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#A7F3D0]">
-                    Campaigns starting at $499
+                    Planned from $499 · Coming soon
                   </span>
                 </div>
 
@@ -834,7 +852,7 @@ export default function PublicBridgeDemoClient() {
                   Imagine this experience with your business.
                 </h2>
                 <p className="mt-2 text-sm leading-relaxed text-[#D7E1DC]">
-                  Your branding. Your customers. Your goals. We can build an interactive promotion around what you want your customers to do next.
+                  Your branding. Your customers. Your goals. Merchant campaigns are coming soon — planned campaign pricing starts at $499 with no Business Pulse subscription required.
                 </p>
 
                 <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
@@ -843,14 +861,14 @@ export default function PublicBridgeDemoClient() {
                     onClick={handleConsultationCtaClick}
                     className="inline-flex min-h-[48px] flex-1 items-center justify-center rounded-full bg-[#7BE0B8] px-5 py-3 text-center text-sm font-extrabold text-[#10251A] transition hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7BE0B8] focus-visible:ring-offset-2 focus-visible:ring-offset-[#10251C]"
                   >
-                    Let’s Build Your Bridge
+                    Register Your Interest
                   </Link>
                   <Link
-                    href="/bridge#measure"
+                    href="/bridge"
                     onClick={markDemoCompletedOnce}
                     className="inline-flex min-h-[48px] flex-1 items-center justify-center rounded-full border border-white/25 bg-white/5 px-5 py-3 text-center text-sm font-bold text-white transition hover:border-[#7BE0B8]/60 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7BE0B8]"
                   >
-                    See How Results Are Measured
+                    Learn About BaraTrust Bridge
                   </Link>
                 </div>
 

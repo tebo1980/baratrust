@@ -1,4 +1,10 @@
 {
+  "functions": {
+    "src/app/api/bridge/reports/[reportId]/pdf/route.ts": {
+      "memory": 2048,
+      "maxDuration": 60
+    }
+  },
   "redirects": [
     {
       "source": "/health-score.html",

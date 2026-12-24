@@ -17,6 +17,7 @@
     "@google/genai": "^2.4.0",
     "@google/generative-ai": "^0.24.1",
     "@neondatabase/serverless": "^0.8.1",
+    "@sparticuz/chromium": "^158.0.1",
     "@types/express": "^5.0.6",
     "@vercel/postgres": "^0.10.0",
     "clsx": "^2.1.1",

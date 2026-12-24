@@ -3,6 +3,9 @@ const nextConfig = {
   poweredByHeader: false,
   experimental: {
     serverComponentsExternalPackages: ['playwright', 'playwright-core', '@sparticuz/chromium'],
+    outputFileTracingIncludes: {
+      '/api/bridge/reports/[reportId]/pdf': ['./node_modules/@sparticuz/chromium/bin/**'],
+    },
   },
   images: {
     remotePatterns: [

@@ -796,23 +796,22 @@ async function resolveServerlessChromiumLaunchOptions(
   if (localPath) {
     return { executablePath: localPath };
   }
-  // Support @sparticuz/chromium on Vercel Node.js serverless runtimes when installed
+  // Support @sparticuz/chromium on Vercel Node.js serverless runtimes
   try {
-    const modName = '@sparticuz/chromium';
-    const sparticuz = (await import(/* webpackIgnore: true */ modName)) as {
-      default?: { executablePath: () => Promise<string>; args?: string[] };
-      executablePath?: () => Promise<string>;
-      args?: string[];
-    };
+    const sparticuz = await import('@sparticuz/chromium');
     const api = sparticuz.default ?? sparticuz;
     if (typeof api.executablePath === 'function') {
       const execPath = await api.executablePath();
       if (execPath) {
-        return { executablePath: execPath, args: api.args ?? [] };
+        const baseArgs = Array.isArray(api.args) ? api.args : [];
+        return {
+          executablePath: execPath,
+          args: Array.from(new Set([...baseArgs, '--no-sandbox', '--disable-setuid-sandbox'])),
+        };
       }
     }
   } catch {
-    // @sparticuz/chromium not installed in local dev; Playwright's bundled Chromium will be attempted
+    // @sparticuz/chromium unavailable in local dev; Playwright's bundled Chromium will be attempted
   }
   return {};
 }

@@ -11,6 +11,9 @@ export const ALLOWED_PUBLIC_ANALYTICS_EVENTS = [
   'bridge_demo_started',
   'bridge_reward_revealed',
   'bridge_demo_completed',
+  'bridge_merchant_demo_viewed',
+  'bridge_interest_cta_clicked',
+  'bridge_inquiry_submitted',
   'bridge_contact_cta_clicked',
 ] as const;
 
@@ -32,6 +35,7 @@ export const ALLOWED_PUBLIC_ANALYTICS_SURFACES = [
   'bridge_section',
   'bridge_page',
   'bridge_demo',
+  'bridge_demo_verify',
   'footer',
 ] as const;
 
@@ -120,22 +124,54 @@ export function trackPublicConversionEvent(
   }
 }
 
+export type BridgeAnalyticsEventName =
+  | 'bridge_landing_viewed'
+  | 'bridge_demo_started'
+  | 'bridge_reward_revealed'
+  | 'bridge_demo_completed'
+  | 'bridge_merchant_demo_viewed'
+  | 'bridge_interest_cta_clicked'
+  | 'bridge_inquiry_submitted'
+  | 'bridge_contact_cta_clicked';
+
+export type BridgeAnalyticsSurface =
+  | 'hero'
+  | 'bridge_section'
+  | 'bridge_page'
+  | 'bridge_demo'
+  | 'bridge_demo_verify'
+  | 'contact_page'
+  | 'nav'
+  | 'footer'
+  | 'pricing_page';
+
+const bridgeEventDedupeSet = new Set<string>();
+
+export function resetBridgeAnalyticsDedupeForTests(): void {
+  bridgeEventDedupeSet.clear();
+}
+
 /**
- * QA-safe Bridge analytics tracker. Always validates strictly non-PII payloads and records
- * locally in memory for QA verification; only transmits to GA4 / first-party non-PII counters
- * on live production hosts in real visitor browsers. Never requires a database for `/bridge/demo`.
+ * QA-safe Bridge analytics tracker. Always validates strictly non-PII payloads, deduplicates
+ * when a `dedupeKey` is supplied to prevent double counting, and records locally in memory
+ * for QA verification; only transmits to GA4 / first-party non-PII counters on live
+ * production hosts in real visitor browsers. Never requires a database for `/bridge/demo`.
  */
 export function trackBridgeAnalyticsEvent(
-  eventName:
-    | 'bridge_landing_viewed'
-    | 'bridge_demo_started'
-    | 'bridge_reward_revealed'
-    | 'bridge_demo_completed'
-    | 'bridge_contact_cta_clicked',
-  surface: 'bridge_section' | 'bridge_page' | 'bridge_demo' | 'nav' | 'footer' | 'pricing_page'
+  eventName: BridgeAnalyticsEventName,
+  surface: BridgeAnalyticsSurface,
+  options?: { dedupeKey?: string }
 ): SafeAnalyticsPayload | null {
   const safe = buildSafeAnalyticsPayload({ eventName, surface });
   if (!safe || typeof window === 'undefined') return null;
+
+  if (options?.dedupeKey) {
+    const compositeKey = `${safe.eventName}::${options.dedupeKey}`;
+    if (bridgeEventDedupeSet.has(compositeKey)) {
+      return null;
+    }
+    bridgeEventDedupeSet.add(compositeKey);
+  }
 
   try {
     if (!Array.isArray(window.__baratrustLocalAnalyticsLog)) {

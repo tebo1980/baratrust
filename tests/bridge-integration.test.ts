@@ -14,6 +14,8 @@ import {
 import {
   buildSafeAnalyticsPayload,
   isLiveProductionAnalyticsHost,
+  resetBridgeAnalyticsDedupeForTests,
+  trackBridgeAnalyticsEvent,
 } from '../src/lib/analytics';
 import { SubmitWebsiteInquirySchema } from '../src/lib/customer-intake/service';
 import sitemap from '../src/app/sitemap';
@@ -60,7 +62,7 @@ test('Bridge Integration — Reconciled Phase 2.1 Accounting & Public Demo Selec
   assert.equal(LANTERN_LANE_PUBLIC_DEMO.rewards.length, 5);
 });
 
-test('Bridge Integration — /bridge Commercial Landing Page, Distribution, Merchant Objections & Finalized Pricing', () => {
+test('Bridge Integration — /bridge Commercial Landing Page, Coming Soon Positioning, Founding Merchant Program & Revenue Distinction', () => {
   const contactLinksMod = loadModule('src/components/ContactLinks.tsx', {});
   const bridgeLandingMod = loadModule<{ default: React.ComponentType }>(
     'src/components/bridge/BridgeLandingClient.tsx',
@@ -72,23 +74,27 @@ test('Bridge Integration — /bridge Commercial Landing Page, Distribution, Merc
   );
   const html = renderToStaticMarkup(React.createElement(bridgeLandingMod.default));
 
-  // Section A — Hero & Finalized Pricing Copy
-  assert.match(html, /Give customers a reason to walk through your door\./);
-  assert.match(html, /Try the Interactive Demo/);
-  assert.match(html, /Let’s Talk About Your Business/);
+  // Section A — Hero, Availability Distinction & Planned Pricing Copy
+  assert.match(html, /Interactive Demo Available/);
+  assert.match(html, /Merchant Campaigns Coming Soon/);
+  assert.match(html, /Turn online engagement into measurable in-store visits\./);
+  assert.match(html, /Try the Demo/);
+  assert.match(html, /Register Your Interest/);
   assert.match(html, /href="\/bridge\/demo"/);
   assert.match(html, /href="\/contact\?interest=bridge"/);
-  assert.match(html, /Campaigns starting at \$499\./);
-  assert.match(html, /Includes campaign planning, a branded interactive experience, reward configuration, redemption setup and a campaign performance review\./);
-  assert.match(html, /No Business Pulse subscription required\./);
+  assert.match(html, /Planned campaign pricing starting at \$499\./);
+  assert.match(html, /Merchant campaigns coming soon\./);
+  assert.match(html, /no Business Pulse subscription required/i);
   assert.match(html, /Merchant-funded rewards, advertising, specialized integrations and third-party costs may be additional\. Your complete scope and pricing are agreed upon before work begins\./);
 
-  // Section B — How It Works
-  assert.match(html, /Find the opportunity\./);
-  assert.match(html, /Build the bridge\./);
-  assert.match(html, /Measure the results\./);
+  // Section B — How It Works (interactive promotions, digital rewards, merchant validation, measurement & Available Today vs Coming Soon)
+  assert.match(html, /Interactive promotion &amp; digital reward/);
+  assert.match(html, /Simple merchant reward validation/);
+  assert.match(html, /Measured results &amp; human interpretation/);
+  assert.match(html, /Available Today · Public Demo/);
+  assert.match(html, /Coming Soon · Commercial Campaigns/);
 
-  // Phase 1.1 Campaign Distribution Section — placed AFTER How It Works and BEFORE Analytics Preview
+  // Campaign Distribution Section — placed AFTER How It Works and BEFORE Analytics Preview
   const howIdx = html.indexOf('id="how-bridge-works"');
   const distIdx = html.indexOf('id="distribution"');
   const measureIdx = html.indexOf('id="measure"');
@@ -145,7 +151,10 @@ test('Bridge Integration — /bridge Commercial Landing Page, Distribution, Merc
   assert.match(html, /The Wednesday Mystery/);
   assert.match(html, /Experience It as a Customer/);
 
-  // Section F — Reconciled Phase 2.1 read-only analytics figures & disclosures
+  // Section F — Associated vs Estimated Incremental Revenue distinction + Reconciled Phase 2.1 read-only figures
+  assert.match(html, /Associated revenue/);
+  assert.match(html, /Estimated incremental revenue/);
+  assert.match(html, /never treats total associated revenue as proven incremental revenue/i);
   for (const figure of [
     '200',
     '40 visits',
@@ -170,10 +179,24 @@ test('Bridge Integration — /bridge Commercial Landing Page, Distribution, Merc
   assert.match(html, /One service can lead naturally to the other\./);
   assert.match(html, /Purchasing Business Pulse is completely optional/i);
 
-  // Section H — All Merchant Purchase Objections (A–F) + Core FAQs
+  // Founding Merchant Program section + strict ethical guardrails (no scarcity, discounts, guarantees, or fake clients)
+  assert.match(html, /id="founding-merchants"/);
+  assert.match(html, /Founding Merchant Program/);
+  assert.match(
+    html,
+    /Be among the first businesses to explore BaraTrust Bridge\. We’re preparing our initial merchant campaigns and welcome business owners interested in bringing interactive promotions to their customers\./
+  );
+  assert.equal(
+    /limited spots|only \d+ spots|exclusive discount|free campaign|guaranteed acceptance|launch date/i.test(html),
+    false,
+    'Founding Merchant Program must not manufacture scarcity or promise discounts, free campaigns, exclusivity, or launch dates'
+  );
+
+  // Section H — All Merchant Purchase Objections + Availability FAQ
   for (const q of [
+    'Is BaraTrust Bridge available for merchant campaigns right now?',
     'Do I need Business Pulse first?',
-    'How much does a campaign cost?',
+    'How much will a campaign cost?',
     'How much work will this create for my employees?',
     'Can I control how much the promotion costs me?',
     'How long does a campaign run?',
@@ -193,9 +216,10 @@ test('Bridge Integration — /bridge Commercial Landing Page, Distribution, Merc
 
   // Section I — Final CTA
   assert.match(html, /What would you like more customers to do\?/);
-  assert.match(html, /Let’s Build Your Bridge/);
+  assert.match(html, /Register Your Interest/);
 
-  // Strict safeguards — zero internal review or unapproved pricing wording
+  // Strict safeguards — zero immediate-launch wording, internal review wording, or unapproved pricing
+  assert.equal(/Let’s Build Your Bridge|You can purchase BaraTrust Bridge|Campaigns starting at \$499\./.test(html), false, 'Must not imply immediate purchase/launch of Bridge campaigns');
   assert.equal(/proposed introductory pricing|proposed bridge campaign scope|pending approval|provisional pricing/i.test(html), false, 'Internal review phrasing must never appear publicly');
   assert.equal(/arcade harbor/i.test(html), false, 'Internal working name must never appear');
   assert.equal(/\$349/.test(html), false, 'Unapproved $349 recurring tier must never appear');
@@ -237,12 +261,11 @@ test('Bridge Integration — /bridge/demo Post-Reveal Order, Consultation Copy &
     'Post-reveal order must be Reward Ticket -> Consultation Invitation -> Optional Loyalty -> Disclosures'
   );
   assert.match(demoSrc, /Imagine this experience with your business\./);
-  assert.match(
-    demoSrc,
-    /Your branding\. Your customers\. Your goals\. We can build an interactive promotion around what you want your customers to do next\./
-  );
+  assert.match(demoSrc, /Merchant campaigns are coming soon/);
+  assert.match(demoSrc, /Register Your Interest/);
+  assert.match(demoSrc, /Learn About BaraTrust Bridge/);
   assert.match(demoSrc, /href="\/contact\?interest=bridge"/);
-  assert.match(demoSrc, /href="\/bridge#measure"/);
+  assert.match(demoSrc, /href="\/bridge"/);
   assert.match(demoSrc, /Try the Demo Again/);
 
   // Strict zero-admin & zero-PII isolation in rendered HTML and source bundle
@@ -287,10 +310,15 @@ test('Bridge Integration — Consistent Public Pricing Language & Verified Priva
     '@/components/ContactLinks': contactLinksMod,
   });
   const pricingHtml = renderToStaticMarkup(React.createElement(pricingMod.default));
-  assert.match(pricingHtml, /Campaigns starting at \$499\./);
-  assert.match(pricingHtml, /No Business Pulse subscription required\./);
+  assert.match(pricingHtml, /Planned campaign pricing starting at \$499\./);
+  assert.match(pricingHtml, /Merchant campaigns coming soon\./);
+  assert.match(pricingHtml, /Register Your Interest/);
+  assert.match(pricingHtml, /no Business Pulse subscription required/i);
   assert.match(pricingHtml, /Merchant-funded rewards, advertising, specialized integrations and third-party costs may be additional\. Your complete scope and pricing are agreed upon before work begins\./);
-  assert.equal(/proposed introductory|pending approval|provisional pricing|bridge pilot/i.test(pricingHtml), false);
+  // Preserve Business Pulse ($99/month) pricing untouched
+  assert.match(pricingHtml, /\$99/);
+  assert.match(pricingHtml, /Start Business Pulse — \$99\/month/);
+  assert.equal(/Let’s Build Your Bridge|proposed introductory|pending approval|provisional pricing|bridge pilot/i.test(pricingHtml), false);
 
   const inquiryFormMod = loadModule('src/components/CustomerInquiryForm.tsx', {
     '@/components/ContactLinks': contactLinksMod,
@@ -301,8 +329,9 @@ test('Bridge Integration — Consistent Public Pricing Language & Verified Priva
     '@/components/ContactLinks': contactLinksMod,
   });
   const contactHtml = renderToStaticMarkup(React.createElement(contactMod.default));
-  assert.match(contactHtml, /BaraTrust Bridge \(from \$499\)/);
-  assert.match(contactHtml, /Campaigns starting at \$499/);
+  assert.match(contactHtml, /BaraTrust Bridge — Early Merchant Interest/);
+  assert.match(contactHtml, /Planned campaign pricing starting at \$499/);
+  assert.match(contactHtml, /Merchant campaigns coming soon/i);
   assert.equal(/proposed introductory|pending approval|provisional pricing|currently in development|bridge pilot/i.test(contactHtml), false);
 
   const termsMod = loadModule<{ default: React.ComponentType }>('src/app/terms/page.tsx', {
@@ -323,12 +352,15 @@ test('Bridge Integration — Consistent Public Pricing Language & Verified Priva
   assert.equal(/GDPR|CCPA|SOC\s?2/i.test(termsHtml), false, 'Must never invent unverified legal compliance claims');
 });
 
-test('Bridge Integration — Analytics Safety, Contact Category & Canonical Sitemap', () => {
-  // All 5 Bridge events pass strict non-PII validation
+test('Bridge Integration — Analytics Safety, Event Deduplication, Contact Category & Canonical Sitemap', () => {
+  // All 6 primary Bridge funnel events (+ legacy aliases) pass strict non-PII validation
   for (const eventName of [
     'bridge_landing_viewed',
     'bridge_demo_started',
     'bridge_reward_revealed',
+    'bridge_merchant_demo_viewed',
+    'bridge_interest_cta_clicked',
+    'bridge_inquiry_submitted',
     'bridge_demo_completed',
     'bridge_contact_cta_clicked',
   ] as const) {
@@ -339,19 +371,46 @@ test('Bridge Integration — Analytics Safety, Contact Category & Canonical Site
       null
     );
   }
+  assert.ok(buildSafeAnalyticsPayload({ eventName: 'bridge_merchant_demo_viewed', surface: 'bridge_demo_verify' }));
+  assert.ok(buildSafeAnalyticsPayload({ eventName: 'bridge_inquiry_submitted', surface: 'contact_page' }));
   assert.equal(isLiveProductionAnalyticsHost(), false, 'Node/QA environment must never fire live prod analytics');
 
-  // Contact inquiry accepts BUSINESS_BARATRUST_BRIDGE cleanly
+  // Verify duplicate event counting prevention with dedupeKey
+  resetBridgeAnalyticsDedupeForTests();
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const mockWindow: { location: { hostname: string }; __baratrustLocalAnalyticsLog?: unknown[] } = {
+    location: { hostname: 'localhost' },
+  };
+  (globalThis as { window?: unknown }).window = mockWindow;
+  try {
+    const first = trackBridgeAnalyticsEvent('bridge_merchant_demo_viewed', 'bridge_demo_verify', {
+      dedupeKey: 'merchant_demo_view:BTDEMO-1111-2222',
+    });
+    const dup = trackBridgeAnalyticsEvent('bridge_merchant_demo_viewed', 'bridge_demo_verify', {
+      dedupeKey: 'merchant_demo_view:BTDEMO-1111-2222',
+    });
+    assert.ok(first, 'First event must be recorded');
+    assert.equal(dup, null, 'Duplicate event with same dedupeKey must be suppressed');
+    assert.equal(mockWindow.__baratrustLocalAnalyticsLog?.length, 1);
+  } finally {
+    (globalThis as { window?: unknown }).window = prevWindow;
+    resetBridgeAnalyticsDedupeForTests();
+  }
+
+  // Contact inquiry accepts BUSINESS_BARATRUST_BRIDGE cleanly & assigns Bridge-identifiable subject
   const validInquiry = SubmitWebsiteInquirySchema.safeParse({
     name: 'Alex Morgan',
     email: 'alex@sample-bistro.example',
     segment: 'BUSINESS',
     serviceCategory: 'BUSINESS_BARATRUST_BRIDGE',
     organizationName: 'Sample Bistro',
-    message: 'Interested in a Wednesday evening BaraTrust Bridge campaign.',
+    message: 'Interested in early BaraTrust Bridge merchant campaigns.',
     privacyNoticeAccepted: true,
   });
   assert.equal(validInquiry.success, true);
+
+  const intakeSrc = fs.readFileSync(path.join(ROOT, 'src/lib/customer-intake/service.ts'), 'utf8');
+  assert.match(intakeSrc, /BaraTrust Bridge Early Merchant Interest/);
 
   // Sitemap includes canonical /bridge and /bridge/demo
   const smUrls = sitemap().map((e) => e.url);
@@ -373,10 +432,18 @@ test('Bridge Public v2 — 1-Click Homepage Demo CTA, 5-Min Cooldown, Local Demo
     parseBridgeScannedInput,
   } = await import('../src/lib/bridge/qr');
 
-  // 1. Verify homepage renders direct 1-click Try the Demo CTA in Hero & mobile nav alongside Bridge section
+  // 1. Verify homepage renders direct 1-click Try the Demo CTA, Coming Soon positioning & non-redundant mobile quick-nav
   const pageSrc = fs.readFileSync(path.join(ROOT, 'src/app/page.tsx'), 'utf8');
   assert.match(pageSrc, /href="\/bridge\/demo"[\s\S]*Try the Demo/);
   assert.match(pageSrc, /<Link href="\/bridge">BaraTrust Bridge<\/Link>/);
+  assert.match(pageSrc, /Interactive Demo Available/);
+  assert.match(pageSrc, /Merchant Campaigns Coming Soon/);
+  assert.match(pageSrc, /Register Your Interest/);
+  // Mobile quick-nav must keep direct Try the Demo without redundant BaraTrust Bridge link
+  const mobileSubnavMatch = pageSrc.match(/className="mobile-subnav"[\s\S]*?<\/div>\s*<\/div>/);
+  assert.ok(mobileSubnavMatch, 'Homepage must render mobile-subnav');
+  assert.match(mobileSubnavMatch[0], /href="\/bridge\/demo"/);
+  assert.equal(/href="\/bridge"/.test(mobileSubnavMatch[0]), false, 'Mobile quick-nav must not duplicate /bridge link alongside Try the Demo');
 
   // 2. Verify privacy page honestly documents bt_public_bridge_demo_v3c browser storage
   const termsSrc = fs.readFileSync(path.join(ROOT, 'src/app/terms/page.tsx'), 'utf8');

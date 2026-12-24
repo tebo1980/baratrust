@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { BookingLink } from "@/components/ContactLinks";
+import { trackBridgeAnalyticsEvent } from "@/lib/analytics";
 
 type InquirySegmentOption = "BUSINESS" | "CONSUMER";
 
 const BUSINESS_CATEGORIES = [
   { value: "BUSINESS_PULSE", label: "Business Pulse ($99/month ongoing watch)" },
-  { value: "BUSINESS_BARATRUST_BRIDGE", label: "BaraTrust Bridge (from $499)" },
+  { value: "BUSINESS_BARATRUST_BRIDGE", label: "BaraTrust Bridge — Early Merchant Interest" },
   { value: "BUSINESS_FREE_REALITY_CHECK", label: "Question about Free Website Check / Reality Check ($0)" },
   { value: "BUSINESS_RESEARCH", label: "Custom Business, Supplier, or Market Research" },
   { value: "BUSINESS_OPERATIONAL_IMPROVEMENT", label: "Website, Database/CRM, or Process Automation" },
@@ -116,6 +117,12 @@ export default function CustomerInquiryForm() {
             "We could not submit your inquiry right now. Please try again or email todd@baratrust.com."
         );
         return;
+      }
+
+      if (serviceCategory === "BUSINESS_BARATRUST_BRIDGE") {
+        trackBridgeAnalyticsEvent("bridge_inquiry_submitted", "contact_page", {
+          dedupeKey: `bridge_inquiry:${payload.referenceId || submissionKey}`,
+        });
       }
 
       setConfirmation({
@@ -364,7 +371,9 @@ export default function CustomerInquiryForm() {
           maxLength={3500}
           placeholder={
             segment === "BUSINESS"
-              ? "Tell us briefly about your business, question, or what you would like watched or researched..."
+              ? serviceCategory === "BUSINESS_BARATRUST_BRIDGE"
+                ? "Tell us briefly about your business and what kind of interactive promotion or slower business period you would like to explore when BaraTrust Bridge merchant campaigns open..."
+                : "Tell us briefly about your business, question, or what you would like watched or researched..."
               : "Tell us briefly what you are researching, trying to locate, or evaluating (please avoid SSNs, passwords, or payment card numbers)..."
           }
           value={message}

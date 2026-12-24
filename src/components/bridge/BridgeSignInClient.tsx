@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { SignIn, useAuth, useClerk, useUser } from '@clerk/nextjs';
+import { SignIn, useClerk } from '@clerk/nextjs';
 import {
   buildSignInUrlWithRedirect,
   sanitizeBridgeSignInRedirectUrl,
@@ -20,8 +20,6 @@ export default function BridgeSignInClient({
   rawRedirectUrl = null,
   initialSignedInEmail = null,
 }: BridgeSignInClientProps) {
-  const { isLoaded, isSignedIn } = useAuth();
-  const { user } = useUser();
   const clerk = useClerk();
   const [signingOut, setSigningOut] = useState(false);
 
@@ -33,12 +31,11 @@ export default function BridgeSignInClient({
     });
   }, [rawRedirectUrl, isStaging]);
 
-  const hasActiveSession = Boolean(initialSignedInEmail) || (isLoaded && Boolean(isSignedIn));
-  const currentSignedInEmail =
-    user?.primaryEmailAddress?.emailAddress ??
-    user?.emailAddresses?.[0]?.emailAddress ??
-    initialSignedInEmail ??
-    null;
+  // Only show the already-signed-in account switcher when the user ARRIVED on /sign-in with an
+  // existing server-verified Clerk session. Never unmount <SignIn /> mid-flow when a fresh sign-in
+  // completes on the client, so Clerk can always finish its post-login redirect to redirect_url.
+  const arrivedAlreadySignedIn = Boolean(initialSignedInEmail);
+  const currentSignedInEmail = initialSignedInEmail;
 
   const handleSignOutAndSwitch = async () => {
     if (signingOut) return;
@@ -53,7 +50,7 @@ export default function BridgeSignInClient({
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-gray-950 px-4 py-8">
-      {hasActiveSession ? (
+      {arrivedAlreadySignedIn ? (
         <section
           data-testid="bridge-already-signed-in-card"
           className="w-full max-w-md rounded-2xl border border-gray-800 bg-gray-900 p-6 text-center shadow-2xl"

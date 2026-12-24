@@ -358,3 +358,86 @@ test('Bridge Integration — Analytics Safety, Contact Category & Canonical Site
   assert.ok(smUrls.includes('https://www.baratrust.com/bridge'));
   assert.ok(smUrls.includes('https://www.baratrust.com/bridge/demo'));
 });
+
+test('Bridge Public v2 — 1-Click Homepage Demo CTA, 5-Min Cooldown, Local Demo QR, Single-Device Verify & Strict Zero-Admin Isolation', async () => {
+  const { PNG } = await import('pngjs');
+  const jsQR = (await import('jsqr')).default;
+  const {
+    DEFAULT_PUBLIC_DEMO_PARTICIPATION_CONFIG,
+    evaluateParticipationEligibility,
+    formatCountdownMmSs,
+  } = await import('../src/lib/bridge/cooldown');
+  const {
+    buildPublicDemoVerifyUrl,
+    generateLocalQrPngBuffer,
+    parseBridgeScannedInput,
+  } = await import('../src/lib/bridge/qr');
+
+  // 1. Verify homepage renders direct 1-click Try the Demo CTA in Hero & mobile nav alongside Bridge section
+  const pageSrc = fs.readFileSync(path.join(ROOT, 'src/app/page.tsx'), 'utf8');
+  assert.match(pageSrc, /href="\/bridge\/demo"[\s\S]*Try the Demo/);
+  assert.match(pageSrc, /<Link href="\/bridge">BaraTrust Bridge<\/Link>/);
+
+  // 2. Verify privacy page honestly documents bt_public_bridge_demo_v3c browser storage
+  const termsSrc = fs.readFileSync(path.join(ROOT, 'src/app/terms/page.tsx'), 'utf8');
+  assert.match(termsSrc, /bt_public_bridge_demo_v3c/);
+
+  // 3. Verify 5-minute (300s) public demonstration cooldown math
+  assert.equal(DEFAULT_PUBLIC_DEMO_PARTICIPATION_CONFIG.cooldownSeconds, 300);
+  const decision = evaluateParticipationEligibility({
+    now: new Date('2026-12-23T18:01:00Z'),
+    config: DEFAULT_PUBLIC_DEMO_PARTICIPATION_CONFIG,
+    existingRewards: [
+      {
+        id: 'BTDEMO-7K9M-4P2W',
+        status: 'issued',
+        issuedAtIso: '2026-12-23T18:00:00Z',
+        expiresAtIso: '2026-12-30T18:00:00Z',
+      },
+    ],
+  });
+  assert.equal(decision.canClaimNew, false);
+  assert.equal(decision.remainingCooldownSeconds, 240);
+  assert.equal(formatCountdownMmSs(240), '04:00');
+
+  // 4. Verify local Demonstration QR PNG round-trip decode (zero external QR APIs)
+  const demoUrl = buildPublicDemoVerifyUrl('https://www.baratrust.com', 'BTDEMO-7K9M-4P2W');
+  const pngBuf = await generateLocalQrPngBuffer(demoUrl, { width: 280 });
+  const parsedPng = PNG.sync.read(pngBuf);
+  const decoded = jsQR(new Uint8ClampedArray(parsedPng.data), parsedPng.width, parsedPng.height);
+  assert.ok(decoded, 'Demonstration QR PNG must decode cleanly via jsQR');
+  assert.equal(decoded.data, demoUrl);
+  assert.equal(parseBridgeScannedInput(decoded.data).kind, 'public_demo');
+
+  // 5. Verify isolated /bridge/demo/verify/[demoReference] renders fictional disclosure
+  const verifyMod = loadModule<{ default: React.ComponentType<any> }>(
+    'src/components/bridge/PublicDemoVerifyClient.tsx',
+    {}
+  );
+  const verifyHtml = renderToStaticMarkup(
+    React.createElement(verifyMod.default, {
+      demoReference: 'BTDEMO-7K9M-4P2W',
+      rewardIdHint: 'loaded-tater-tots',
+      codeHint: 'LL-WED-48K9-DEMO',
+    })
+  );
+  assert.match(verifyHtml, /Demonstration Only — No Real Reward or Transaction/);
+  assert.match(verifyHtml, /Simulate Merchant Redemption/);
+
+  // 6. STRICT PUBLIC ISOLATION GUARDRAIL: Zero merchant admin, zero real issuance APIs, zero production DB migrations!
+  for (const forbiddenPath of [
+    'src/app/merchant',
+    'src/app/play',
+    'src/app/api/bridge',
+    'src/db/schema/bridge.ts',
+    'src/db/bridge-pool.ts',
+    'drizzle/0004_bridge_production_foundation.sql',
+    'drizzle/0005_bridge_phase3c_issuance_redemption.sql',
+  ]) {
+    assert.equal(
+      fs.existsSync(path.join(ROOT, forbiddenPath)),
+      false,
+      `Public website integration MUST NOT expose or include ${forbiddenPath}`
+    );
+  }
+});

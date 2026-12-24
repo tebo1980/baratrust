@@ -118,8 +118,8 @@ export default function LandingPage() {
         <div className="mobile-subnav" aria-label="Quick navigation">
           <div className="wrap mobile-subnav-inner">
             <Link href="/bridge" style={{ fontWeight: 800 }}>BaraTrust Bridge</Link>
+            <Link href="/bridge/demo" style={{ fontWeight: 700 }}>Try the Demo</Link>
             <a href="#implementation">Services</a>
-            <a href="#pulse">Pulse · $99/mo</a>
             <Link href="/contact">Contact</Link>
           </div>
         </div>
@@ -158,6 +158,13 @@ export default function LandingPage() {
                   onClick={() => trackPublicConversionEvent("sample_pulse_viewed", "hero")}
                 >
                   See a Sample Report
+                </Link>
+                <Link
+                  className="btn secondary"
+                  href="/bridge/demo"
+                  onClick={() => trackBridgeAnalyticsEvent("bridge_demo_started", "bridge_section")}
+                >
+                  Try the Demo
                 </Link>
                 <a
                   className="btn secondary"

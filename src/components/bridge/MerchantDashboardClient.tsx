@@ -1028,14 +1028,14 @@ export default function MerchantDashboardClient({
                       </p>
                       <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                         <div className="rounded-lg border border-red-200 bg-white p-2.5">
-                          <p className="text-[10px] font-bold uppercase text-red-800">Extra Sales Needed</p>
+                          <p className="text-[10px] font-bold uppercase text-red-800">Fixed-Vol. Sales Gap</p>
                           <p className="mt-0.5 font-extrabold text-slate-900">+{formatMoneyCents(active.structuralBreakEvenAnalysis.additionalQualifyingRevenueNeededAt100PctCents)}</p>
-                          <p className="text-[10px] text-slate-600">At 100% (+{formatMoneyCents(active.structuralBreakEvenAnalysis.additionalRevenueNeededAtBaseline60PctCents)} at 60%)</p>
+                          <p className="text-[10px] text-slate-600">Holding reward cost fixed (+{formatMoneyCents(active.structuralBreakEvenAnalysis.additionalRevenueNeededAtBaseline60PctCents)} at 60%)</p>
                         </div>
                         <div className="rounded-lg border border-red-200 bg-white p-2.5">
-                          <p className="text-[10px] font-bold uppercase text-red-800">Visits Required</p>
-                          <p className="mt-0.5 font-extrabold text-slate-900">{active.structuralBreakEvenAnalysis.estimatedVisitsRequiredAt100Pct ?? 'N/A'} visits</p>
-                          <p className="text-[10px] text-slate-600">At 100% (~{active.structuralBreakEvenAnalysis.estimatedVisitsRequiredAtBaseline60Pct ?? 'N/A'} at 60%)</p>
+                          <p className="text-[10px] font-bold uppercase text-red-800">Visits Needed (Var. Cost)</p>
+                          <p className="mt-0.5 font-extrabold text-slate-900">{active.structuralBreakEvenAnalysis.estimatedVisitsRequiredAt100Pct !== null ? `${active.structuralBreakEvenAnalysis.estimatedVisitsRequiredAt100Pct} visits` : 'Unreachable'}</p>
+                          <p className="text-[10px] text-slate-600">100%: {active.structuralBreakEvenAnalysis.estimatedVisitsRequiredAt100Pct ?? 'N/A'} · 60%: {active.structuralBreakEvenAnalysis.estimatedVisitsRequiredAtBaseline60Pct ?? 'N/A'} · 30%: {active.structuralBreakEvenAnalysis.estimatedVisitsRequiredAtConservative30Pct ?? 'N/A'}</p>
                         </div>
                         <div className="rounded-lg border border-red-200 bg-white p-2.5">
                           <p className="text-[10px] font-bold uppercase text-red-800">Avg. Order Needed</p>

@@ -73,17 +73,28 @@ export function computeRedemptionPayloadHash(payload: RedemptionIdempotencyPaylo
 }
 
 function resolveSessionSigningSecret(): string {
-  const envSecret =
-    process.env.BRIDGE_SESSION_SECRET ||
-    process.env.CLERK_SECRET_KEY ||
-    process.env.CLAIM_TOKEN_SECRET;
-  if (envSecret && envSecret.trim().length >= 16) {
-    return envSecret.trim();
+  const isProdRuntime =
+    process.env.VERCEL_ENV === 'production' || process.env.BRIDGE_RUNTIME_ENV === 'production';
+
+  const dedicated = process.env.BRIDGE_SESSION_SECRET?.trim();
+  if (dedicated && dedicated.length >= 32) {
+    return dedicated;
   }
-  if (process.env.VERCEL_ENV === 'production') {
-    throw new Error('BRIDGE_SESSION_SECRET is required in production environments.');
+
+  if (isProdRuntime) {
+    throw new Error(
+      'BRIDGE_SESSION_SECRET (minimum 32 characters) is strictly required in production environments.'
+    );
   }
-  return 'bridge-phase3c-local-dev-ephemeral-signing-secret-do-not-use-in-prod';
+
+  const nonProdFallback =
+    dedicated ||
+    process.env.CLERK_SECRET_KEY?.trim() ||
+    process.env.CLAIM_TOKEN_SECRET?.trim();
+  if (nonProdFallback && nonProdFallback.length >= 16) {
+    return nonProdFallback;
+  }
+  return 'bridge-phase3e-local-dev-ephemeral-signing-secret-do-not-use-in-prod';
 }
 
 export function createSignedGuestSessionToken(): {

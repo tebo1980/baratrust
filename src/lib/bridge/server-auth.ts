@@ -4,6 +4,7 @@ import {
   type BridgeAuthPrincipal,
   type BridgeStaffMembershipRecord,
 } from '@/lib/bridge/auth';
+import { isBridgeProductionRuntime } from '@/lib/bridge/production-guard';
 import {
   isLocalPostgresUrl,
   resolveBridgeTransactionAdapter,
@@ -17,12 +18,12 @@ export const BRIDGE_LOCAL_TEST_CLOCK_COOKIE = 'bt_bridge_test_now';
 
 /**
  * Strictly fail-closed check for local test authentication fixtures.
- * NEVER enabled in Vercel production environments.
+ * NEVER enabled in production runtimes (`VERCEL_ENV === 'production'` or `BRIDGE_RUNTIME_ENV === 'production'`).
  */
 export function isBridgeLocalTestAuthEnabled(
   env: Record<string, string | undefined> = process.env
 ): boolean {
-  if (env.VERCEL_ENV === 'production') {
+  if (isBridgeProductionRuntime(env)) {
     return false;
   }
   return env.BRIDGE_LOCAL_TEST_AUTH_ENABLED === 'true';
@@ -131,11 +132,13 @@ async function loadBridgeUserAndMembershipsByClerkId(
       is_active: boolean;
       revoked_at: Date | string | null;
       merchant_name: string;
+      merchant_status: string;
       location_name: string | null;
     }>(
       `SELECT sm.id, sm.merchant_id, sm.location_id, sm.user_id, sm.role,
               sm.is_active, sm.revoked_at,
               m.business_name AS merchant_name,
+              m.status AS merchant_status,
               l.name AS location_name
          FROM bridge_staff_memberships sm
          JOIN bridge_merchants m ON m.id = sm.merchant_id
@@ -156,7 +159,8 @@ async function loadBridgeUserAndMembershipsByClerkId(
         locationId: r.location_id,
         userId: r.user_id,
         role: r.role,
-        isActive: Boolean(r.is_active),
+        // Fail-closed: staff access is immediately revoked if membership is inactive/revoked OR merchant is offboarded/suspended
+        isActive: Boolean(r.is_active) && r.revoked_at === null && r.merchant_status === 'active',
         revokedAt: r.revoked_at,
         merchantName: r.merchant_name,
         locationName: r.location_name,

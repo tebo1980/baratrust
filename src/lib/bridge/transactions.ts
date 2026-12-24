@@ -914,9 +914,9 @@ export async function issueServerReward(
     // Upsert & lock participation session row so rapid double-taps serialize cleanly
     await tx.query(
       `INSERT INTO bridge_participation_sessions (
-         campaign_id, merchant_id, session_token_hash, used_accessible_bypass, referrer_channel
+         campaign_id, merchant_id, session_token_hash, used_accessible_bypass, referrer_channel, created_at
        )
-       VALUES ($1, $2, $3, $4, $5)
+       VALUES ($1, $2, $3, $4, $5, $6::timestamptz)
        ON CONFLICT (campaign_id, session_token_hash) DO NOTHING`,
       [
         camp.campaign_id,
@@ -924,6 +924,7 @@ export async function issueServerReward(
         input.sessionTokenHash,
         Boolean(input.usedAccessibleBypass),
         (input.referrerChannel ?? 'direct').slice(0, 64),
+        now.toISOString(),
       ]
     );
 

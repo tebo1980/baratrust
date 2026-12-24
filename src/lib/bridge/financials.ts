@@ -51,8 +51,10 @@ export interface FinancialModelingAssumptions {
   contributionMarginBps: number;
   /** BaraTrust campaign service fee in integer cents (default 49900 = $499.00). */
   campaignFeeCents: number;
-  /** Additional merchant operating/ad/staffing expenses in integer cents (default 0). */
+  /** Additional merchant fixed operating/ad/staffing expenses in integer cents (default 0). */
   additionalMerchantExpensesCents: number;
+  /** Optional additional variable campaign expense per redemption in integer cents (default 0). */
+  additionalVariableExpensePerVisitCents?: number;
   /** Optional what-if override for physical fulfillment cost (leaves recorded COGS untouched). */
   overridePhysicalFulfillmentCostCents?: number | null;
 }
@@ -82,27 +84,60 @@ export interface RecordedFinancialLedgerTotals {
   confirmedSubsequentVisitRevenueCents: number;
 }
 
+export interface VolumeBreakEvenScenarioProjection {
+  incrementalityPercent: number;
+  /** Projected net contribution per visit in cents: avgNetTx * margin * incrementality - variableCostPerVisit. */
+  projectedContributionPerVisitCents: number;
+  /** Exact required total visits = ceil(fixedCampaignCosts / projectedContributionPerVisit); null if contribution <= 0. */
+  requiredTotalVisits: number | null;
+  /** True when projected contribution per visit <= 0 (volume alone cannot produce break-even). */
+  cannotBreakEvenByVolumeAlone: boolean;
+  /** Total qualifying net-paid revenue implied by requiredTotalVisits * avgNetTx (null if unreachable). */
+  projectedTotalRevenueAtBreakEvenCents: number | null;
+  /** Plain-English explanation when volume alone cannot reach break-even. */
+  unprofitableVolumeReason: string | null;
+}
+
 export interface StructuralBreakEvenAnalysis {
   /** True because break-even requires > 100% of recorded net-paid sales under current cost/margin assumptions. */
   cannotBreakEvenAtCurrentVolume: true;
+  /** Fixed campaign costs (campaign fee + fixed additional merchant expenses), separate from variable per-visit reward costs. */
+  fixedCampaignCostCents: number;
+  /** Observed variable reward fulfillment cost per visit (plus any additional variable per-visit expense). */
+  variableCostPerVisitCents: number;
   /** Modeled contribution if 100% of recorded sales were genuinely additional: associatedRevenue * margin. */
   modeledContributionAt100PctCents: number;
-  /** Modeled profit/loss at 100% incrementality: contributionAt100Pct - totalCampaignCost (always < 0). */
+  /** Modeled profit/loss at 100% incrementality at CURRENT recorded volume: contributionAt100Pct - totalCampaignCost (always < 0). */
   modeledProfitAt100PctCents: number;
-  /** Modeled ROI at 100% incrementality (null if totalCampaignCost === 0). */
+  /** Modeled ROI at 100% incrementality at CURRENT recorded volume (null if totalCampaignCost === 0). */
   modeledRoiAt100PctPercent: number | null;
-  /** Additional qualifying net-paid sales needed just to break even if 100% of sales were incremental. */
+  /**
+   * Fixed-volume revenue gap at 100% incrementality (holding recorded costs constant):
+   * breakEvenIncrementalRevenueCents - associatedRevenueCents.
+   */
   additionalQualifyingRevenueNeededAt100PctCents: number;
-  /** Total qualifying net-paid sales needed to break even at the 60% baseline incrementality assumption. */
+  /** Fixed-volume total qualifying revenue needed at 60% incrementality (holding recorded costs constant). */
   requiredTotalRevenueAtBaseline60PctCents: number;
-  /** Additional qualifying sales needed above current recorded revenue at 60% incrementality. */
+  /** Fixed-volume additional revenue needed above current recorded revenue at 60% incrementality. */
   additionalRevenueNeededAtBaseline60PctCents: number;
   /** Average net-paid purchase required per visit at current visit volume (100% incrementality ceiling). */
   requiredAvgTransactionAt100PctCents: number | null;
-  /** Estimated total visits required at current average purchase size to break even at 100% incrementality. */
+  /**
+   * Volume-dependent break-even visit projections separating fixed costs from variable per-visit reward costs:
+   * Required visits = ceil(fixedCosts / (avgNetTx * margin * incrementality - variableCostPerVisit)).
+   */
+  volumeDependentBreakEven: {
+    at100Pct: VolumeBreakEvenScenarioProjection;
+    at60Pct: VolumeBreakEvenScenarioProjection;
+    at30Pct: VolumeBreakEvenScenarioProjection;
+    atActiveAssumption: VolumeBreakEvenScenarioProjection;
+  };
+  /** Convenience shortcut: volume-dependent required visits at 100% incrementality (null if contribution/visit <= 0). */
   estimatedVisitsRequiredAt100Pct: number | null;
-  /** Estimated total visits required at current average purchase size to break even at 60% incrementality. */
+  /** Convenience shortcut: volume-dependent required visits at 60% incrementality (null if contribution/visit <= 0). */
   estimatedVisitsRequiredAtBaseline60Pct: number | null;
+  /** Convenience shortcut: volume-dependent required visits at 30% incrementality (null if contribution/visit <= 0). */
+  estimatedVisitsRequiredAtConservative30Pct: number | null;
   /** Maximum total campaign cost sustainable at current recorded volume even at 100% incrementality. */
   maxSustainableCampaignCostAt100PctCents: number;
   /** Maximum total campaign cost sustainable at current recorded volume under 60% baseline incrementality. */
@@ -137,6 +172,15 @@ export interface ModeledCampaignEconomics {
   breakEvenIncrementalityPercent: number | null;
   /** True when modeled break-even requires > 100% of associated revenue. */
   breakEvenExceedsAssociatedRevenue: boolean;
+  /** Volume-dependent break-even visit projections separating fixed costs from variable per-visit reward costs. */
+  volumeDependentBreakEven: {
+    fixedCampaignCostCents: number;
+    variableCostPerVisitCents: number;
+    at100Pct: VolumeBreakEvenScenarioProjection;
+    at60Pct: VolumeBreakEvenScenarioProjection;
+    at30Pct: VolumeBreakEvenScenarioProjection;
+    atActiveAssumption: VolumeBreakEvenScenarioProjection;
+  } | null;
   /** Populated whenever recorded transaction volume cannot break even even at 100% incrementality. */
   structuralBreakEvenAnalysis: StructuralBreakEvenAnalysis | null;
   costPerRedemptionCents: number | null;
@@ -202,13 +246,15 @@ export const FINANCIAL_FORMULA_DOCUMENTATION: readonly string[] = [
   'Associated Transaction Revenue (Net Paid) = Sum of (Pre-Discount Subtotal - Customer Bill Discount) for completed qualifying transactions.',
   'Customer Bill Discounts are displayed separately for transparency and are NEVER added to Physical Reward Fulfillment Costs (prevents discount double-counting).',
   'Physical Reward Fulfillment Costs = Sum of physical item COGS on completed transactions + unrecoverable physical COGS on refunded transactions (voided recoverable transactions = $0).',
-  'Total Campaign Cost = Physical Reward Fulfillment Costs + BaraTrust Campaign Fee + Additional Merchant Operating Expenses.',
+  'Fixed Campaign Costs = BaraTrust Campaign Fee + Additional Fixed Merchant Operating/Ad Expenses.',
+  'Total Campaign Cost = Fixed Campaign Costs + Physical Reward Fulfillment Costs.',
   'Estimated Incremental Revenue (Modeled) = Associated Transaction Revenue * Assumed Incrementality %.',
   'Estimated Incremental Contribution (Modeled) = Estimated Incremental Revenue * Assumed Contribution Margin %.',
   'Estimated Campaign Profit / Loss (Modeled) = Estimated Incremental Contribution - Total Campaign Cost.',
   'Estimated ROI % (Modeled) = (Estimated Campaign Profit / Total Campaign Cost) * 100 (N/A when Total Campaign Cost is $0).',
-  'Break-Even Incremental Revenue = Total Campaign Cost / Assumed Contribution Margin % (N/A when Margin is 0%).',
-  'Break-Even Incrementality % = (Break-Even Incremental Revenue / Associated Transaction Revenue) * 100 (N/A when Revenue or Margin is 0).',
+  'Fixed-Volume Break-Even Incremental Revenue = Total Campaign Cost / Assumed Contribution Margin % (holds historical reward cost constant; N/A when Margin is 0%).',
+  'Volume-Dependent Projected Contribution per Visit = (Average Net Transaction * Contribution Margin * Assumed Incrementality) - Variable Reward Cost per Visit.',
+  'Volume-Dependent Required Break-Even Visits = Ceiling(Fixed Campaign Costs / Projected Contribution per Visit). If Projected Contribution per Visit <= $0, increasing volume alone cannot achieve break-even.',
 ];
 
 function round2(n: number): number {
@@ -325,6 +371,55 @@ export function aggregateRecordedFinancialLedger(
 }
 
 /**
+ * Computes volume-dependent break-even visits separating fixed campaign costs from
+ * projected per-redemption variable reward expenses.
+ *
+ * Projected contribution per visit =
+ *   avgNetTx * contributionMargin * incrementality - variableCostPerVisit
+ * Required visits = ceil(fixedCampaignCosts / projectedContributionPerVisit)
+ */
+export function computeVolumeDependentBreakEvenProjection(params: {
+  fixedCampaignCostCents: number;
+  averageNetTransactionCents: number;
+  contributionMarginBps: number;
+  incrementalityBps: number;
+  variableCostPerVisitCents: number;
+}): VolumeBreakEvenScenarioProjection {
+  const fixedCost = Math.max(0, params.fixedCampaignCostCents);
+  const avgTx = Math.max(0, params.averageNetTransactionCents);
+  const margin = Math.max(0, Math.min(10000, params.contributionMarginBps)) / 10000;
+  const inc = Math.max(0, Math.min(10000, params.incrementalityBps)) / 10000;
+  const varCost = Math.max(0, params.variableCostPerVisitCents);
+
+  // Use exact floating-cent precision before Math.ceil so rounding never distorts visit thresholds
+  const exactContributionPerVisitCents = avgTx * margin * inc - varCost;
+  const roundedContributionPerVisitCents = Math.round(exactContributionPerVisitCents);
+  const incrementalityPercent = round2(inc * 100);
+
+  if (exactContributionPerVisitCents <= 0) {
+    return {
+      incrementalityPercent,
+      projectedContributionPerVisitCents: roundedContributionPerVisitCents,
+      requiredTotalVisits: null,
+      cannotBreakEvenByVolumeAlone: true,
+      projectedTotalRevenueAtBreakEvenCents: null,
+      unprofitableVolumeReason:
+        `At ${incrementalityPercent}% assumed additional sales, projected gross contribution per visit (${formatMoneyCents(Math.round(avgTx * margin * inc))}) does not exceed the ${formatMoneyCents(Math.round(varCost))} variable reward cost per redemption. Increasing visit volume alone cannot produce break-even under these assumptions.`,
+    };
+  }
+
+  const requiredTotalVisits = fixedCost === 0 ? 0 : Math.ceil(fixedCost / exactContributionPerVisitCents);
+  return {
+    incrementalityPercent,
+    projectedContributionPerVisitCents: roundedContributionPerVisitCents,
+    requiredTotalVisits,
+    cannotBreakEvenByVolumeAlone: false,
+    projectedTotalRevenueAtBreakEvenCents: Math.round(requiredTotalVisits * avgTx),
+    unprofitableVolumeReason: null,
+  };
+}
+
+/**
  * Computes modeled profitability for a given set of commercial assumptions against
  * an immutable recorded ledger total.
  */
@@ -341,6 +436,10 @@ export function evaluateModeledEconomics(
     0,
     Math.round(assumptions.additionalMerchantExpensesCents)
   );
+  const additionalVariablePerVisitCents = Math.max(
+    0,
+    Math.round(assumptions.additionalVariableExpensePerVisitCents ?? 0)
+  );
   const usesFulfillmentCostOverride =
     assumptions.overridePhysicalFulfillmentCostCents !== undefined &&
     assumptions.overridePhysicalFulfillmentCostCents !== null;
@@ -348,6 +447,7 @@ export function evaluateModeledEconomics(
     ? Math.max(0, Math.round(assumptions.overridePhysicalFulfillmentCostCents!))
     : recorded.recordedPhysicalFulfillmentCostCents;
 
+  const fixedCampaignCostCents = campaignFeeCents + additionalMerchantExpensesCents;
   const associatedRevenueCents = recorded.associatedTransactionRevenueCents;
   const estimatedIncrementalRevenueCents = Math.round(
     (associatedRevenueCents * incrementalityBps) / 10000
@@ -356,7 +456,7 @@ export function evaluateModeledEconomics(
     (estimatedIncrementalRevenueCents * contributionMarginBps) / 10000
   );
   const totalCampaignCostCents =
-    physicalFulfillmentCostCents + campaignFeeCents + additionalMerchantExpensesCents;
+    physicalFulfillmentCostCents + fixedCampaignCostCents;
   const estimatedCampaignProfitCents =
     estimatedIncrementalContributionCents - totalCampaignCostCents;
 
@@ -378,11 +478,54 @@ export function evaluateModeledEconomics(
   const breakEvenExceedsAssociatedRevenue =
     breakEvenIncrementalityPercent !== null && breakEvenIncrementalityPercent > 100;
 
+  // Volume-dependent break-even projections (separating fixed costs from per-redemption variable reward cost)
+  let volumeDependentBreakEven: ModeledCampaignEconomics['volumeDependentBreakEven'] = null;
+  if (recorded.completedTransactionCount > 0 && recorded.averageQualifyingTransactionCents !== null) {
+    const exactAvgTxCents = associatedRevenueCents / recorded.completedTransactionCount;
+    const exactVariableRewardPerVisitCents =
+      physicalFulfillmentCostCents / recorded.completedTransactionCount +
+      additionalVariablePerVisitCents;
+
+    volumeDependentBreakEven = {
+      fixedCampaignCostCents,
+      variableCostPerVisitCents: Math.round(exactVariableRewardPerVisitCents),
+      at100Pct: computeVolumeDependentBreakEvenProjection({
+        fixedCampaignCostCents,
+        averageNetTransactionCents: exactAvgTxCents,
+        contributionMarginBps,
+        incrementalityBps: 10000,
+        variableCostPerVisitCents: exactVariableRewardPerVisitCents,
+      }),
+      at60Pct: computeVolumeDependentBreakEvenProjection({
+        fixedCampaignCostCents,
+        averageNetTransactionCents: exactAvgTxCents,
+        contributionMarginBps,
+        incrementalityBps: 6000,
+        variableCostPerVisitCents: exactVariableRewardPerVisitCents,
+      }),
+      at30Pct: computeVolumeDependentBreakEvenProjection({
+        fixedCampaignCostCents,
+        averageNetTransactionCents: exactAvgTxCents,
+        contributionMarginBps,
+        incrementalityBps: 3000,
+        variableCostPerVisitCents: exactVariableRewardPerVisitCents,
+      }),
+      atActiveAssumption: computeVolumeDependentBreakEvenProjection({
+        fixedCampaignCostCents,
+        averageNetTransactionCents: exactAvgTxCents,
+        contributionMarginBps,
+        incrementalityBps,
+        variableCostPerVisitCents: exactVariableRewardPerVisitCents,
+      }),
+    };
+  }
+
   let structuralBreakEvenAnalysis: StructuralBreakEvenAnalysis | null = null;
   if (
     breakEvenExceedsAssociatedRevenue &&
     breakEvenIncrementalRevenueCents !== null &&
-    contributionMarginBps > 0
+    contributionMarginBps > 0 &&
+    volumeDependentBreakEven !== null
   ) {
     const modeledContributionAt100PctCents = Math.round(
       (associatedRevenueCents * contributionMarginBps) / 10000
@@ -404,15 +547,10 @@ export function evaluateModeledEconomics(
       0,
       requiredTotalRevenueAtBaseline60PctCents - associatedRevenueCents
     );
-    const avgTx = recorded.averageQualifyingTransactionCents;
     const requiredAvgTransactionAt100PctCents =
       recorded.completedTransactionCount > 0
         ? Math.round(breakEvenIncrementalRevenueCents / recorded.completedTransactionCount)
         : null;
-    const estimatedVisitsRequiredAt100Pct =
-      avgTx && avgTx > 0 ? Math.ceil(breakEvenIncrementalRevenueCents / avgTx) : null;
-    const estimatedVisitsRequiredAtBaseline60Pct =
-      avgTx && avgTx > 0 ? Math.ceil(requiredTotalRevenueAtBaseline60PctCents / avgTx) : null;
     const maxSustainableCampaignCostAt100PctCents = modeledContributionAt100PctCents;
     const maxSustainableCampaignCostAtBaseline60PctCents = Math.round(
       (associatedRevenueCents * 6000 * contributionMarginBps) / (10000 * 10000)
@@ -420,6 +558,8 @@ export function evaluateModeledEconomics(
 
     structuralBreakEvenAnalysis = {
       cannotBreakEvenAtCurrentVolume: true,
+      fixedCampaignCostCents,
+      variableCostPerVisitCents: volumeDependentBreakEven.variableCostPerVisitCents,
       modeledContributionAt100PctCents,
       modeledProfitAt100PctCents,
       modeledRoiAt100PctPercent,
@@ -427,8 +567,15 @@ export function evaluateModeledEconomics(
       requiredTotalRevenueAtBaseline60PctCents,
       additionalRevenueNeededAtBaseline60PctCents,
       requiredAvgTransactionAt100PctCents,
-      estimatedVisitsRequiredAt100Pct,
-      estimatedVisitsRequiredAtBaseline60Pct,
+      volumeDependentBreakEven: {
+        at100Pct: volumeDependentBreakEven.at100Pct,
+        at60Pct: volumeDependentBreakEven.at60Pct,
+        at30Pct: volumeDependentBreakEven.at30Pct,
+        atActiveAssumption: volumeDependentBreakEven.atActiveAssumption,
+      },
+      estimatedVisitsRequiredAt100Pct: volumeDependentBreakEven.at100Pct.requiredTotalVisits,
+      estimatedVisitsRequiredAtBaseline60Pct: volumeDependentBreakEven.at60Pct.requiredTotalVisits,
+      estimatedVisitsRequiredAtConservative30Pct: volumeDependentBreakEven.at30Pct.requiredTotalVisits,
       maxSustainableCampaignCostAt100PctCents,
       maxSustainableCampaignCostAtBaseline60PctCents,
     };
@@ -486,6 +633,7 @@ export function evaluateModeledEconomics(
     breakEvenIncrementalRevenueCents,
     breakEvenIncrementalityPercent,
     breakEvenExceedsAssociatedRevenue,
+    volumeDependentBreakEven,
     structuralBreakEvenAnalysis,
     costPerRedemptionCents,
     estimatedCostPerIncrementalVisitCents,

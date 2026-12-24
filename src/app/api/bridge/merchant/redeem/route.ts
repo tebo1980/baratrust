@@ -11,7 +11,7 @@ import {
   BridgeIdempotencyConflictError,
   recordAtomicRedemptionAndTransaction,
 } from '@/lib/bridge/transactions';
-import { readBoundedJsonBody } from '@/lib/security/public-guard';
+import { checkPublicRateLimit, getClientIpKey, readBoundedJsonBody } from '@/lib/security/public-guard';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,6 +48,19 @@ export async function POST(req: Request) {
     return NextResponse.json(
       { error: 'Authentication required to confirm merchant redemptions.' },
       { status: 401 }
+    );
+  }
+
+  const rateLimit = checkPublicRateLimit({
+    scope: `bridge-merchant-redeem:${staffSession.bridgeUserId}`,
+    ipKey: getClientIpKey(req),
+    maxRequests: 60,
+    windowMs: 60_000,
+  });
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { ok: false, error: 'Too many redemption attempts in a short window. Wait a moment and retry safely.' },
+      { status: rateLimit.statusCode, headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) } }
     );
   }
 

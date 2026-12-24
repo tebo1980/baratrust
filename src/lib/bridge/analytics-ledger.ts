@@ -13,6 +13,12 @@ import {
   type OperatorInternalEconomicsSummary,
 } from '@/lib/bridge/financials';
 import {
+  aggregateDailyToWeeklyPerformance,
+  BRIDGE_WEEK_START_CONVENTION,
+  getMerchantLocalCalendarParts,
+  type WeeklyLedgerBucket,
+} from '@/lib/bridge/calendar';
+import {
   generateDeterministicCampaignAssessment,
   type BiCampaignAssessment,
 } from '@/lib/bridge/intelligence';
@@ -57,7 +63,9 @@ export interface RewardInventoryExposureRow {
 
 export interface DailyPerformancePoint {
   dateIso: string; // YYYY-MM-DD in merchant local timezone
-  weekLabel: string; // YYYY-Wxx
+  weekLabel: string; // ISO-8601 YYYY-Www (Monday-start)
+  weekStartIso: string; // YYYY-MM-DD Monday
+  weekEndIso: string; // YYYY-MM-DD Sunday
   issuedCount: number;
   redemptionCount: number;
   preDiscountSubtotalCents: number;
@@ -65,6 +73,8 @@ export interface DailyPerformancePoint {
   netPaidCents: number;
   physicalCostCents: number;
 }
+
+export type WeeklyPerformancePoint = WeeklyLedgerBucket;
 
 export interface TimingBucketSummary {
   label: string;
@@ -183,6 +193,9 @@ export interface BusinessPulseHandoffExport {
     estimatedCampaignProfitCents: number;
     estimatedRoiPercent: number | null;
     breakEvenIncrementalityPercent: number | null;
+    volumeDependentRequiredVisitsAt60Pct: number | null;
+    volumeDependentRequiredVisitsAt100Pct: number | null;
+    volumeDependentRequiredVisitsAt30Pct: number | null;
   };
   biVerdict: {
     verdict: string;
@@ -258,7 +271,9 @@ export interface MerchantDashboardAnalyticsPayload {
     rewards: RewardInventoryExposureRow[];
   };
   loyalty: LoyaltyDashboardSummary;
+  weekStartConvention: string;
   dailyPerformance: DailyPerformancePoint[];
+  weeklyPerformance: WeeklyPerformancePoint[];
   timingBuckets: TimingBucketSummary[];
   recentTransactions: Array<{
     id: string;
@@ -293,51 +308,8 @@ function round1(val: number): number {
   return Math.round(val * 10) / 10;
 }
 
-function formatLocalDateParts(date: Date, timezone: string): {
-  dateIso: string;
-  weekLabel: string;
-  weekdayIndex: number;
-  hour: number;
-} {
-  const safeTz = timezone || 'America/Kentucky/Louisville';
-  let parts: Intl.DateTimeFormatPart[];
-  try {
-    parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: safeTz,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      weekday: 'short',
-      hour: '2-digit',
-      hour12: false,
-    }).formatToParts(date);
-  } catch {
-    parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'UTC',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      weekday: 'short',
-      hour: '2-digit',
-      hour12: false,
-    }).formatToParts(date);
-  }
-  const year = parts.find((p) => p.type === 'year')?.value ?? '2026';
-  const month = parts.find((p) => p.type === 'month')?.value ?? '01';
-  const day = parts.find((p) => p.type === 'day')?.value ?? '01';
-  const wdStr = parts.find((p) => p.type === 'weekday')?.value ?? 'Sun';
-  const rawHour = Number.parseInt(parts.find((p) => p.type === 'hour')?.value ?? '0', 10);
-  const hour = rawHour === 24 ? 0 : rawHour;
-  const wdIdx = Math.max(0, WEEKDAY_SHORT.findIndex((w) => wdStr.startsWith(w)));
-  const dayNum = Number.parseInt(day, 10);
-  const monthNum = Number.parseInt(month, 10);
-  const weekNum = Math.ceil(((monthNum - 1) * 30 + dayNum) / 7);
-  return {
-    dateIso: `${year}-${month}-${day}`,
-    weekLabel: `${year}-W${String(weekNum).padStart(2, '0')}`,
-    weekdayIndex: wdIdx,
-    hour,
-  };
+function formatLocalDateParts(date: Date, timezone: string) {
+  return getMerchantLocalCalendarParts(date, timezone);
 }
 
 function formatHourSlot(hour: number): string {
@@ -692,15 +664,20 @@ export async function loadMerchantDashboardAnalyticsTx(
   let totalOutstandingEligible = 0;
   let totalOutstandingLiabilityCents = 0;
 
-  // Daily performance map
+  // Daily & ISO-8601 weekly performance map (merchant local IANA timezone)
   const dailyMap = new Map<string, DailyPerformancePoint>();
   const ensureDay = (date: Date) => {
-    const { dateIso, weekLabel } = formatLocalDateParts(date, businessTimezone);
+    const { dateIso, weekLabel, weekStartIso, weekEndIso } = formatLocalDateParts(
+      date,
+      businessTimezone
+    );
     let entry = dailyMap.get(dateIso);
     if (!entry) {
       entry = {
         dateIso,
         weekLabel,
+        weekStartIso,
+        weekEndIso,
         issuedCount: 0,
         redemptionCount: 0,
         preDiscountSubtotalCents: 0,
@@ -920,6 +897,7 @@ export async function loadMerchantDashboardAnalyticsTx(
   const dailyPerformance = Array.from(dailyMap.values()).sort((a, b) =>
     a.dateIso.localeCompare(b.dateIso)
   );
+  const weeklyPerformance = aggregateDailyToWeeklyPerformance(dailyPerformance);
   const timingBuckets = Array.from(timingMap.values()).sort(
     (a, b) => a.weekdayIndex - b.weekdayIndex || a.hourStart - b.hourStart
   );
@@ -1050,7 +1028,9 @@ export async function loadMerchantDashboardAnalyticsTx(
       rewards: rewardRows,
     },
     loyalty: loyaltySummary,
+    weekStartConvention: BRIDGE_WEEK_START_CONVENTION,
     dailyPerformance,
+    weeklyPerformance,
     timingBuckets,
     recentTransactions: txRes.rows.slice(0, 50).map((t) => ({
       id: t.id,
@@ -1151,6 +1131,12 @@ export function buildBusinessPulseHandoffExport(
       estimatedCampaignProfitCents: scenB.estimatedCampaignProfitCents,
       estimatedRoiPercent: scenB.estimatedRoiPercent,
       breakEvenIncrementalityPercent: scenB.breakEvenIncrementalityPercent,
+      volumeDependentRequiredVisitsAt60Pct:
+        scenB.volumeDependentBreakEven?.at60Pct.requiredTotalVisits ?? null,
+      volumeDependentRequiredVisitsAt100Pct:
+        scenB.volumeDependentBreakEven?.at100Pct.requiredTotalVisits ?? null,
+      volumeDependentRequiredVisitsAt30Pct:
+        scenB.volumeDependentBreakEven?.at30Pct.requiredTotalVisits ?? null,
     },
     biVerdict: {
       verdict: dashboard.intelligence.verdict,

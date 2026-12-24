@@ -333,11 +333,19 @@ export function generateDeterministicCampaignAssessment(
   });
 
   if (structural) {
+    const v100 = structural.volumeDependentBreakEven.at100Pct;
+    const v60 = structural.volumeDependentBreakEven.at60Pct;
+    const v30 = structural.volumeDependentBreakEven.at30Pct;
+    const volumeProjectionSentence = v60.cannotBreakEvenByVolumeAlone
+      ? v60.unprofitableVolumeReason ||
+        'Increasing visit volume alone cannot produce break-even because variable reward costs equal or exceed projected contribution per visit.'
+      : `Accounting for both fixed campaign expenses (${formatMoneyCents(structural.fixedCampaignCostCents)}) and variable reward cost per redemption (${formatMoneyCents(structural.variableCostPerVisitCents)}/visit), volume-dependent break-even requires ${v100.requiredTotalVisits ?? 'unreachable'} visits at 100% additional sales, ${v60.requiredTotalVisits ?? 'unreachable'} visits at 60%, or ${v30.requiredTotalVisits !== null ? `${v30.requiredTotalVisits} visits` : 'cannot break even by volume alone'} at 30%.`;
+
     commercialAssumptionsAndEstimates.push({
       id: 'est_structural_break_even',
       title: 'Why current sales volume cannot break even under current costs',
-      detail: `Break-even requires ${formatMoneyCents(active.breakEvenIncrementalRevenueCents)} in genuinely additional sales (${active.breakEvenIncrementalityPercent}% of recorded sales), which exceeds 100% of recorded volume. Even if every single dollar of the ${formatMoneyCents(rec.actualNetPaidCents)} in recorded sales were brand-new business (100% additional), ${formatMoneyCents(rec.actualNetPaidCents)} × ${active.assumptions.contributionMarginPercent}% margin equals ${formatMoneyCents(structural.modeledContributionAt100PctCents)} in contribution minus ${formatMoneyCents(active.totalCampaignCostCents)} in campaign expenses — still a ${formatMoneyCents(Math.abs(structural.modeledProfitAt100PctCents))} modeled loss. Breaking even at 100% additional sales would require ${formatMoneyCents(structural.additionalQualifyingRevenueNeededAt100PctCents)} more in recorded sales (${structural.estimatedVisitsRequiredAt100Pct ?? 'more'} total visits at your current average ticket, or ${formatMoneyCents(structural.requiredAvgTransactionAt100PctCents)} average spend across ${completedCount} visits), or keeping total campaign costs at or below ${formatMoneyCents(structural.maxSustainableCampaignCostAt100PctCents)}.`,
-      supportingData: `breakEvenPct=${active.breakEvenIncrementalityPercent}; profitAt100PctCents=${structural.modeledProfitAt100PctCents}; addlRevNeeded100PctCents=${structural.additionalQualifyingRevenueNeededAt100PctCents}; maxCost100PctCents=${structural.maxSustainableCampaignCostAt100PctCents}`,
+      detail: `Holding recorded reward expenses constant, fixed-volume break-even requires ${formatMoneyCents(active.breakEvenIncrementalRevenueCents)} in genuinely additional sales (${active.breakEvenIncrementalityPercent}% of recorded sales), which exceeds 100% of recorded volume. Even if every dollar of the ${formatMoneyCents(rec.actualNetPaidCents)} in recorded sales were brand-new business (100% additional), ${formatMoneyCents(rec.actualNetPaidCents)} × ${active.assumptions.contributionMarginPercent}% margin equals ${formatMoneyCents(structural.modeledContributionAt100PctCents)} in contribution minus ${formatMoneyCents(active.totalCampaignCostCents)} in total campaign expenses — still a ${formatMoneyCents(Math.abs(structural.modeledProfitAt100PctCents))} modeled loss. ${volumeProjectionSentence} Alternatively, keeping total campaign costs at or below ${formatMoneyCents(structural.maxSustainableCampaignCostAt100PctCents)} (at 100%) or ${formatMoneyCents(structural.maxSustainableCampaignCostAtBaseline60PctCents)} (at 60%) would be required at current volume.`,
+      supportingData: `breakEvenPct=${active.breakEvenIncrementalityPercent}; profitAt100PctCents=${structural.modeledProfitAt100PctCents}; fixedCostCents=${structural.fixedCampaignCostCents}; varCostPerVisitCents=${structural.variableCostPerVisitCents}; reqVisits100=${v100.requiredTotalVisits}; reqVisits60=${v60.requiredTotalVisits}; reqVisits30=${v30.requiredTotalVisits}`,
       evidenceStatus: 'modeled_estimate',
     });
   } else {
@@ -422,7 +430,7 @@ export function generateDeterministicCampaignAssessment(
       );
     }
 
-    // Pattern B: Timing concentration during slow-period traffic campaigns
+    // Pattern B: Timing concentration during slow-period traffic campaigns (NEVER assumes lower redemptions = spare capacity!)
     if (
       input.businessObjective === 'increase_slow_period_traffic' &&
       peakBucket &&
@@ -433,13 +441,13 @@ export function generateDeterministicCampaignAssessment(
     ) {
       potentialOpportunities.push({
         id: 'opp_timing_shift',
-        title: `Redemptions clustered during ${peakBucket.label} rather than quieter hours`,
-        detail: `${peakSharePct}% of verified visits (${peakBucket.redemptionCount} of ${completedCount}) occurred during ${peakBucket.label}, while ${quietestBucket.label} saw only ${quietestBucket.redemptionCount} visits. Testing targeted reminders, tighter eligible hours, or a small early-window incentive could help test whether demand can shift into underperforming hours where open capacity is highest.`,
+        title: `Redemptions clustered during ${peakBucket.label} rather than ${quietestBucket.label}`,
+        detail: `${peakSharePct}% of verified visits (${peakBucket.redemptionCount} of ${completedCount}) occurred during ${peakBucket.label}, while ${quietestBucket.label} recorded only ${quietestBucket.redemptionCount} redemptions. Lower redemption volume establishes only lower recorded promotional activity — it does not prove available seating, staffing, or profitable spare capacity. Hypothesis to test with the owner: if ${quietestBucket.label} genuinely has unutilized capacity, targeted reminders or adjusted eligible hours could test shifting demand into that period.`,
         supportingData: `peak=${peakBucket.label}:${peakBucket.redemptionCount}; quiet=${quietestBucket.label}:${quietestBucket.redemptionCount}`,
         evidenceStatus: 'testable_hypothesis',
       });
       questionsForMerchant.push(
-        `Was your business already busy during ${peakBucket.label}, or did you have ample open capacity during both ${quietestBucket.label} and ${peakBucket.label}?`
+        `Did your business have profitable spare seating, kitchen, bay, or staffing capacity during ${quietestBucket.label} compared with ${peakBucket.label}?`
       );
     }
 
@@ -542,9 +550,16 @@ export function generateDeterministicCampaignAssessment(
       verdictLabel = 'Do Not Repeat As-Is — Costs Exceed Modeled Contribution';
 
       if (structural) {
+        const v100 = structural.volumeDependentBreakEven.at100Pct;
+        const v60 = structural.volumeDependentBreakEven.at60Pct;
+        const v30 = structural.volumeDependentBreakEven.at30Pct;
+        const visitTargetPhrase = v60.cannotBreakEvenByVolumeAlone
+          ? 'a redesigned offer (at 60% additional sales, variable reward cost exceeds projected contribution per visit so increasing volume alone cannot break even)'
+          : `materially higher volume (${v100.requiredTotalVisits ?? 'more'} visits at 100% additional sales, ${v60.requiredTotalVisits} visits at 60%, or ${v30.requiredTotalVisits !== null ? `${v30.requiredTotalVisits} visits` : 'unreachable by volume alone'} at 30%, factoring in ${formatMoneyCents(structural.variableCostPerVisitCents)}/visit variable reward cost)`;
+
         verdictSummary = `Recorded sales (${formatMoneyCents(rec.actualNetPaidCents)}) cannot cover total campaign expenses (${formatMoneyCents(active.totalCampaignCostCents)}) under a ${active.assumptions.contributionMarginPercent}% margin — even if 100% of visits were brand-new, the campaign still produces a modeled loss of ${formatMoneyCents(Math.abs(structural.modeledProfitAt100PctCents))} (${formatMoneyCents(structural.modeledContributionAt100PctCents)} contribution minus ${formatMoneyCents(active.totalCampaignCostCents)} cost).`;
         mostImportantFinding = `Even at 100% genuinely additional sales, ${formatMoneyCents(rec.actualNetPaidCents)} in recorded revenue generates ${formatMoneyCents(structural.modeledContributionAt100PctCents)} in gross contribution against ${formatMoneyCents(active.totalCampaignCostCents)} in total campaign expenses — a ${formatMoneyCents(Math.abs(structural.modeledProfitAt100PctCents))} modeled shortfall${returningSharePct >= 55 ? `, compounded by ${round1(returningSharePct)}% returning-customer usage` : ''}.`;
-        primaryRecommendation = `Pause and do not repeat this campaign structure. To become financially viable, the promotion would need materially higher volume (${structural.estimatedVisitsRequiredAt100Pct ?? 'significantly more'} visits even at 100% additional sales, or ~${structural.estimatedVisitsRequiredAtBaseline60Pct ?? 'more'} visits at 60%), a higher average purchase size, or total costs reduced below ${formatMoneyCents(structural.maxSustainableCampaignCostAt100PctCents)}.`;
+        primaryRecommendation = `Pause and do not repeat this campaign structure. To become financially viable, the promotion would need ${visitTargetPhrase}, a higher average purchase size, or total costs reduced below ${formatMoneyCents(structural.maxSustainableCampaignCostAt100PctCents)}.`;
       } else {
         verdictSummary = `Even under an optimistic 80% additional-sales assumption, modeled profit is ${formatMoneyCents(scenC.estimatedCampaignProfitCents)} against ${formatMoneyCents(scenB.totalCampaignCostCents)} in campaign expenses. Do not repeat this structure without material changes.`;
         mostImportantFinding = `Total campaign expenses (${formatMoneyCents(scenB.totalCampaignCostCents)}) exceed modeled gross contribution across all three scenarios (30%, 60%, and 80% additional sales).`;
@@ -564,7 +579,9 @@ export function generateDeterministicCampaignAssessment(
             ]
           : []),
         structural
-          ? `Only consider a redesigned test if a concrete path exists to reach at least ${formatMoneyCents(structural.requiredTotalRevenueAtBaseline60PctCents)} in qualifying sales (~${structural.estimatedVisitsRequiredAtBaseline60Pct ?? 'more'} visits at 60% additional sales) or reduce total campaign expenses below ${formatMoneyCents(structural.maxSustainableCampaignCostAtBaseline60PctCents)}.`
+          ? structural.volumeDependentBreakEven.at60Pct.cannotBreakEvenByVolumeAlone
+            ? `Redesign reward economics before repeating: at 60% additional sales, projected contribution per visit does not exceed the ${formatMoneyCents(structural.variableCostPerVisitCents)}/visit variable reward cost, so higher volume alone cannot reach break-even.`
+            : `Only consider a redesigned test if a realistic path exists to reach ${structural.volumeDependentBreakEven.at60Pct.requiredTotalVisits} visits at 60% additional sales (${structural.volumeDependentBreakEven.at100Pct.requiredTotalVisits} visits at 100%; ${structural.volumeDependentBreakEven.at30Pct.requiredTotalVisits ?? 'unreachable'} at 30%) or reduce total campaign expenses below ${formatMoneyCents(structural.maxSustainableCampaignCostAtBaseline60PctCents)}.`
           : 'Rework offer economics (higher minimum spend, lower-cost reward, or tighter new-customer targeting) or discontinue the campaign.'
       );
     } else if (
@@ -586,13 +603,13 @@ export function generateDeterministicCampaignAssessment(
       verdictLabel = 'Adjust and Repeat in a Controlled Follow-Up';
       verdictSummary = `Under the baseline assumption (60% genuinely additional sales), modeled profit is ${formatMoneyCents(scenB.estimatedCampaignProfitCents)} (${scenB.estimatedRoiPercent ?? 0}% modeled return), while the conservative 30% scenario shows ${formatMoneyCents(scenA.estimatedCampaignProfitCents)}. A controlled follow-up with targeted adjustments is justified once baseline weekday register sales are verified.`;
       mostImportantFinding = `${completedCount} verified visits generated ${formatMoneyCents(rec.actualNetPaidCents)} in net sales against ${formatMoneyCents(active.totalCampaignCostCents)} in campaign expenses (break-even requires ${active.breakEvenIncrementalityPercent ?? 'N/A'}% genuinely additional sales)${peakBucket && peakSharePct !== null && peakSharePct >= 55 ? `, with ${peakSharePct}% of visits concentrated during ${peakBucket.label}` : ''}.`;
-      primaryRecommendation = `Confirm total register lift against prior non-campaign weeks, then run a controlled follow-up testing lower-cost rewards${peakBucket && quietestBucket && peakSharePct !== null && peakSharePct >= 55 ? ` and ways to shift redemptions into quieter ${quietestBucket.label} hours` : ''}.`;
+      primaryRecommendation = `Confirm total register lift against prior non-campaign weeks, then run a controlled follow-up testing lower-cost rewards${peakBucket && quietestBucket && peakSharePct !== null && peakSharePct >= 55 ? ` and — only if you confirm spare profitable capacity during ${quietestBucket.label} — testing incentives for that earlier window` : ''}.`;
 
       recommendedNextActions.push(
         'Compare total store sales on promotional days against the same weekdays in the four weeks prior to confirm genuine lift.',
         ...(peakBucket && quietestBucket && peakSharePct !== null && peakSharePct >= 55
           ? [
-              `Test shifting redemptions from busy ${peakBucket.label} hours into quieter ${quietestBucket.label} hours (where open capacity is highest).`,
+              `Hypothesis to confirm with your team: verify whether ${quietestBucket.label} has profitable spare capacity; if so, test shifting redemptions from ${peakBucket.label} into ${quietestBucket.label}.`,
             ]
           : []),
         'Test moderating fulfillment costs or raising the minimum spend slightly on the highest-cost reward before scaling up.'

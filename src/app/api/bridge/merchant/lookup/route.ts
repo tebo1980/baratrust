@@ -8,7 +8,7 @@ import {
   resolveServerBridgeStaffSession,
 } from '@/lib/bridge/server-auth';
 import { lookupRewardForMerchant } from '@/lib/bridge/transactions';
-import { readBoundedJsonBody } from '@/lib/security/public-guard';
+import { checkPublicRateLimit, getClientIpKey, readBoundedJsonBody } from '@/lib/security/public-guard';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,6 +34,19 @@ export async function POST(req: Request) {
     return NextResponse.json(
       { error: 'Authentication required to verify merchant rewards.' },
       { status: 401 }
+    );
+  }
+
+  const rateLimit = checkPublicRateLimit({
+    scope: `bridge-merchant-lookup:${staffSession.bridgeUserId}`,
+    ipKey: getClientIpKey(req),
+    maxRequests: 120,
+    windowMs: 60_000,
+  });
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { error: 'Too many verification requests. Wait a moment and try again.' },
+      { status: rateLimit.statusCode, headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) } }
     );
   }
 

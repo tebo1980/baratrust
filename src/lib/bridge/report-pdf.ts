@@ -652,17 +652,17 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
     structural && !isInsufficient
       ? `<div class="structural-alert">
           <h3>Break-Even Exceeds 100%: What Would Need to Change</h3>
-          <div>Under current costs (${esc(formatMoneyCents(active.totalCampaignCostCents))}) and an assumed ${active.assumptions.contributionMarginPercent}% profit margin, recorded sales (${esc(formatMoneyCents(rec.actualNetPaidCents))}) cannot break even. <strong>Even if 100% of recorded sales were brand-new business</strong>, ${esc(formatMoneyCents(rec.actualNetPaidCents))} × ${active.assumptions.contributionMarginPercent}% margin = <strong>${esc(formatMoneyCents(structural.modeledContributionAt100PctCents))} gross contribution</strong> minus ${esc(formatMoneyCents(active.totalCampaignCostCents))} campaign expenses = <strong>${esc(formatMoneyCents(structural.modeledProfitAt100PctCents))} modeled loss</strong>.</div>
+          <div>Under current expenses (${esc(formatMoneyCents(active.totalCampaignCostCents))}: ${esc(formatMoneyCents(structural.fixedCampaignCostCents))} fixed + ${esc(formatMoneyCents(structural.variableCostPerVisitCents))}/visit reward cost) and a ${active.assumptions.contributionMarginPercent}% profit margin, recorded sales (${esc(formatMoneyCents(rec.actualNetPaidCents))}) cannot break even. <strong>Even if 100% of recorded sales were brand-new business</strong>, ${esc(formatMoneyCents(rec.actualNetPaidCents))} × ${active.assumptions.contributionMarginPercent}% margin = <strong>${esc(formatMoneyCents(structural.modeledContributionAt100PctCents))} gross contribution</strong> minus ${esc(formatMoneyCents(active.totalCampaignCostCents))} campaign expenses = <strong>${esc(formatMoneyCents(structural.modeledProfitAt100PctCents))} modeled loss</strong>.</div>
           <div class="four-col">
             <div class="mini-stat">
-              <div class="ms-label">Extra Sales Needed</div>
+              <div class="ms-label">Fixed-Vol. Sales Gap</div>
               <div class="ms-val">+${esc(formatMoneyCents(structural.additionalQualifyingRevenueNeededAt100PctCents))}</div>
-              <div class="ms-sub">At 100% add'l (+${esc(formatMoneyCents(structural.additionalRevenueNeededAtBaseline60PctCents))} at 60%)</div>
+              <div class="ms-sub">Holding past reward cost fixed (+${esc(formatMoneyCents(structural.additionalRevenueNeededAtBaseline60PctCents))} at 60%)</div>
             </div>
             <div class="mini-stat">
-              <div class="ms-label">Visits Needed</div>
-              <div class="ms-val">${structural.estimatedVisitsRequiredAt100Pct ?? 'N/A'} visits</div>
-              <div class="ms-sub">At 100% add'l (~${structural.estimatedVisitsRequiredAtBaseline60Pct ?? 'N/A'} at 60%)</div>
+              <div class="ms-label">Visits Needed (Var. Cost)</div>
+              <div class="ms-val">${structural.estimatedVisitsRequiredAt100Pct !== null ? `${structural.estimatedVisitsRequiredAt100Pct} visits` : 'Unreachable'}</div>
+              <div class="ms-sub">100%: ${structural.estimatedVisitsRequiredAt100Pct ?? 'N/A'} · 60%: ${structural.estimatedVisitsRequiredAtBaseline60Pct ?? 'N/A'} · 30%: ${structural.estimatedVisitsRequiredAtConservative30Pct ?? 'N/A'}</div>
             </div>
             <div class="mini-stat">
               <div class="ms-label">Avg. Order Needed</div>
@@ -675,6 +675,11 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
               <div class="ms-sub">At 100% add'l (${esc(formatMoneyCents(structural.maxSustainableCampaignCostAtBaseline60PctCents))} at 60%)</div>
             </div>
           </div>
+          ${
+            structural.volumeDependentBreakEven.at60Pct.unprofitableVolumeReason
+              ? `<div style="margin-top:6px;font-size:8.6px;color:#7F1D1D;"><strong>Volume Warning:</strong> ${esc(structural.volumeDependentBreakEven.at60Pct.unprofitableVolumeReason)}</div>`
+              : ''
+          }
         </div>`
       : ''
   }

@@ -301,13 +301,43 @@ export async function updateMerchantRecord(
     const updated = res.rows[0];
     if (!updated) throw new Error('Merchant not found.');
 
+    let revokedStaffCount = 0;
+    if (input.status === 'archived' || input.status === 'suspended') {
+      const revRes = await tx.query<{ id: string }>(
+        `UPDATE bridge_staff_memberships
+            SET is_active = false,
+                revoked_at = COALESCE(revoked_at, NOW()),
+                updated_at = NOW()
+          WHERE merchant_id = $1 AND is_active = true
+          RETURNING id`,
+        [updated.id]
+      );
+      revokedStaffCount = revRes.rows.length;
+
+      if (input.status === 'archived') {
+        await tx.query(
+          `UPDATE bridge_campaigns
+              SET status = 'paused',
+                  paused_at = COALESCE(paused_at, NOW()),
+                  updated_at = NOW()
+            WHERE merchant_id = $1 AND status = 'active'`,
+          [updated.id]
+        );
+      }
+    }
+
     await appendBridgeAuditEventTx(tx, {
       merchantId: updated.id,
       actorUserId,
-      eventType: input.status === 'archived' ? 'merchant_archived' : 'merchant_updated',
+      eventType:
+        input.status === 'archived'
+          ? 'merchant_archived'
+          : input.status === 'suspended'
+            ? 'merchant_suspended'
+            : 'merchant_updated',
       entityType: 'bridge_merchant',
       entityId: updated.id,
-      metadata: { status: updated.status },
+      metadata: { status: updated.status, revokedStaffCount },
     });
 
     return updated;

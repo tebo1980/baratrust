@@ -695,7 +695,8 @@ test('Phase 3D.1 Corrective Math — Loyalty Denominators (including Zero Eligib
   assert.equal(s.additionalQualifyingRevenueNeededAt100PctCents, 46923); // $1,029.23 - $560.00
   assert.equal(s.requiredAvgTransactionAt100PctCents, 10292); // $102.92
   assert.equal(s.estimatedVisitsRequiredAt100Pct, 19);
-  assert.equal(s.estimatedVisitsRequiredAtBaseline60Pct, 31);
+  assert.equal(s.estimatedVisitsRequiredAtBaseline60Pct, 33);
+  assert.equal(s.estimatedVisitsRequiredAtConservative30Pct, 73);
   assert.equal(s.maxSustainableCampaignCostAt100PctCents, 36400);
   assert.equal(s.maxSustainableCampaignCostAtBaseline60PctCents, 21840);
 

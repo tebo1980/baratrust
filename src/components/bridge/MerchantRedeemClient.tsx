@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import BridgeAuthActionButton from '@/components/bridge/BridgeAuthActionButton';
 import QrCameraScanner from '@/components/bridge/QrCameraScanner';
 import { formatCentsUsd } from '@/lib/bridge/campaign-config';
 import type {
@@ -40,6 +41,7 @@ interface LocalSandboxActorOption {
 interface Props {
   staff: StaffProfile | null;
   targetMerchantId?: string | null;
+  signedInUnmappedEmail?: string | null;
   localTestAuthEnabled: boolean;
   localActorOptions?: readonly LocalSandboxActorOption[];
   currentLocalActorKey?: string | null;
@@ -74,6 +76,7 @@ const SANDBOX_CLOCK_PRESETS = [
 export default function MerchantRedeemClient({
   staff,
   targetMerchantId = null,
+  signedInUnmappedEmail = null,
   localTestAuthEnabled,
   localActorOptions = [],
   currentLocalActorKey = null,
@@ -296,9 +299,22 @@ export default function MerchantRedeemClient({
               </p>
             )}
           </div>
-          <span className="shrink-0 rounded-full border border-emerald-300/35 bg-emerald-400/15 px-2.5 py-1 text-[11px] font-bold text-emerald-100">
-            Live Verify
-          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="rounded-full border border-emerald-300/35 bg-emerald-400/15 px-2.5 py-1 text-[11px] font-bold text-emerald-100">
+              Live Verify
+            </span>
+            {staff && (
+              <BridgeAuthActionButton
+                mode="sign_out"
+                returnTo="/merchant/redeem"
+                label="Sign Out"
+                busyLabel="Signing Out..."
+                isLocalSyntheticSession={staff.authMode === 'local_synthetic_fixture'}
+                testId="bridge-sign-out-button"
+                className="min-h-[32px] rounded-lg border border-white/25 bg-white/10 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-white/20 disabled:opacity-60"
+              />
+            )}
+          </div>
         </div>
       </div>
 
@@ -314,16 +330,38 @@ export default function MerchantRedeemClient({
             >
               Staff Sign-In Required
             </h1>
-            <p className="mt-2 text-sm text-slate-600">
-              Sign in with your authorized merchant staff account to verify and redeem customer
-              rewards.
-            </p>
-            <a
-              href="/sign-in?redirect_url=/merchant/redeem"
-              className="mt-5 inline-flex min-h-[46px] items-center justify-center rounded-xl bg-[#143B2E] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#1B4D3C]"
-            >
-              Sign In to Cashier Console
-            </a>
+            {signedInUnmappedEmail ? (
+              <div
+                data-testid="bridge-unmapped-account-notice"
+                className="mt-3 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-left text-xs text-amber-950"
+              >
+                <p className="font-bold">Different Account Currently Signed In</p>
+                <p className="mt-1 leading-relaxed">
+                  This browser is currently signed in as{' '}
+                  <strong className="break-all">{signedInUnmappedEmail}</strong>, which is not
+                  assigned to a merchant cashier role. Tap below to sign out of that account and
+                  sign in with your authorized Cashier credentials.
+                </p>
+              </div>
+            ) : (
+              <p className="mt-2 text-sm text-slate-600">
+                Sign in with your authorized merchant staff account to verify and redeem customer
+                rewards.
+              </p>
+            )}
+            <BridgeAuthActionButton
+              mode="switch_account"
+              returnTo="/merchant/redeem"
+              label={
+                signedInUnmappedEmail
+                  ? 'Sign Out & Sign In to Cashier Console'
+                  : 'Sign In to Cashier Console'
+              }
+              busyLabel="Signing Out & Opening Sign-In..."
+              hasActiveClerkSessionHint={Boolean(signedInUnmappedEmail)}
+              testId="cashier-sign-in-button"
+              className="mt-5 inline-flex min-h-[46px] items-center justify-center rounded-xl bg-[#143B2E] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#1B4D3C] disabled:opacity-60"
+            />
 
             {localTestAuthEnabled && localActorOptions.length > 0 && (
               <div className="mt-6 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-left">

@@ -309,3 +309,27 @@ export async function resolveServerBridgeStaffSession(
     return null;
   }
 }
+
+/**
+ * Safely returns the currently signed-in Clerk user's primary email address (if any),
+ * even when that Clerk account is NOT mapped in `bridge_users` / `bridge_staff_memberships`.
+ * Used strictly for UX clarity and account-switch handling so an unmapped personal Clerk
+ * session never loops silently between `/merchant/redeem` and `/sign-in`.
+ */
+export async function getSignedInClerkEmailHint(): Promise<string | null> {
+  try {
+    const { currentUser } = await import('@clerk/nextjs/server');
+    const clerkUser = await currentUser();
+    if (!clerkUser) return null;
+    const primary = clerkUser.emailAddresses?.find(
+      (e) => e.id === clerkUser.primaryEmailAddressId
+    );
+    return (
+      primary?.emailAddress ??
+      clerkUser.emailAddresses?.[0]?.emailAddress ??
+      'your current account'
+    );
+  } catch {
+    return null;
+  }
+}

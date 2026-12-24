@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import BridgeAuthActionButton from '@/components/bridge/BridgeAuthActionButton';
 import { formatMoneyCents } from '@/lib/bridge/financials';
 import type { OperatorInternalEconomicsSummary } from '@/lib/bridge/financials';
 import { generateLocalQrDataUrl } from '@/lib/bridge/qr';
@@ -605,6 +606,15 @@ export default function OperatorConsoleClient({
             >
               {isDark ? 'Day Mode' : 'Night Mode'}
             </button>
+            <BridgeAuthActionButton
+              mode="sign_out"
+              returnTo="/internal/bridge"
+              label="Sign Out"
+              busyLabel="Signing Out..."
+              isLocalSyntheticSession={localTestAuthEnabled && Boolean(currentLocalActorKey)}
+              testId="operator-sign-out-button"
+              className="rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-60"
+            />
           </div>
         </div>
       </div>

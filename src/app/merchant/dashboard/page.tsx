@@ -1,11 +1,13 @@
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import Link from 'next/link';
+import BridgeAuthActionButton from '@/components/bridge/BridgeAuthActionButton';
 import MerchantDashboardClient from '@/components/bridge/MerchantDashboardClient';
 import { authorizeBridgeOperation } from '@/lib/bridge/auth';
 import {
   BRIDGE_LOCAL_STAFF_ACTOR_COOKIE,
   getBridgeActiveDbAdapter,
+  getSignedInClerkEmailHint,
   isBridgeLocalTestAuthEnabled,
   resolveServerBridgeStaffSession,
 } from '@/lib/bridge/server-auth';
@@ -44,6 +46,7 @@ export default async function MerchantDashboardPage({
   });
 
   if (!staffSession) {
+    const signedInUnmappedEmail = await getSignedInClerkEmailHint();
     return (
       <div className="min-h-screen bg-[#F5F2EB] text-[#10251C] flex items-center justify-center p-6">
         <div className="max-w-md w-full rounded-2xl border border-[#D4DDD7] bg-white p-7 shadow-sm space-y-4">
@@ -51,9 +54,16 @@ export default async function MerchantDashboardPage({
             BaraTrust Bridge · Protected Merchant Area
           </p>
           <h1 className="text-2xl font-bold" style={{ color: '#10251C' }}>Sign in to view your campaign dashboard</h1>
-          <p className="text-sm text-slate-600">
-            Financial performance, inventory exposure, and human-reviewed reports require an authorized Merchant Owner, Merchant Manager, or BaraTrust Operator account.
-          </p>
+          {signedInUnmappedEmail ? (
+            <p className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+              Currently signed in as <strong className="break-all">{signedInUnmappedEmail}</strong>,
+              which is not assigned to a merchant owner, manager, or operator account.
+            </p>
+          ) : (
+            <p className="text-sm text-slate-600">
+              Financial performance, inventory exposure, and human-reviewed reports require an authorized Merchant Owner, Merchant Manager, or BaraTrust Operator account.
+            </p>
+          )}
           {localTestAuthEnabled && (
             <LocalActorQuickPicker
               actors={LOCAL_TEST_STAFF_ACTORS.filter((a) => a.isActive).map((a) => ({
@@ -63,12 +73,15 @@ export default async function MerchantDashboardPage({
             />
           )}
           <div className="flex flex-wrap gap-3 pt-2">
-            <Link
-              href="/sign-in"
-              className="inline-flex min-h-[42px] items-center justify-center rounded-xl bg-[#143B2E] px-4 py-2 text-sm font-bold text-white"
-            >
-              Sign In
-            </Link>
+            <BridgeAuthActionButton
+              mode="switch_account"
+              returnTo="/merchant/dashboard"
+              label={signedInUnmappedEmail ? 'Sign Out & Switch Account' : 'Sign In'}
+              busyLabel="Opening Sign-In..."
+              hasActiveClerkSessionHint={Boolean(signedInUnmappedEmail)}
+              testId="dashboard-sign-in-button"
+              className="inline-flex min-h-[42px] items-center justify-center rounded-xl bg-[#143B2E] px-4 py-2 text-sm font-bold text-white hover:bg-[#1B4D3C] disabled:opacity-60"
+            />
             <Link
               href="/merchant/redeem"
               className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-800"
@@ -102,6 +115,16 @@ export default async function MerchantDashboardPage({
             >
               Return to Counter Redemption
             </Link>
+            <BridgeAuthActionButton
+              mode="switch_account"
+              returnTo="/merchant/dashboard"
+              label="Sign Out & Switch Account"
+              busyLabel="Signing Out..."
+              hasActiveClerkSessionHint={staffSession.authMode === 'clerk'}
+              isLocalSyntheticSession={staffSession.authMode === 'local_synthetic_fixture'}
+              testId="dashboard-switch-account-button"
+              className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
+            />
           </div>
         </div>
       </div>

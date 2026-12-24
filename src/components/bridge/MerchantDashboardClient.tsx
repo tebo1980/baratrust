@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import BridgeAuthActionButton from '@/components/bridge/BridgeAuthActionButton';
 import { formatMoneyCents } from '@/lib/bridge/financials';
 import { formatLoyaltyModeLabel } from '@/lib/bridge/intelligence';
 import type { MerchantDashboardAnalyticsPayload } from '@/lib/bridge/analytics-ledger';
@@ -405,6 +406,15 @@ export default function MerchantDashboardClient({
             >
               {isDark ? 'Day Mode' : 'Night Mode'}
             </button>
+            <BridgeAuthActionButton
+              mode="sign_out"
+              returnTo="/merchant/dashboard"
+              label="Sign Out"
+              busyLabel="Signing Out..."
+              isLocalSyntheticSession={localTestAuthEnabled && Boolean(currentLocalActorKey)}
+              testId="dashboard-sign-out-button"
+              className="rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-60"
+            />
           </div>
         </div>
       </div>

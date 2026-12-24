@@ -1,22 +1,25 @@
-import { SignIn } from "@clerk/nextjs";
+import BridgeSignInClient from '@/components/bridge/BridgeSignInClient';
+import { resolveSignInFallbackUrl } from '@/lib/bridge/auth-redirect';
+import { getSignedInClerkEmailHint } from '@/lib/bridge/server-auth';
+import { isBridgeStagingOrPreviewDeployment } from '@/lib/bridge/staging-guard';
 
-export default function SignInPage() {
+export const dynamic = 'force-dynamic';
+
+export default async function SignInPage({
+  searchParams,
+}: {
+  searchParams?: { redirect_url?: string };
+}) {
+  const isStaging = isBridgeStagingOrPreviewDeployment(process.env);
+  const fallbackRedirectUrl = resolveSignInFallbackUrl(isStaging);
+  const initialSignedInEmail = await getSignedInClerkEmailHint();
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-950">
-      <SignIn 
-        fallbackRedirectUrl="/dashboard"
-        appearance={{
-          elements: {
-            card: "bg-gray-900 border border-gray-800 shadow-2xl",
-            headerTitle: "text-white font-fraunces text-2xl",
-            headerSubtitle: "text-gray-400",
-            socialButtonsBlockButton: "bg-gray-800 border-gray-700 text-white hover:bg-gray-700",
-            formFieldLabel: "text-gray-300",
-            formFieldInput: "bg-gray-800 border-gray-700 text-white focus:ring-white",
-            footerActionLink: "text-white hover:text-gray-300"
-          }
-        }}
-      />
-    </div>
+    <BridgeSignInClient
+      isStaging={isStaging}
+      fallbackRedirectUrl={fallbackRedirectUrl}
+      rawRedirectUrl={searchParams?.redirect_url ?? null}
+      initialSignedInEmail={initialSignedInEmail}
+    />
   );
 }

@@ -6,6 +6,7 @@ import {
   BRIDGE_LOCAL_STAFF_ACTOR_COOKIE,
   BRIDGE_LOCAL_TEST_CLOCK_COOKIE,
   getBridgeActiveDbAdapter,
+  getSignedInClerkEmailHint,
   isBridgeLocalTestAuthEnabled,
   resolveServerBridgeStaffSession,
 } from '@/lib/bridge/server-auth';
@@ -26,6 +27,7 @@ export default async function MerchantRedeemPage({
   const localTestAuthEnabled = isBridgeLocalTestAuthEnabled();
   const adapter = getBridgeActiveDbAdapter();
   const staffSession = adapter ? await resolveServerBridgeStaffSession(adapter) : null;
+  const signedInUnmappedEmail = !staffSession ? await getSignedInClerkEmailHint() : null;
 
   const requestedMerchantId =
     staffSession?.principal.isBaratrustAdmin &&
@@ -90,6 +92,7 @@ export default async function MerchantRedeemPage({
           : null
       }
       targetMerchantId={requestedMerchantId}
+      signedInUnmappedEmail={signedInUnmappedEmail}
       localTestAuthEnabled={localTestAuthEnabled}
       localActorOptions={
         localTestAuthEnabled

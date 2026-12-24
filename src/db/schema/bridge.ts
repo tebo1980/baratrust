@@ -12,7 +12,7 @@ import {
 } from 'drizzle-orm/pg-core';
 
 /**
- * BaraTrust Bridge — Phase 3B Production Foundation Schema
+ * BaraTrust Bridge — Phase 3B/3C Production Foundation Schema
  *
  * Logically isolated under the `bridge_*` namespace with zero foreign keys
  * to Hunter, Nightwatch, or legacy BaraTrust tables.
@@ -142,6 +142,7 @@ export const bridgeCampaigns = pgTable(
     endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
     pausedAt: timestamp('paused_at', { withTimezone: true }),
     maxPromotionalExposureCents: integer('max_promotional_exposure_cents').notNull().default(0),
+    committedExposureCents: integer('committed_exposure_cents').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -182,6 +183,9 @@ export const bridgeCampaignConfigs = pgTable(
     serviceFeeCents: integer('service_fee_cents').notNull().default(49900),
     defaultIncrementalityBps: integer('default_incrementality_bps').notNull().default(6000), // 60.00%
     defaultMarginBps: integer('default_margin_bps').notNull().default(6500), // 65.00%
+    participationPolicy: text('participation_policy').notNull().default('rolling_24h'),
+    cooldownSeconds: integer('cooldown_seconds').notNull().default(86400),
+    allowMultipleOutstanding: boolean('allow_multiple_outstanding').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -274,6 +278,7 @@ export const bridgeIssuedRewards = pgTable(
     rewardDefinitionId: uuid('reward_definition_id').notNull(),
     sessionId: uuid('session_id').notNull(),
     manualCode: text('manual_code').notNull(),
+    publicReference: text('public_reference').notNull(),
     qrTokenHash: text('qr_token_hash').notNull(),
     status: text('status').notNull().default('issued'), // 'issued' | 'redeemed' | 'expired' | 'cancelled'
     // Immutable issuance-time term snapshot
@@ -288,6 +293,7 @@ export const bridgeIssuedRewards = pgTable(
     snapshotTermsJson: jsonb('snapshot_terms_json').$type<string[]>().notNull().default([]),
     issuedAt: timestamp('issued_at', { withTimezone: true }).defaultNow().notNull(),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    nextEligibleAt: timestamp('next_eligible_at', { withTimezone: true }),
     redeemedAt: timestamp('redeemed_at', { withTimezone: true }),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
   },
@@ -297,6 +303,9 @@ export const bridgeIssuedRewards = pgTable(
       table.merchantId
     ),
     manualCodeUnique: unique('bridge_issued_rewards_manual_code_unique').on(table.manualCode),
+    publicReferenceUnique: unique('bridge_issued_rewards_public_reference_unique').on(
+      table.publicReference
+    ),
     qrTokenHashUnique: unique('bridge_issued_rewards_qr_token_hash_unique').on(table.qrTokenHash),
     campaignTenantFk: foreignKey({
       name: 'bridge_issued_rewards_campaign_tenant_fk',
@@ -317,6 +326,10 @@ export const bridgeIssuedRewards = pgTable(
       table.merchantId,
       table.status
     ),
+    sessionIssuedIdx: index('bridge_issued_rewards_session_issued_idx').on(
+      table.sessionId,
+      table.issuedAt
+    ),
   })
 );
 
@@ -331,6 +344,7 @@ export const bridgeRedemptions = pgTable(
       .notNull()
       .references(() => bridgeUsers.id, { onDelete: 'restrict' }),
     idempotencyKey: text('idempotency_key').notNull(),
+    requestPayloadHash: text('request_payload_hash').notNull().default(''),
     redeemedAt: timestamp('redeemed_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => ({

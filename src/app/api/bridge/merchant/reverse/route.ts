@@ -1,0 +1,102 @@
+import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { authorizeBridgeOperation } from '@/lib/bridge/auth';
+import {
+  getBridgeActiveDbAdapter,
+  resolveServerBridgeStaffSession,
+} from '@/lib/bridge/server-auth';
+import {
+  BridgeAuthorizationError,
+  recordTransactionReversal,
+} from '@/lib/bridge/transactions';
+import { readBoundedJsonBody } from '@/lib/security/public-guard';
+
+export const dynamic = 'force-dynamic';
+
+const reverseSchema = z
+  .object({
+    transactionId: z.string().uuid(),
+    reversalType: z.enum(['void_recoverable', 'refund_cogs_incurred']),
+    reason: z.string().trim().min(3).max(240),
+    idempotencyKey: z.string().trim().min(8).max(128),
+    merchantId: z.string().uuid().optional(),
+  })
+  .strict();
+
+export async function POST(req: Request) {
+  const adapter = getBridgeActiveDbAdapter();
+  if (!adapter) {
+    return NextResponse.json(
+      { error: 'Bridge local database is not configured.' },
+      { status: 503 }
+    );
+  }
+
+  const staffSession = await resolveServerBridgeStaffSession(adapter, req);
+  if (!staffSession) {
+    return NextResponse.json(
+      { error: 'Authentication required.' },
+      { status: 401 }
+    );
+  }
+
+  const bounded = await readBoundedJsonBody(req, 4_096);
+  if (!bounded.ok) {
+    return NextResponse.json({ error: bounded.error }, { status: bounded.status });
+  }
+
+  const parsed = reverseSchema.safeParse(bounded.body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: 'Invalid reversal payload.', details: parsed.error.flatten() },
+      { status: 400 }
+    );
+  }
+
+  const targetMerchantId = parsed.data.merchantId ?? staffSession.activeMerchantId;
+  if (!targetMerchantId) {
+    return NextResponse.json(
+      { error: 'Target merchant is required.' },
+      { status: 403 }
+    );
+  }
+
+  // Strictly enforces elevated permission (`merchant_owner` or `baratrust_admin` ONLY!)
+  const authz = authorizeBridgeOperation({
+    principal: staffSession.principal,
+    permission: 'transaction:reverse',
+    targetMerchantId,
+  });
+
+  if (!authz.allowed) {
+    return NextResponse.json(
+      {
+        error: 'Financial reversals require Merchant Owner or BaraTrust Administrator access.',
+        reason: authz.reason,
+      },
+      { status: authz.httpStatus }
+    );
+  }
+
+  try {
+    const reversal = await recordTransactionReversal(adapter, {
+      merchantId: targetMerchantId,
+      transactionId: parsed.data.transactionId,
+      reversalType: parsed.data.reversalType,
+      reason: parsed.data.reason,
+      actorUserId: staffSession.bridgeUserId,
+      actorRole: authz.effectiveRole,
+      idempotencyKey: parsed.data.idempotencyKey,
+    });
+
+    return NextResponse.json({ ok: true, reversal }, { status: 200 });
+  } catch (error) {
+    if (error instanceof BridgeAuthorizationError) {
+      return NextResponse.json({ ok: false, error: error.message }, { status: 403 });
+    }
+    return NextResponse.json(
+      { ok: false, error: error instanceof Error ? error.message : 'Unable to reverse transaction.' },
+      { status: 400 }
+    );
+  }
+}

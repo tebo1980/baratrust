@@ -15,3 +15,4 @@ import './capybara-game.test';
 import './bridge-integration.test';
 import './bridge-phase3b-unit.test';
 import './bridge-phase3b-db-integration.test';
+import './bridge-phase3c-unit.test';

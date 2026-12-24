@@ -1,16 +1,14 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { isBridgeSyntheticPreviewsEnabled } from '@/lib/bridge/campaign-config';
-import {
-  findPrimarySyntheticCampaign,
-  listSyntheticPublicMerchants,
-} from '@/lib/bridge/synthetic-merchants';
+import { findPrimarySyntheticCampaign } from '@/lib/bridge/synthetic-merchants';
+import { isBridgeLocalDbConfigured } from '@/lib/bridge/server-auth';
 import MerchantCampaignPreviewClient from '@/components/bridge/MerchantCampaignPreviewClient';
 
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'BaraTrust Bridge — Local Campaign Preview',
+  title: 'BaraTrust Bridge — Merchant Campaign',
   robots: 'noindex, nofollow',
 };
 
@@ -29,17 +27,10 @@ export default function PlayMerchantPrimaryPage({
     notFound();
   }
 
-  const availableSyntheticMerchants = listSyntheticPublicMerchants().map((m) => ({
-    merchantSlug: m.merchant.slug,
-    campaignSlug: m.campaign.slug,
-    businessName: m.merchant.businessName,
-    template: m.campaign.experienceTemplate,
-  }));
-
   return (
     <MerchantCampaignPreviewClient
       config={config}
-      availableSyntheticMerchants={availableSyntheticMerchants}
+      serverBacked={isBridgeLocalDbConfigured()}
     />
   );
 }

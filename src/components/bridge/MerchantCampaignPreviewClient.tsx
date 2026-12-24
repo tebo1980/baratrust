@@ -1,45 +1,78 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import Link from 'next/link';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  formatCentsUsd,
   type BridgeMerchantCampaignConfig,
 } from '@/lib/bridge/campaign-config';
 import { BridgeExperienceRenderer } from '@/components/bridge/experiences/registry';
 import type { BridgeExperiencePhase } from '@/components/bridge/experiences/types';
+import DigitalRewardTicket from '@/components/bridge/DigitalRewardTicket';
 import {
   playLanternAwakenChime,
   playRewardRevealChime,
 } from '@/lib/bridge/sound-engine';
+import { generateLocalQrDataUrl, buildIndividualRewardQrPayload } from '@/lib/bridge/qr';
+import type { CustomerIssuedRewardTicket } from '@/lib/bridge/transactions';
+import type { EligibilityDecision } from '@/lib/bridge/cooldown';
+
+interface EnrichedTicket extends CustomerIssuedRewardTicket {
+  qrDataUrl: string;
+}
+
+interface SessionApiResponse {
+  serverNowIso: string;
+  inventoryExhausted: boolean;
+  activeReward: EnrichedTicket | null;
+  existingRewards: EnrichedTicket[];
+  cooldown: EligibilityDecision;
+}
+
+interface ClaimApiResponse {
+  ok: boolean;
+  serverNowIso?: string;
+  newlyIssued?: boolean;
+  restoredReason?: EligibilityDecision['reason'] | null;
+  reward?: EnrichedTicket;
+  existingRewards?: EnrichedTicket[];
+  cooldown?: EligibilityDecision;
+  reason?: string;
+  error?: string;
+}
 
 interface Props {
   config: BridgeMerchantCampaignConfig;
-  availableSyntheticMerchants: ReadonlyArray<{
-    merchantSlug: string;
-    campaignSlug: string;
-    businessName: string;
-    template: string;
-  }>;
+  serverBacked: boolean;
 }
 
 /**
- * Configuration-driven synthetic merchant campaign preview shell (`/play/[merchant]`).
+ * Simplified, mobile-first customer campaign experience (`/play/[merchant]` & `/play/[merchant]/[campaign]`).
  *
- * Strictly local preview only:
- * - Zero database writes
- * - Zero real code issuance (preview codes clearly marked `-PREVIEW`)
- * - Zero external analytics calls
- * - Visually driven 100% by merchant configuration CSS variables
+ * Customer journey target:
+ *   Open campaign -> Tap experience -> Receive Digital Reward Ticket + QR code immediately.
+ *
+ * Zero intermediate screens, zero merchant-picker chrome, zero mandatory loyalty/registration,
+ * and zero second "Claim" click after completing the experience.
  */
 export default function MerchantCampaignPreviewClient({
   config,
-  availableSyntheticMerchants,
+  serverBacked,
 }: Props) {
   const [phase, setPhase] = useState<BridgeExperiencePhase>('idle');
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
-  const [previewRewardIndex, setPreviewRewardIndex] = useState<number>(0);
+  const [initializing, setInitializing] = useState(serverBacked);
+  const [activeTicket, setActiveTicket] = useState<EnrichedTicket | null>(null);
+  const [allTickets, setAllTickets] = useState<EnrichedTicket[]>([]);
+  const [cooldown, setCooldown] = useState<EligibilityDecision | null>(null);
+  const [serverNowIso, setServerNowIso] = useState<string | null>(null);
+  const [persistenceNotice, setPersistenceNotice] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [inventoryExhausted, setInventoryExhausted] = useState(false);
+  const [isRefreshingStatus, setIsRefreshingStatus] = useState(false);
+  const [replayingAnimation, setReplayingAnimation] = useState(false);
+
+  const claimInFlightRef = useRef(false);
+  const isDarkSurface = config.campaign.experienceTemplate === 'mystery-lantern';
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -47,24 +80,197 @@ export default function MerchantCampaignPreviewClient({
     setReducedMotion(mq.matches);
   }, []);
 
-  const isDarkSurface = config.campaign.experienceTemplate === 'mystery-lantern';
-  const activeReward = config.campaign.rewards[previewRewardIndex] ?? config.campaign.rewards[0];
-  const samplePreviewCode = `${activeReward.codePrefix}-PREV-0001-DEMO`;
+  const fetchServerSession = useCallback(
+    async (silent = false) => {
+      if (!serverBacked) return;
+      if (!silent) setIsRefreshingStatus(true);
+      try {
+        const res = await fetch(
+          `/api/bridge/play/${encodeURIComponent(config.merchant.slug)}/${encodeURIComponent(config.campaign.slug)}/session`,
+          { method: 'GET', cache: 'no-store' }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as SessionApiResponse;
+        setServerNowIso(data.serverNowIso);
+        setInventoryExhausted(Boolean(data.inventoryExhausted));
+        setCooldown(data.cooldown);
+        setAllTickets(data.existingRewards ?? []);
 
-  const triggerReveal = (instant: boolean) => {
-    setPreviewRewardIndex(0);
-    if (instant || reducedMotion) {
-      setPhase('revealed');
-      playRewardRevealChime(audioEnabled);
+        if (data.activeReward) {
+          setActiveTicket(data.activeReward);
+          setPhase('revealed');
+          if (data.activeReward.effectiveStatus === 'redeemed') {
+            setPersistenceNotice('Your reward has already been redeemed.');
+          } else if (data.activeReward.effectiveStatus === 'available') {
+            setPersistenceNotice(
+              data.cooldown?.friendlyMessage || 'Your reward is still here!'
+            );
+          } else if (data.cooldown?.friendlyMessage) {
+            setPersistenceNotice(data.cooldown.friendlyMessage);
+          }
+        }
+      } catch {
+        // Keep current visible ticket on transient network hiccup
+      } finally {
+        setInitializing(false);
+        if (!silent) setIsRefreshingStatus(false);
+      }
+    },
+    [config.campaign.slug, config.merchant.slug, serverBacked]
+  );
+
+  // Restore any existing reward & cooldown immediately on arrival/refresh/reopen
+  useEffect(() => {
+    if (serverBacked) {
+      fetchServerSession(true);
+    }
+  }, [fetchServerSession, serverBacked]);
+
+  // Lightweight visible-tab status synchronization (no WebSockets!) while ticket is available
+  useEffect(() => {
+    if (!serverBacked || !activeTicket || activeTicket.effectiveStatus !== 'available') {
       return;
     }
-    setPhase('activating');
+
+    const pollIfVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchServerSession(true);
+      }
+    };
+
+    const intervalId = window.setInterval(pollIfVisible, 5000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        fetchServerSession(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [activeTicket, fetchServerSession, serverBacked]);
+
+  const executeClaim = useCallback(
+    async (instant: boolean) => {
+      if (claimInFlightRef.current) return;
+      claimInFlightRef.current = true;
+      setErrorMessage(null);
+
+      const shouldAnimate =
+        !instant && !reducedMotion && config.campaign.experienceTemplate === 'mystery-lantern';
+
+      setPhase('activating');
+      if (shouldAnimate) {
+        playLanternAwakenChime(audioEnabled);
+      }
+
+      const animationDelayPromise = shouldAnimate
+        ? new Promise<void>((resolve) => window.setTimeout(resolve, 850))
+        : Promise.resolve();
+
+      try {
+        if (serverBacked) {
+          const [res] = await Promise.all([
+            fetch(
+              `/api/bridge/play/${encodeURIComponent(config.merchant.slug)}/${encodeURIComponent(config.campaign.slug)}/claim`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  usedAccessibleBypass: instant,
+                  referrerChannel: 'direct',
+                }),
+              }
+            ),
+            animationDelayPromise,
+          ]);
+
+          const data = (await res.json()) as ClaimApiResponse;
+          if (!res.ok || !data.ok || !data.reward) {
+            setPhase('idle');
+            if (data.reason === 'inventory_exhausted' || data.reason === 'exposure_limit_reached') {
+              setInventoryExhausted(true);
+            }
+            setErrorMessage(
+              data.error || 'We could not issue a reward right now. Please try again.'
+            );
+            return;
+          }
+
+          setServerNowIso(data.serverNowIso ?? new Date().toISOString());
+          setActiveTicket(data.reward);
+          setAllTickets(data.existingRewards ?? [data.reward]);
+          setCooldown(data.cooldown ?? null);
+          setPersistenceNotice(
+            data.newlyIssued
+              ? null
+              : data.cooldown?.friendlyMessage || 'Your reward is still here!'
+          );
+          setPhase('revealed');
+          playRewardRevealChime(audioEnabled);
+        } else {
+          // Offline non-DB fallback preview
+          await animationDelayPromise;
+          const fallbackReward = config.campaign.rewards[0];
+          const previewRef = `bt_r_preview_${config.merchant.slug.replace(/[^a-z0-9]/g, '')}`;
+          const previewCode = `${fallbackReward.codePrefix}-PREV-0001`;
+          const qrPayload = buildIndividualRewardQrPayload(previewRef);
+          const qrDataUrl = await generateLocalQrDataUrl(qrPayload, { width: 320 });
+          const nowIso = new Date().toISOString();
+          const fallbackTicket: EnrichedTicket = {
+            issuedRewardId: 'preview-only',
+            manualCode: previewCode,
+            publicReference: previewRef,
+            qrPayload,
+            qrDataUrl,
+            rawStatus: 'issued',
+            effectiveStatus: 'available',
+            title: fallbackReward.title,
+            subtitle: fallbackReward.subtitle,
+            isPriceDiscount: fallbackReward.isPriceDiscount,
+            retailValueCents: fallbackReward.retailValueCents,
+            discountCents: fallbackReward.discountCents,
+            physicalCogsCents: fallbackReward.physicalCogsCents,
+            minSpendCents: fallbackReward.minSpendCents,
+            businessTimezone: config.location.businessTimezone,
+            terms: [...fallbackReward.terms],
+            issuedAtIso: nowIso,
+            expiresAtIso: config.campaign.endsAtIso,
+            nextEligibleAtIso: null,
+            redeemedAtIso: null,
+            cancelledAtIso: null,
+          };
+          setActiveTicket(fallbackTicket);
+          setAllTickets([fallbackTicket]);
+          setPhase('revealed');
+          playRewardRevealChime(audioEnabled);
+        }
+      } catch {
+        setPhase('idle');
+        setErrorMessage(
+          'Connection error while claiming your reward. Nothing was charged — please try again.'
+        );
+      } finally {
+        claimInFlightRef.current = false;
+      }
+    },
+    [audioEnabled, config, reducedMotion, serverBacked]
+  );
+
+  // Animation replay strictly separated from claiming — never hits POST /claim!
+  const handleReplayAnimation = useCallback(() => {
+    if (replayingAnimation || !activeTicket) return;
+    setReplayingAnimation(true);
     playLanternAwakenChime(audioEnabled);
     window.setTimeout(() => {
-      setPhase('revealed');
+      setReplayingAnimation(false);
       playRewardRevealChime(audioEnabled);
-    }, 850);
-  };
+      setPersistenceNotice('Animation replayed — your original reward is unchanged.');
+    }, reducedMotion ? 180 : 900);
+  }, [activeTicket, audioEnabled, reducedMotion, replayingAnimation]);
+
+  const showCompactHeader = Boolean(activeTicket && phase === 'revealed' && !replayingAnimation);
 
   return (
     <div
@@ -80,210 +286,193 @@ export default function MerchantCampaignPreviewClient({
         } as React.CSSProperties
       }
     >
-      {/* Mandatory Non-Redeemable Fictional Preview Bar */}
-      <div
-        role="banner"
-        className="border-b px-4 py-2.5"
-        style={{
-          backgroundColor: isDarkSurface ? '#060A14' : '#FFFFFF',
-          borderColor: isDarkSurface ? 'rgba(248,250,252,0.12)' : 'rgba(15,23,42,0.12)',
-          color: isDarkSurface ? '#F8FAFC' : config.merchant.colors.ink,
-        }}
-      >
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className="inline-flex rounded-full px-2.5 py-0.5 font-bold"
+      <main className="mx-auto max-w-lg px-4 pb-10 pt-5 sm:px-6 sm:pt-8">
+        {/* Merchant Identity Header — compact once reward ticket is revealed so QR stays above the fold */}
+        {!showCompactHeader && (
+          <div className="text-center">
+            <div
+              className="mx-auto inline-flex items-center gap-3 rounded-2xl border px-4 py-2"
               style={{
-                backgroundColor: 'var(--bridge-accent)',
-                color: '#111827',
+                backgroundColor: isDarkSurface ? 'rgba(255,255,255,0.06)' : '#FFFFFF',
+                borderColor: isDarkSurface ? 'rgba(248,250,252,0.16)' : 'rgba(15,23,42,0.12)',
               }}
             >
-              Fictional Local Preview • Non-Redeemable • No Cash Value
-            </span>
-            <span className="font-medium opacity-80">
-              Template: <code>{config.campaign.experienceTemplate}</code>
-            </span>
-          </div>
-
-          <nav aria-label="Switch synthetic merchant previews" className="flex flex-wrap gap-1.5">
-            {availableSyntheticMerchants.map((m) => {
-              const current = m.merchantSlug === config.merchant.slug;
-              return (
-                <Link
-                  key={m.merchantSlug}
-                  href={`/play/${m.merchantSlug}/${m.campaignSlug}`}
-                  className="rounded-lg border px-2.5 py-1 text-xs font-semibold transition"
-                  style={{
-                    backgroundColor: current ? 'var(--bridge-primary)' : isDarkSurface ? 'rgba(255,255,255,0.06)' : '#FFFFFF',
-                    color: current ? '#FFFFFF' : isDarkSurface ? '#F8FAFC' : config.merchant.colors.ink,
-                    borderColor: current
-                      ? 'var(--bridge-primary)'
-                      : isDarkSurface
-                        ? 'rgba(248,250,252,0.22)'
-                        : 'rgba(15,23,42,0.22)',
-                  }}
-                >
-                  {m.businessName.split(' ')[0]}
-                </Link>
-              );
-            })}
-          </nav>
-        </div>
-      </div>
-
-      <main className="mx-auto max-w-xl px-4 py-6 sm:px-6 sm:py-10">
-        {/* Merchant Identity Header */}
-        <div className="text-center">
-          <div
-            className="mx-auto inline-flex items-center gap-3 rounded-2xl border px-4 py-2"
-            style={{
-              backgroundColor: isDarkSurface ? 'rgba(255,255,255,0.06)' : '#FFFFFF',
-              borderColor: isDarkSurface ? 'rgba(248,250,252,0.16)' : 'rgba(15,23,42,0.12)',
-            }}
-          >
-            <span
-              className="flex h-9 w-9 items-center justify-center rounded-xl font-serif text-sm font-bold text-white"
-              style={{ backgroundColor: 'var(--bridge-primary)' }}
-              aria-hidden="true"
-            >
-              {config.merchant.logoText}
-            </span>
-            <div className="text-left">
-              <p className="text-sm font-bold leading-tight">{config.merchant.businessName}</p>
-              <p className="text-xs opacity-75">{config.merchant.tagline}</p>
+              <span
+                className="flex h-9 w-9 items-center justify-center rounded-xl font-serif text-sm font-bold text-white"
+                style={{ backgroundColor: 'var(--bridge-primary)' }}
+                aria-hidden="true"
+              >
+                {config.merchant.logoText}
+              </span>
+              <div className="text-left">
+                <p className="text-sm font-bold leading-tight">{config.merchant.businessName}</p>
+                <p className="text-xs opacity-75">{config.merchant.tagline}</p>
+              </div>
             </div>
-          </div>
 
-          <div className="mt-4">
-            <span
-              className="inline-flex rounded-full px-3 py-1 text-xs font-semibold"
-              style={{
-                backgroundColor: isDarkSurface ? 'rgba(245,158,11,0.18)' : 'rgba(15,23,42,0.08)',
-                color: isDarkSurface ? '#FCD34D' : 'var(--bridge-primary)',
-              }}
+            <div className="mt-3.5">
+              <span
+                className="inline-flex rounded-full px-3 py-1 text-xs font-semibold"
+                style={{
+                  backgroundColor: isDarkSurface ? 'rgba(245,158,11,0.18)' : 'rgba(15,23,42,0.08)',
+                  color: isDarkSurface ? '#FCD34D' : 'var(--bridge-primary)',
+                }}
+              >
+                {config.campaign.windowSummaryLabel}
+              </span>
+            </div>
+
+            <h1
+              className="mt-2.5 font-serif text-3xl font-bold tracking-tight sm:text-4xl"
+              style={{ color: isDarkSurface ? '#FFFFFF' : config.merchant.colors.primary }}
             >
-              {config.campaign.windowSummaryLabel}
-            </span>
+              {config.campaign.headline}
+            </h1>
+            <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed opacity-85">
+              {config.campaign.subheadline}
+            </p>
           </div>
+        )}
 
-          <h1
-            className="mt-3 font-serif text-3xl font-bold tracking-tight sm:text-4xl"
-            style={{ color: isDarkSurface ? '#FFFFFF' : config.merchant.colors.primary }}
-          >
-            {config.campaign.headline}
-          </h1>
-          <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed opacity-85">
-            {config.campaign.subheadline}
-          </p>
-        </div>
-
-        {/* Pluggable Experience OR Preview Reward Pass */}
-        <div className="mt-6">
-          {phase !== 'revealed' ? (
+        {/* Primary Stage */}
+        <div className={showCompactHeader ? 'mt-0' : 'mt-5'}>
+          {initializing ? (
+            <div
+              role="status"
+              className="rounded-3xl border bg-white p-8 text-center text-sm font-semibold text-slate-600 shadow-sm"
+            >
+              Loading your campaign pass…
+            </div>
+          ) : replayingAnimation ? (
             <BridgeExperienceRenderer
               config={config}
-              phase={phase}
+              phase="activating"
               reducedMotion={reducedMotion}
               audioEnabled={audioEnabled}
               onToggleAudio={() => setAudioEnabled((prev) => !prev)}
-              onActivateAnimated={() => triggerReveal(false)}
-              onActivateInstant={() => triggerReveal(true)}
+              onActivateAnimated={() => {}}
+              onActivateInstant={() => {}}
             />
-          ) : (
-            <section
-              aria-label="Fictional preview reward pass"
-              className="rounded-3xl border bg-white p-6 text-slate-900 shadow-lg sm:p-7"
-              style={{ borderColor: 'var(--bridge-accent)' }}
+          ) : activeTicket && phase === 'revealed' ? (
+            <div className="space-y-4">
+              <DigitalRewardTicket
+                merchantName={config.merchant.businessName}
+                merchantLogoText={config.merchant.logoText}
+                locationLabel={`${config.location.name} • ${config.location.cityState}`}
+                campaignName={config.campaign.name}
+                rewardTitle={activeTicket.title}
+                rewardSubtitle={activeTicket.subtitle}
+                manualCode={activeTicket.manualCode}
+                qrDataUrl={activeTicket.qrDataUrl}
+                minSpendCents={activeTicket.minSpendCents}
+                windowSummaryLabel={config.campaign.windowSummaryLabel}
+                expiresAtIso={activeTicket.expiresAtIso}
+                businessTimezone={activeTicket.businessTimezone}
+                status={activeTicket.effectiveStatus}
+                terms={activeTicket.terms}
+                primaryColor={config.merchant.colors.primary}
+                accentColor={config.merchant.colors.accent}
+                isFictionalDemo={config.campaign.isSyntheticPreview}
+                persistenceNotice={persistenceNotice}
+                cooldownNextEligibleAtIso={cooldown?.nextEligibleAtIso ?? null}
+                serverNowIso={serverNowIso}
+                isRefreshingStatus={isRefreshingStatus}
+                onRefreshStatus={serverBacked ? () => fetchServerSession(false) : undefined}
+                onReplayAnimation={
+                  config.campaign.experienceTemplate === 'mystery-lantern'
+                    ? handleReplayAnimation
+                    : undefined
+                }
+              />
+
+              {/* If policy permits a new claim after cooldown while preserving prior reward(s) */}
+              {cooldown?.canClaimNew && !inventoryExhausted && serverBacked && (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-center text-slate-900">
+                  <p className="text-xs font-semibold text-emerald-900">
+                    Your next participation window is open!
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => executeClaim(false)}
+                    className="mt-2 min-h-[42px] rounded-xl px-4 py-2 text-xs font-bold text-white"
+                    style={{ backgroundColor: config.merchant.colors.primary }}
+                  >
+                    Claim Another Offer
+                  </button>
+                </div>
+              )}
+
+              {/* Preserve access to any additional prior rewards if multiple exist */}
+              {allTickets.length > 1 && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 text-slate-900">
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Previous Passes in This Session ({allTickets.length})
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {allTickets.map((t) => (
+                      <button
+                        key={t.issuedRewardId}
+                        type="button"
+                        onClick={() => setActiveTicket(t)}
+                        className={`rounded-lg border px-2.5 py-1.5 font-mono text-xs font-semibold ${
+                          t.issuedRewardId === activeTicket.issuedRewardId
+                            ? 'border-slate-900 bg-slate-900 text-white'
+                            : 'border-slate-300 bg-slate-50 text-slate-700'
+                        }`}
+                      >
+                        {t.manualCode} ({t.effectiveStatus})
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : inventoryExhausted ? (
+            <div
+              role="status"
+              data-testid="bridge-inventory-exhausted"
+              className="rounded-3xl border border-amber-300 bg-white p-6 text-center text-slate-900 shadow-sm"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
-                <span
-                  className="inline-flex rounded-full px-3 py-1 text-xs font-bold text-white"
-                  style={{ backgroundColor: 'var(--bridge-primary)' }}
+              <p className="text-base font-bold text-slate-900">All Promotional Passes Claimed</p>
+              <p className="mt-1.5 text-sm text-slate-600">
+                All passes for this promotional window have been claimed. If you already saved a
+                pass earlier, it remains valid until its expiration date.
+              </p>
+            </div>
+          ) : (
+            <>
+              {errorMessage && (
+                <div
+                  role="alert"
+                  className="mb-3 rounded-2xl border border-red-300 bg-red-50 px-4 py-3 text-xs font-semibold text-red-900"
                 >
-                  Fictional Preview Pass
-                </span>
-                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-950">
-                  Non-Redeemable • No Cash Value
-                </span>
-              </div>
-
-              <h2
-                className="mt-4 font-serif text-2xl font-bold"
-                style={{ color: 'var(--bridge-primary)' }}
-              >
-                {activeReward.title}
-              </h2>
-              <p className="mt-1.5 text-sm text-slate-600">{activeReward.subtitle}</p>
-
-              <div className="mt-4 rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-4 text-center">
-                <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                  Sample Preview Identifier (Not Redeemable)
-                </p>
-                <p className="mt-1 font-mono text-xl font-bold tracking-wider text-slate-900">
-                  {samplePreviewCode}
-                </p>
-              </div>
-
-              <dl className="mt-4 grid grid-cols-1 gap-3 rounded-xl bg-slate-50 p-3.5 text-xs sm:grid-cols-2">
-                <div>
-                  <dt className="font-bold uppercase text-slate-500">Minimum Purchase</dt>
-                  <dd className="mt-0.5 font-semibold text-slate-900">
-                    {formatCentsUsd(activeReward.minSpendCents)} pre-discount
-                  </dd>
+                  {errorMessage}
                 </div>
-                <div>
-                  <dt className="font-bold uppercase text-slate-500">Eligible Window</dt>
-                  <dd className="mt-0.5 font-semibold text-slate-900">
-                    {config.campaign.windowSummaryLabel}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="font-bold uppercase text-slate-500">Location &amp; Timezone</dt>
-                  <dd className="mt-0.5 font-semibold text-slate-900">
-                    {config.location.name} ({config.location.businessTimezone})
-                  </dd>
-                </div>
-                <div>
-                  <dt className="font-bold uppercase text-slate-500">Inventory Cap</dt>
-                  <dd className="mt-0.5 font-semibold text-slate-900">
-                    {activeReward.maxInventory} max passes
-                  </dd>
-                </div>
-              </dl>
-
-              <ul className="mt-4 space-y-1 text-xs text-slate-600">
-                {activeReward.terms.map((t) => (
-                  <li key={t}>• {t}</li>
-                ))}
-              </ul>
-
-              <div className="mt-5 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPhase('idle')}
-                  className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
-                >
-                  Reset Preview
-                </button>
-                <Link
-                  href="/bridge"
-                  className="inline-flex min-h-[42px] items-center rounded-xl px-4 py-2 text-xs font-bold text-white"
-                  style={{ backgroundColor: 'var(--bridge-primary)' }}
-                >
-                  Learn About BaraTrust Bridge →
-                </Link>
-              </div>
-            </section>
+              )}
+              <BridgeExperienceRenderer
+                config={config}
+                phase={phase}
+                reducedMotion={reducedMotion}
+                audioEnabled={audioEnabled}
+                onToggleAudio={() => setAudioEnabled((prev) => !prev)}
+                onActivateAnimated={() => executeClaim(false)}
+                onActivateInstant={() => executeClaim(true)}
+              />
+            </>
           )}
         </div>
 
-        {/* Footer Disclosure */}
-        <footer className="mt-6 rounded-2xl border p-4 text-xs leading-relaxed opacity-80" style={{ borderColor: isDarkSurface ? 'rgba(248,250,252,0.14)' : 'rgba(15,23,42,0.12)' }}>
-          <strong>Phase 3B Synthetic Multi-Merchant Preview:</strong> {config.merchant.businessName}{' '}
-          ({config.merchant.industryLabel}) is a fictional local demonstration merchant rendered
-          from configuration only. No real rewards, database writes, or customer data collection
-          occur on this preview route.
+        {/* Discreet Non-Obtrusive Fictional Disclosure Footer */}
+        <footer
+          className="mt-6 rounded-2xl border px-4 py-3 text-[11px] leading-relaxed opacity-80"
+          style={{
+            borderColor: isDarkSurface ? 'rgba(248,250,252,0.14)' : 'rgba(15,23,42,0.12)',
+          }}
+        >
+          <strong>Fictional Local Test Campaign:</strong> {config.merchant.businessName} (
+          {config.location.name}, {config.location.cityState}) is a synthetic merchant running in
+          isolated local Phase 3C development mode. No real rewards, payments, or customer accounts
+          are involved.
         </footer>
       </main>
     </div>

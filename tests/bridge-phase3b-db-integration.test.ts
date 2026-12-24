@@ -5,6 +5,7 @@ import path from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import type { BridgeSqlRunner, BridgeTransactionAdapter } from '../src/db/bridge-pool';
 import {
+  BridgeIdempotencyConflictError,
   recordAtomicRedemptionAndTransaction,
   recordTransactionReversal,
   reserveInventoryAndIssueReward,
@@ -12,16 +13,26 @@ import {
 
 // =============================================================================
 // REAL DISPOSABLE LOCAL POSTGRESQL INTEGRATION TESTS (@electric-sql/pglite)
-// Executes actual DDL migration 0004 + constraints + composite tenant FKs +
-// atomic transactions + rollback migration 100% locally (ZERO Neon connection).
+// Executes actual DDL migrations 0004 + 0005 + constraints + composite tenant FKs +
+// atomic transactions + rollback migrations 100% locally (ZERO Neon connection).
 // =============================================================================
 
-const UP_MIGRATION_PATH = path.resolve(
+const UP_0004_PATH = path.resolve(
   process.cwd(),
   'drizzle',
   '0004_bridge_production_foundation.sql'
 );
-const DOWN_MIGRATION_PATH = path.resolve(
+const UP_0005_PATH = path.resolve(
+  process.cwd(),
+  'drizzle',
+  '0005_bridge_phase3c_issuance_redemption.sql'
+);
+const DOWN_0005_PATH = path.resolve(
+  process.cwd(),
+  'drizzle',
+  '0005_bridge_phase3c_issuance_redemption_rollback.sql'
+);
+const DOWN_0004_PATH = path.resolve(
   process.cwd(),
   'drizzle',
   '0004_bridge_production_foundation_rollback.sql'
@@ -43,14 +54,17 @@ function createPgliteAdapter(db: PGlite): BridgeTransactionAdapter {
   };
 }
 
-test('Phase 3B Real Local PostgreSQL — Migration 0004, composite tenant isolation, inventory caps, immutable snapshots, atomic redemption, reversals & rollback', async () => {
+test('Phase 3B/3C Real Local PostgreSQL — Migrations 0004+0005, composite tenant isolation, inventory caps, immutable snapshots, server-derived redemption, reversals & rollback', async () => {
   const db = new PGlite();
   try {
-    const upSql = fs.readFileSync(UP_MIGRATION_PATH, 'utf8');
-    const downSql = fs.readFileSync(DOWN_MIGRATION_PATH, 'utf8');
+    const up0004 = fs.readFileSync(UP_0004_PATH, 'utf8');
+    const up0005 = fs.readFileSync(UP_0005_PATH, 'utf8');
+    const down0005 = fs.readFileSync(DOWN_0005_PATH, 'utf8');
+    const down0004 = fs.readFileSync(DOWN_0004_PATH, 'utf8');
 
-    // 1. Apply real SQL migration
-    await db.exec(upSql);
+    // 1. Apply real SQL migrations 0004 + 0005
+    await db.exec(up0004);
+    await db.exec(up0005);
 
     const tablesRes = await db.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
@@ -194,7 +208,7 @@ test('Phase 3B Real Local PostgreSQL — Migration 0004, composite tenant isolat
 
     // 7. IMMUTABLE ISSUED-REWARD SNAPSHOT PRESERVATION: Editing reward definition later MUST NOT alter issued reward snapshot!
     await db.query(
-      `UPDATE bridge_reward_definitions SET title = 'Edited Later Title', min_spend_cents = 9900 WHERE id = $1`,
+      `UPDATE bridge_reward_definitions SET title = 'Edited Later Title', min_spend_cents = 9900, physical_cogs_cents = 999 WHERE id = $1`,
       [rewardDefA]
     );
     const snapCheck = await db.query<{ snapshot_title: string; snapshot_min_spend_cents: number }>(
@@ -204,7 +218,7 @@ test('Phase 3B Real Local PostgreSQL — Migration 0004, composite tenant isolat
     assert.equal(snapCheck.rows[0].snapshot_title, 'Free Appetizer');
     assert.equal(snapCheck.rows[0].snapshot_min_spend_cents, 1800);
 
-    // 8. ATOMIC REDEMPTION + IDEMPOTENCY + DUPLICATE REDEMPTION PREVENTION
+    // 8. ATOMIC REDEMPTION + SERVER-DERIVED DISCOUNT/COGS + IDEMPOTENCY + CONFLICT REJECTION + DUPLICATE PREVENTION
     const firstRedeem = await recordAtomicRedemptionAndTransaction(adapter, {
       merchantId: mA,
       locationId: locA,
@@ -213,8 +227,6 @@ test('Phase 3B Real Local PostgreSQL — Migration 0004, composite tenant isolat
       redeemedByUserId: staffUserId,
       idempotencyKey: 'idem-redeem-001',
       subtotalCents: 4500,
-      discountCents: 0,
-      physicalCogsCents: 250,
       partySize: 2,
       customerType: 'new',
       posReference: 'CHK-101',
@@ -222,6 +234,8 @@ test('Phase 3B Real Local PostgreSQL — Migration 0004, composite tenant isolat
     assert.equal(firstRedeem.ok, true);
     if (!firstRedeem.ok) throw new Error('Expected redemption to succeed');
     assert.equal(firstRedeem.idempotentReplay, false);
+    assert.equal(firstRedeem.discountCents, 0);
+    assert.equal(firstRedeem.physicalCogsCents, 250); // Derived from original snapshot (NOT edited 999!)
     assert.equal(firstRedeem.netPaidCents, 4500);
 
     // Exact idempotent retry returns same redemption/transaction IDs without double-counting
@@ -233,8 +247,6 @@ test('Phase 3B Real Local PostgreSQL — Migration 0004, composite tenant isolat
       redeemedByUserId: staffUserId,
       idempotencyKey: 'idem-redeem-001',
       subtotalCents: 4500,
-      discountCents: 0,
-      physicalCogsCents: 250,
       partySize: 2,
       customerType: 'new',
       posReference: 'CHK-101',
@@ -245,6 +257,24 @@ test('Phase 3B Real Local PostgreSQL — Migration 0004, composite tenant isolat
       assert.equal(replayRedeem.transactionId, firstRedeem.transactionId);
     }
 
+    // Reusing SAME idempotencyKey with DIFFERENT subtotal throws BridgeIdempotencyConflictError (409)
+    await assert.rejects(
+      () =>
+        recordAtomicRedemptionAndTransaction(adapter, {
+          merchantId: mA,
+          locationId: locA,
+          campaignId: campA,
+          issuedRewardId: firstIssued.issuedRewardId,
+          redeemedByUserId: staffUserId,
+          idempotencyKey: 'idem-redeem-001',
+          subtotalCents: 6000,
+          partySize: 2,
+          customerType: 'new',
+          posReference: 'CHK-101',
+        }),
+      BridgeIdempotencyConflictError
+    );
+
     // Second redemption attempt with DIFFERENT idempotency key is blocked (single-use!)
     const dupRedeem = await recordAtomicRedemptionAndTransaction(adapter, {
       merchantId: mA,
@@ -254,8 +284,6 @@ test('Phase 3B Real Local PostgreSQL — Migration 0004, composite tenant isolat
       redeemedByUserId: staffUserId,
       idempotencyKey: 'idem-redeem-002',
       subtotalCents: 4500,
-      discountCents: 0,
-      physicalCogsCents: 250,
       partySize: 2,
       customerType: 'new',
     });
@@ -278,6 +306,7 @@ test('Phase 3B Real Local PostgreSQL — Migration 0004, composite tenant isolat
       reversalType: 'refund_cogs_incurred',
       reason: 'Guest unhappy after consuming appetizer',
       actorUserId: staffUserId,
+      actorRole: 'merchant_owner',
       idempotencyKey: 'idem-rev-001',
     });
     assert.equal(refund.newStatus, 'refunded');
@@ -306,8 +335,9 @@ test('Phase 3B Real Local PostgreSQL — Migration 0004, composite tenant isolat
     );
     assert.equal(Number(rolledBackAudit.rows[0].cnt), 0);
 
-    // 12. ROLLBACK MIGRATION CLEAN TEARDOWN
-    await db.exec(downSql);
+    // 12. ROLLBACK MIGRATIONS 0005 + 0004 CLEAN TEARDOWN
+    await db.exec(down0005);
+    await db.exec(down0004);
     const remainingTables = await db.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
         WHERE table_schema = 'public' AND table_name LIKE 'bridge_%'`

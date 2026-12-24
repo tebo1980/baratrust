@@ -11,6 +11,18 @@ import {
   type PublicDemoReward,
 } from '@/lib/bridge/public-demo-config';
 import {
+  clearPersistedPublicDemoTicket,
+  evaluatePublicDemoCooldown,
+  generatePublicDemoReference,
+  loadPersistedPublicDemoTicket,
+  resolvePublicDemoRewardById,
+  savePersistedPublicDemoTicket,
+  type PersistedPublicDemoTicket,
+  type PublicDemoSimulatedLoyalty,
+} from '@/lib/bridge/public-demo-storage';
+import { formatCountdownMmSs } from '@/lib/bridge/cooldown';
+import { buildPublicDemoVerifyUrl, generateLocalQrDataUrl } from '@/lib/bridge/qr';
+import {
   playLanternAwakenChime,
   playRewardRevealChime,
 } from '@/lib/bridge/sound-engine';
@@ -24,22 +36,30 @@ import '@/app/bridge/bridge.css';
 
 const ILLUMINATION_DURATION_MS = 1450;
 
-type SimulatedLoyaltyChoice = 'pending' | 'enrolled' | 'existing_member' | 'declined';
-
 interface ActivePublicDemoResult {
+  demoReference: string;
   reward: PublicDemoReward;
   code: string;
   expiryLabel: string;
-  loyaltyChoice: SimulatedLoyaltyChoice;
+  issuedAtIso: string;
+  expiresAtIso: string;
+  status: 'issued' | 'redeemed';
+  redeemedAtIso: string | null;
+  loyaltyChoice: PublicDemoSimulatedLoyalty;
   loyaltyAlias: string | null;
 }
 
 /**
  * Self-contained public customer demonstration for BaraTrust Bridge (`/bridge/demo`).
  *
- * Strictly public-only: zero merchant administration UI, zero redemption console,
- * zero transaction editors, zero inventory controls, zero database requirement,
- * and zero personal-information form inputs.
+ * Phase 3C enhancements (isolated development worktree):
+ * - Persists fictional demo reward + 5-minute cooldown in local browser storage so
+ *   reopening/refreshing restores the same reward, QR code, status & countdown.
+ * - Renders a real locally generated Demonstration QR code pointing to
+ *   `/bridge/demo/verify/[demoReference]` plus a single-device "See the Merchant Experience" button.
+ * - Preserves exact post-reveal order:
+ *   1. Fictional Reward Ticket -> 2. Consultation CTA -> 3. Optional Simulated Loyalty -> 4. Disclosures.
+ * - Strictly public-only: zero merchant administration, zero database writes, zero PII inputs.
  */
 export default function PublicBridgeDemoClient() {
   const [soundEnabled, setSoundEnabled] = useState(false);
@@ -47,6 +67,10 @@ export default function PublicBridgeDemoClient() {
   const [isAnimating, setIsAnimating] = useState(false);
   const [isReplayMode, setIsReplayMode] = useState(false);
   const [result, setResult] = useState<ActivePublicDemoResult | null>(null);
+  const [restoredFromStorage, setRestoredFromStorage] = useState(false);
+  const [storageUnavailable, setStorageUnavailable] = useState(false);
+  const [demoQrDataUrl, setDemoQrDataUrl] = useState<string | null>(null);
+  const [remainingCooldownSec, setRemainingCooldownSec] = useState<number>(0);
   const [selectedPreset, setSelectedPreset] = useState<string>(
     LANTERN_LANE_PUBLIC_DEMO.simulatedLoyalty.guestPresets[0]
   );
@@ -57,6 +81,43 @@ export default function PublicBridgeDemoClient() {
   const rewardHeadingRef = useRef<HTMLHeadingElement>(null);
   const demoCompletedForRevealRef = useRef(false);
   const contactCtaTrackedRef = useRef(false);
+
+  const hydrateFromStorage = useCallback(() => {
+    const { ticket, storageAvailable } = loadPersistedPublicDemoTicket();
+    setStorageUnavailable(!storageAvailable);
+    if (!ticket) return;
+
+    const reward = resolvePublicDemoRewardById(ticket.rewardId);
+    setResult({
+      demoReference: ticket.demoReference,
+      reward,
+      code: ticket.code,
+      expiryLabel: ticket.expiryLabel,
+      issuedAtIso: ticket.issuedAtIso,
+      expiresAtIso: ticket.expiresAtIso,
+      status: ticket.status,
+      redeemedAtIso: ticket.redeemedAtIso,
+      loyaltyChoice: ticket.loyaltyChoice,
+      loyaltyAlias: ticket.loyaltyAlias,
+    });
+    setRestoredFromStorage(true);
+    const evalRes = evaluatePublicDemoCooldown(ticket);
+    setRemainingCooldownSec(evalRes.remainingCooldownSeconds);
+  }, []);
+
+  useEffect(() => {
+    hydrateFromStorage();
+
+    // Sync simulated redemption status if user opens `/bridge/demo/verify/...` in another tab
+    const onStorage = () => hydrateFromStorage();
+    const onFocus = () => hydrateFromStorage();
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [hydrateFromStorage]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -75,6 +136,61 @@ export default function PublicBridgeDemoClient() {
     };
   }, []);
 
+  // Generate local scannable Demonstration QR whenever result changes
+  useEffect(() => {
+    if (!result) {
+      setDemoQrDataUrl(null);
+      return;
+    }
+    let cancelled = false;
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://www.baratrust.com';
+    const baseUrl = buildPublicDemoVerifyUrl(origin, result.demoReference);
+    const qrTarget = `${baseUrl}?r=${encodeURIComponent(result.reward.id)}&c=${encodeURIComponent(result.code)}`;
+
+    generateLocalQrDataUrl(qrTarget, { width: 280 })
+      .then((url: string) => {
+        if (!cancelled) setDemoQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setDemoQrDataUrl(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [result]);
+
+  // Live 1-second countdown for the 5-minute public demonstration cooldown
+  useEffect(() => {
+    if (!result) {
+      setRemainingCooldownSec(0);
+      return;
+    }
+    const tick = () => {
+      const persisted: PersistedPublicDemoTicket = {
+        demoReference: result.demoReference,
+        rewardId: result.reward.id,
+        code: result.code,
+        expiryLabel: result.expiryLabel,
+        issuedAtIso: result.issuedAtIso,
+        expiresAtIso: result.expiresAtIso,
+        status: result.status,
+        redeemedAtIso: result.redeemedAtIso,
+        simulatedSubtotalCents: null,
+        loyaltyChoice: result.loyaltyChoice,
+        loyaltyAlias: result.loyaltyAlias,
+      };
+      const evalRes = evaluatePublicDemoCooldown(persisted);
+      setRemainingCooldownSec(evalRes.remainingCooldownSeconds);
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [result]);
+
   const focusRewardHeading = useCallback(() => {
     window.setTimeout(() => {
       rewardHeadingRef.current?.focus({ preventScroll: false });
@@ -85,18 +201,47 @@ export default function PublicBridgeDemoClient() {
     (excludeId?: string) => {
       const reward = selectWeightedPublicDemoReward(Math.random, excludeId);
       const code = generatePublicDemoCode();
+      const demoReference = generatePublicDemoReference();
       const expiryLabel = computeDemoWednesdayExpiryLabel();
+      const now = new Date();
+      const issuedAtIso = now.toISOString();
+      const expiresAtIso = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
       demoCompletedForRevealRef.current = false;
       contactCtaTrackedRef.current = false;
+      setRestoredFromStorage(false);
 
-      setResult({
+      const nextResult: ActivePublicDemoResult = {
+        demoReference,
         reward,
         code,
         expiryLabel,
+        issuedAtIso,
+        expiresAtIso,
+        status: 'issued',
+        redeemedAtIso: null,
+        loyaltyChoice: 'pending',
+        loyaltyAlias: null,
+      };
+
+      const saved = savePersistedPublicDemoTicket({
+        demoReference,
+        rewardId: reward.id,
+        code,
+        expiryLabel,
+        issuedAtIso,
+        expiresAtIso,
+        status: 'issued',
+        redeemedAtIso: null,
+        simulatedSubtotalCents: null,
         loyaltyChoice: 'pending',
         loyaltyAlias: null,
       });
+      if (!saved) {
+        setStorageUnavailable(true);
+      }
+
+      setResult(nextResult);
       setCopiedCode(false);
       playRewardRevealChime(soundEnabled);
       trackBridgeAnalyticsEvent('bridge_reward_revealed', 'bridge_demo');
@@ -152,26 +297,29 @@ export default function PublicBridgeDemoClient() {
     timerRef.current = window.setTimeout(() => {
       setIsAnimating(false);
       playRewardRevealChime(soundEnabled);
-      setLiveAnnouncement('Lantern glow replay complete.');
+      setLiveAnnouncement('Lantern glow replay complete. Your original demo reward is unchanged.');
     }, ILLUMINATION_DURATION_MS);
   }, [isAnimating, prefersReducedMotion, result, soundEnabled]);
 
   const handleTryAgain = useCallback(() => {
+    if (remainingCooldownSec > 0) return;
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
     }
+    clearPersistedPublicDemoTicket();
     demoCompletedForRevealRef.current = false;
     contactCtaTrackedRef.current = false;
     setIsAnimating(false);
     setIsReplayMode(false);
+    setRestoredFromStorage(false);
     setCopiedCode(false);
     setResult(null);
-    setLiveAnnouncement('Demo reset. Ready to reveal another fictional Wednesday treat.');
+    setLiveAnnouncement('Demo ready to reveal another fictional Wednesday treat.');
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
     }
-  }, [prefersReducedMotion]);
+  }, [prefersReducedMotion, remainingCooldownSec]);
 
   const handleCopyCode = async () => {
     if (!result) return;
@@ -191,16 +339,29 @@ export default function PublicBridgeDemoClient() {
     trackBridgeAnalyticsEvent('bridge_demo_completed', 'bridge_demo');
   }, []);
 
-  const handleSimulatedLoyaltyChoice = (choice: SimulatedLoyaltyChoice, alias?: string) => {
-    setResult((prev) =>
-      prev
-        ? {
-            ...prev,
-            loyaltyChoice: choice,
-            loyaltyAlias: alias ?? null,
-          }
-        : prev
-    );
+  const handleSimulatedLoyaltyChoice = (choice: PublicDemoSimulatedLoyalty, alias?: string) => {
+    setResult((prev) => {
+      if (!prev) return prev;
+      const updated = {
+        ...prev,
+        loyaltyChoice: choice,
+        loyaltyAlias: alias ?? null,
+      };
+      savePersistedPublicDemoTicket({
+        demoReference: updated.demoReference,
+        rewardId: updated.reward.id,
+        code: updated.code,
+        expiryLabel: updated.expiryLabel,
+        issuedAtIso: updated.issuedAtIso,
+        expiresAtIso: updated.expiresAtIso,
+        status: updated.status,
+        redeemedAtIso: updated.redeemedAtIso,
+        simulatedSubtotalCents: null,
+        loyaltyChoice: updated.loyaltyChoice,
+        loyaltyAlias: updated.loyaltyAlias,
+      });
+      return updated;
+    });
     markDemoCompletedOnce();
   };
 
@@ -219,6 +380,9 @@ export default function PublicBridgeDemoClient() {
       : 'idle';
 
   const showCompactHeader = Boolean(result && !isAnimating);
+  const merchantVerifyHref = result
+    ? `/bridge/demo/verify/${encodeURIComponent(result.demoReference)}?r=${encodeURIComponent(result.reward.id)}&c=${encodeURIComponent(result.code)}`
+    : '/bridge/demo';
 
   return (
     <div
@@ -312,7 +476,9 @@ export default function PublicBridgeDemoClient() {
                   <p className="mt-0.5 text-xs text-amber-200/90">
                     {isReplayMode
                       ? 'Lantern glow replayed • Demo reward unchanged'
-                      : 'Lantern illuminated • Fictional reward revealed'}
+                      : restoredFromStorage
+                        ? 'Your reward is still here!'
+                        : 'Lantern illuminated • Fictional reward revealed'}
                   </p>
                 </div>
               </div>
@@ -448,10 +614,10 @@ export default function PublicBridgeDemoClient() {
           )}
 
           {/* POST-REVEAL FLOW:
-              1. Fictional Reward Ticket
-              2. BaraTrust Consultation Invitation (prominent on mobile & desktop)
+              1. Fictional Reward Ticket (with scannable Demo QR + single-device Merchant Preview)
+              2. BaraTrust Consultation Invitation
               3. Optional Simulated Loyalty Experience
-              4. Demonstration Disclosures (footer below) */}
+              4. Demonstration Disclosures */}
           {result && !isAnimating && (
             <div className="mt-4 space-y-5 bridge-fade-up">
               {/* 1. Fictional Reward Reveal & Parchment Reward Ticket */}
@@ -465,9 +631,52 @@ export default function PublicBridgeDemoClient() {
                     <span aria-hidden="true" className="h-2 w-2 rounded-full bg-amber-400" />
                     Fictional Demonstration Reward
                   </span>
-                  <span className="rounded-full bg-amber-400/15 px-2.5 py-0.5 text-xs font-semibold text-amber-100">
-                    No Cash Value
+                  <span
+                    data-testid="public-demo-ticket-status"
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                      result.status === 'redeemed'
+                        ? 'bg-red-500/20 text-red-200'
+                        : 'bg-emerald-500/20 text-emerald-200'
+                    }`}
+                  >
+                    {result.status === 'redeemed' ? 'Simulated Redeemed' : 'Available (Demo)'}
                   </span>
+                </div>
+
+                {/* Friendly Cooldown & Persistence Banner */}
+                <div
+                  data-testid="public-demo-cooldown-banner"
+                  className="border-b border-amber-900/10 bg-amber-50/90 px-5 py-2.5 text-xs text-slate-800"
+                >
+                  {result.status === 'redeemed' ? (
+                    <p className="font-semibold text-red-900">
+                      Your fictional demo reward has been marked redeemed in this browser.
+                    </p>
+                  ) : restoredFromStorage ? (
+                    <p className="font-semibold text-slate-900">
+                      Your reward is still here! Refreshing or reopening keeps the same pass.
+                    </p>
+                  ) : null}
+
+                  {remainingCooldownSec > 0 ? (
+                    <p className="mt-0.5 text-slate-700">
+                      You can claim another fictional demo reward in{' '}
+                      <span className="font-mono font-bold text-slate-950">
+                        {formatCountdownMmSs(remainingCooldownSec)}
+                      </span>{' '}
+                      (5-minute demo cooldown).
+                    </p>
+                  ) : (
+                    <p className="mt-0.5 text-emerald-900 font-medium">
+                      5-minute demo cooldown complete — you may keep this ticket or try another demo reveal below.
+                    </p>
+                  )}
+
+                  {storageUnavailable && (
+                    <p className="mt-1 text-[11px] text-amber-900">
+                      Private browsing or disabled browser storage detected: local persistence across tabs is limited in this browser.
+                    </p>
+                  )}
                 </div>
 
                 <div className="p-5 sm:p-6">
@@ -492,6 +701,35 @@ export default function PublicBridgeDemoClient() {
                     {result.reward.subtitle}
                   </p>
 
+                  {/* Real Locally Generated Scannable Demonstration QR Code */}
+                  <div className="mt-4 flex flex-col items-center rounded-2xl border border-amber-900/15 bg-white p-4">
+                    {demoQrDataUrl ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={demoQrDataUrl}
+                        alt={`Demonstration QR code for ${result.reward.title}. Demo code ${result.code}`}
+                        data-testid="public-demo-qr"
+                        width={208}
+                        height={208}
+                        className={`block h-[200px] w-[200px] ${result.status === 'redeemed' ? 'opacity-45' : ''}`}
+                      />
+                    ) : (
+                      <div className="flex h-[200px] w-[200px] items-center justify-center rounded-xl bg-slate-100 text-xs text-slate-500">
+                        Generating Demo QR…
+                      </div>
+                    )}
+                    <p className="mt-2 text-center text-xs font-medium text-slate-600">
+                      Scan with a second phone or tap below to preview merchant verification
+                    </p>
+                    <Link
+                      href={merchantVerifyHref}
+                      data-testid="see-merchant-experience-btn"
+                      className="mt-2.5 inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[#143B2E] px-4 py-2.5 text-center text-sm font-bold text-white shadow-xs transition hover:bg-[#1B4D3C]"
+                    >
+                      See the Merchant Experience →
+                    </Link>
+                  </div>
+
                   {/* Perforated Ticket Divider */}
                   <div className="relative my-4 flex items-center" aria-hidden="true">
                     <div className="-ml-8 h-6 w-6 rounded-full bg-[#121824]" />
@@ -506,7 +744,10 @@ export default function PublicBridgeDemoClient() {
                         <p className="text-xs font-semibold uppercase tracking-wider text-amber-900/80">
                           Sample Code (Demo Only)
                         </p>
-                        <p className="mt-1 font-mono text-xl font-bold tracking-wider text-slate-900 sm:text-2xl">
+                        <p
+                          data-testid="public-demo-code"
+                          className="mt-1 font-mono text-xl font-bold tracking-wider text-slate-900 sm:text-2xl"
+                        >
                           {result.code}
                         </p>
                       </div>
@@ -620,9 +861,12 @@ export default function PublicBridgeDemoClient() {
                   <button
                     type="button"
                     onClick={handleTryAgain}
-                    className="inline-flex min-h-[36px] items-center justify-center rounded-full px-3 text-xs font-semibold text-[#7BE0B8] underline underline-offset-4 transition hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7BE0B8]"
+                    disabled={remainingCooldownSec > 0}
+                    className="inline-flex min-h-[36px] items-center justify-center rounded-full px-3 text-xs font-semibold text-[#7BE0B8] underline underline-offset-4 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-60 disabled:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7BE0B8]"
                   >
-                    Try the Demo Again
+                    {remainingCooldownSec > 0
+                      ? `Try the Demo Again (${formatCountdownMmSs(remainingCooldownSec)})`
+                      : 'Try the Demo Again'}
                   </button>
                 </div>
               </section>

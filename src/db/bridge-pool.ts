@@ -1,14 +1,13 @@
-import { Pool, type PoolClient } from '@neondatabase/serverless';
+import { Pool as NeonPool, type PoolClient as NeonPoolClient } from '@neondatabase/serverless';
+import { Pool as PgPool, type PoolClient as PgPoolClient } from 'pg';
 
 /**
- * Minimal SQL query runner contract shared between:
- * - Production Neon pooled WebSocket connections (`@neondatabase/serverless` `PoolClient`)
- * - Local disposable PostgreSQL test engines (`@electric-sql/pglite` or `pg`)
+ * Minimal SQL query runner contract shared across:
+ * - Production Neon pooled WebSocket connections (`@neondatabase/serverless` `Pool`)
+ * - Local disposable multi-connection TCP PostgreSQL (`pg.Pool`)
+ * - Local in-process PostgreSQL (`@electric-sql/pglite`)
  *
- * Existing `src/db/index.ts` (`drizzle-orm/neon-http`) remains 100% untouched for
- * unrelated website/acquisition routes. Bridge uses interactive transactions ONLY
- * where multi-step atomicity is required (inventory reservation + reward issuance,
- * single-use redemption + transaction ledger + audit trail, and void/refund reversals).
+ * Existing `src/db/index.ts` (`drizzle-orm/neon-http`) remains 100% untouched.
  */
 export interface BridgeSqlRunner {
   query<T extends Record<string, unknown> = Record<string, unknown>>(
@@ -65,14 +64,86 @@ export async function withBridgeTransaction<T>(
   throw lastError;
 }
 
-let cachedNeonPool: Pool | null = null;
+let cachedNeonPool: NeonPool | null = null;
+const cachedLocalPgPools = new Map<string, PgPool>();
+
+export function isLocalPostgresUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.hostname === '127.0.0.1' ||
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '::1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Creates a real multi-connection TCP PostgreSQL transaction adapter using `pg.Pool`.
+ * Used for local disposable PostgreSQL development & concurrency verification.
+ */
+export function createPgBridgeTransactionAdapter(
+  connectionString: string,
+  options?: { max?: number; isolationLevel?: 'READ COMMITTED' | 'SERIALIZABLE' }
+): BridgeTransactionAdapter {
+  let pool = cachedLocalPgPools.get(connectionString);
+  if (!pool) {
+    pool = new PgPool({
+      connectionString,
+      max: options?.max ?? 20,
+      idleTimeoutMillis: 15_000,
+    });
+    cachedLocalPgPools.set(connectionString, pool);
+  }
+
+  const activePool = pool;
+  const beginSql =
+    options?.isolationLevel === 'SERIALIZABLE'
+      ? 'BEGIN ISOLATION LEVEL SERIALIZABLE'
+      : 'BEGIN';
+
+  return {
+    async executeInTransaction<T>(fn: (tx: BridgeSqlRunner) => Promise<T>): Promise<T> {
+      const client: PgPoolClient = await activePool.connect();
+      try {
+        await client.query(beginSql);
+        const result = await fn({
+          query: async <R extends Record<string, unknown>>(sql: string, params?: unknown[]) => {
+            const res = await client.query(sql, params);
+            return { rows: res.rows as R[], rowCount: res.rowCount };
+          },
+        });
+        await client.query('COMMIT');
+        return result;
+      } catch (error) {
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          // Preserve original error
+        }
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+  };
+}
+
+export async function closeAllLocalBridgePgPools(): Promise<void> {
+  const pools = Array.from(cachedLocalPgPools.values());
+  cachedLocalPgPools.clear();
+  await Promise.all(pools.map((p) => p.end().catch(() => undefined)));
+}
 
 /**
  * Lazily creates a pooled `@neondatabase/serverless` adapter for interactive
  * PostgreSQL transactions (`BEGIN` / `COMMIT` / `ROLLBACK`).
- * Never opens a connection during build time or unit tests.
  */
-export function createNeonBridgeTransactionAdapter(connectionString?: string): BridgeTransactionAdapter {
+export function createNeonBridgeTransactionAdapter(
+  connectionString?: string
+): BridgeTransactionAdapter {
   return {
     async executeInTransaction<T>(fn: (tx: BridgeSqlRunner) => Promise<T>): Promise<T> {
       const url =
@@ -86,24 +157,57 @@ export function createNeonBridgeTransactionAdapter(connectionString?: string): B
       }
 
       if (!cachedNeonPool || connectionString) {
-        const pool = new Pool({ connectionString: url, max: 5 });
+        const pool = new NeonPool({ connectionString: url, max: 5 });
         if (!connectionString) {
           cachedNeonPool = pool;
         }
-        return runOnPoolClient(pool, fn, Boolean(connectionString));
+        return runOnNeonPoolClient(pool, fn, Boolean(connectionString));
       }
 
-      return runOnPoolClient(cachedNeonPool, fn, false);
+      return runOnNeonPoolClient(cachedNeonPool, fn, false);
     },
   };
 }
 
-async function runOnPoolClient<T>(
-  pool: Pool,
+/**
+ * Resolves the appropriate Bridge transaction adapter strictly from `BRIDGE_LOCAL_DATABASE_URL`
+ * (for isolated local disposable Postgres) or `DATABASE_URL` (auto-selecting `pg.Pool` for
+ * localhost URLs and Neon Pool otherwise).
+ *
+ * Safety guard: In non-production local Bridge API runs, `BRIDGE_LOCAL_DATABASE_URL`
+ * takes priority so accidental fallback to a production Neon URL never occurs.
+ */
+export function resolveBridgeTransactionAdapter(): BridgeTransactionAdapter {
+  const localUrl = process.env.BRIDGE_LOCAL_DATABASE_URL?.trim();
+  if (localUrl) {
+    if (!isLocalPostgresUrl(localUrl)) {
+      throw new Error('BRIDGE_LOCAL_DATABASE_URL must strictly point to localhost / 127.0.0.1.');
+    }
+    return createPgBridgeTransactionAdapter(localUrl);
+  }
+
+  const dbUrl =
+    process.env.DATABASE_URL ||
+    process.env.POSTGRES_DATABASE_URL_UNPOOLED ||
+    process.env.POSTGRES_DATABASE_URL;
+
+  if (!dbUrl) {
+    throw new Error('No Bridge database URL configured.');
+  }
+
+  if (isLocalPostgresUrl(dbUrl)) {
+    return createPgBridgeTransactionAdapter(dbUrl);
+  }
+
+  return createNeonBridgeTransactionAdapter(dbUrl);
+}
+
+async function runOnNeonPoolClient<T>(
+  pool: NeonPool,
   fn: (tx: BridgeSqlRunner) => Promise<T>,
   closePoolAfter: boolean
 ): Promise<T> {
-  const client: PoolClient = await pool.connect();
+  const client: NeonPoolClient = await pool.connect();
   try {
     await client.query('BEGIN');
     const result = await fn({

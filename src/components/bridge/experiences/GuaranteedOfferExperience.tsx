@@ -1,18 +1,18 @@
 'use client';
 
 import React from 'react';
+import { formatCentsUsd } from '@/lib/bridge/campaign-config';
 import type { BridgeExperienceTemplateProps } from './types';
 
 /**
- * Minimal Guaranteed Offer presentation template (preferred first merchant pilot format).
+ * Simplified Guaranteed Digital Offer template (preferred first merchant pilot format).
  *
- * Driven 100% by merchant CSS custom properties (`--bridge-primary`, `--bridge-accent`,
- * `--bridge-surface`, `--bridge-ink`) — zero chance/randomization mechanics.
+ * Displays the offer and key eligibility clearly with ONE primary claim action and
+ * immediately displays the resulting Digital Reward Ticket upon claiming.
  */
 export function GuaranteedOfferExperience({
   config,
   phase,
-  onActivateAnimated,
   onActivateInstant,
 }: BridgeExperienceTemplateProps) {
   const primaryOffer = config.campaign.rewards[0];
@@ -20,7 +20,7 @@ export function GuaranteedOfferExperience({
 
   return (
     <div
-      className="rounded-3xl border p-6 shadow-sm sm:p-8"
+      className="rounded-3xl border p-6 shadow-sm sm:p-7"
       style={{
         backgroundColor: '#FFFFFF',
         borderColor: 'rgba(15, 23, 42, 0.14)',
@@ -38,20 +38,20 @@ export function GuaranteedOfferExperience({
           {primaryOffer?.badgeLabel ?? 'Guaranteed Offer'}
         </span>
         <span className="text-xs font-semibold opacity-75">
-          No Randomization • Guaranteed Pass
+          Guaranteed Offer • No Guessing
         </span>
       </div>
 
-      {/* Merchant-branded graphic pass preview */}
+      {/* Merchant-branded offer card */}
       <div
-        className="mt-5 rounded-2xl border-2 border-dashed p-5 text-center"
+        className="mt-4 rounded-2xl border-2 border-dashed p-5 text-center"
         style={{
           borderColor: 'var(--bridge-accent)',
           backgroundColor: 'var(--bridge-surface)',
         }}
       >
         <div
-          className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl font-serif text-xl font-bold shadow-xs"
+          className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl font-serif text-lg font-bold shadow-xs"
           style={{
             backgroundColor: 'var(--bridge-primary)',
             color: '#FFFFFF',
@@ -69,33 +69,25 @@ export function GuaranteedOfferExperience({
         <p className="mx-auto mt-1.5 max-w-md text-sm opacity-85">
           {primaryOffer?.subtitle}
         </p>
-        <p className="mt-3 text-xs font-semibold opacity-75">
-          {config.campaign.windowSummaryLabel} • {config.location.name} ({config.location.cityState})
+        <p className="mt-3 text-xs font-semibold opacity-80">
+          {primaryOffer && primaryOffer.minSpendCents > 0
+            ? `Min. ${formatCentsUsd(primaryOffer.minSpendCents)} pre-discount • `
+            : ''}
+          {config.campaign.windowSummaryLabel}
         </p>
       </div>
 
-      <div className="mt-6 flex flex-col gap-2.5">
-        <button
-          type="button"
-          onClick={onActivateAnimated}
-          disabled={isBusy}
-          className="min-h-[48px] w-full rounded-xl px-5 py-3 text-base font-bold text-white shadow-sm transition hover:opacity-95 disabled:opacity-60"
-          style={{ backgroundColor: 'var(--bridge-primary)' }}
-        >
-          {isBusy ? 'Preparing Your Preview Pass…' : config.campaign.ctaLabel}
-        </button>
-
+      {/* Single primary claim action */}
+      <div className="mt-5">
         <button
           type="button"
           onClick={onActivateInstant}
           disabled={isBusy}
-          className="min-h-[44px] w-full rounded-xl border px-4 py-2.5 text-sm font-semibold transition hover:bg-black/5 disabled:opacity-60"
-          style={{
-            borderColor: 'rgba(15, 23, 42, 0.2)',
-            color: 'var(--bridge-ink)',
-          }}
+          data-testid="bridge-claim-offer-btn"
+          className="min-h-[50px] w-full rounded-xl px-5 py-3 text-base font-bold text-white shadow-sm transition hover:opacity-95 disabled:opacity-60"
+          style={{ backgroundColor: 'var(--bridge-primary)' }}
         >
-          Instant Unlock (No Animation)
+          {isBusy ? 'Preparing Your Pass…' : config.campaign.ctaLabel}
         </button>
       </div>
     </div>

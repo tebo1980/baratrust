@@ -1,8 +1,56 @@
+import crypto from 'crypto';
 import {
   withBridgeTransaction,
   type BridgeSqlRunner,
   type BridgeTransactionAdapter,
 } from '@/db/bridge-pool';
+import {
+  isWithinLocalBusinessWindow,
+} from '@/lib/bridge/campaign-config';
+import {
+  computeNextEligibleAt,
+  evaluateParticipationEligibility,
+  type BridgeParticipationPolicy,
+  type EligibilityDecision,
+  type ExistingRewardSummary,
+} from '@/lib/bridge/cooldown';
+import {
+  computeRedemptionPayloadHash,
+  generateManualRedemptionCode,
+  generateOpaqueRewardReference,
+  hashBridgeToken,
+} from '@/lib/bridge/codes';
+import {
+  buildIndividualRewardQrPayload,
+  type ParsedQrPayload,
+} from '@/lib/bridge/qr';
+
+export class BridgeIdempotencyConflictError extends Error {
+  readonly code = 'IDEMPOTENCY_CONFLICT';
+  readonly httpStatus = 409;
+  constructor(message = 'Idempotency key was already used with different redemption details.') {
+    super(message);
+    this.name = 'BridgeIdempotencyConflictError';
+  }
+}
+
+export class BridgeFinancialValidationError extends Error {
+  readonly code = 'FINANCIAL_VALIDATION_ERROR';
+  readonly httpStatus = 400;
+  constructor(message: string) {
+    super(message);
+    this.name = 'BridgeFinancialValidationError';
+  }
+}
+
+export class BridgeAuthorizationError extends Error {
+  readonly code = 'AUTHORIZATION_ERROR';
+  readonly httpStatus = 403;
+  constructor(message: string) {
+    super(message);
+    this.name = 'BridgeAuthorizationError';
+  }
+}
 
 export interface ReserveAndIssueRewardInput {
   merchantId: string;
@@ -10,19 +58,128 @@ export interface ReserveAndIssueRewardInput {
   rewardDefinitionId: string;
   sessionId: string;
   manualCode: string;
+  publicReference?: string;
   qrTokenHash: string;
   expiresAtIso: string;
+  nextEligibleAtIso?: string | null;
   businessTimezone: string;
 }
 
 export interface ReservedIssuedRewardRow {
   issuedRewardId: string;
   manualCode: string;
+  publicReference: string;
   issuedCountAfter: number;
   maxInventory: number;
   snapshotTitle: string;
   snapshotMinSpendCents: number;
 }
+
+export type EffectiveTicketStatus =
+  | 'available'
+  | 'redeemed'
+  | 'expired'
+  | 'cancelled'
+  | 'temporarily_unavailable';
+
+export interface CustomerIssuedRewardTicket {
+  issuedRewardId: string;
+  manualCode: string;
+  publicReference: string;
+  qrPayload: string;
+  rawStatus: 'issued' | 'redeemed' | 'expired' | 'cancelled';
+  effectiveStatus: EffectiveTicketStatus;
+  title: string;
+  subtitle: string;
+  isPriceDiscount: boolean;
+  retailValueCents: number;
+  discountCents: number;
+  physicalCogsCents: number;
+  minSpendCents: number;
+  businessTimezone: string;
+  terms: string[];
+  issuedAtIso: string;
+  expiresAtIso: string;
+  nextEligibleAtIso: string | null;
+  redeemedAtIso: string | null;
+  cancelledAtIso: string | null;
+}
+
+export interface ServerCampaignPublicSummary {
+  merchantId: string;
+  merchantSlug: string;
+  businessName: string;
+  tagline: string;
+  logoUrl: string | null;
+  primaryColor: string;
+  accentColor: string;
+  surfaceColor: string;
+  locationId: string;
+  locationName: string;
+  cityState: string;
+  businessTimezone: string;
+  campaignId: string;
+  campaignSlug: string;
+  campaignName: string;
+  experienceTemplate: 'guaranteed-offer' | 'mystery-lantern';
+  status: string;
+  startsAtIso: string;
+  endsAtIso: string;
+  eligibleWeekdays: number[];
+  windowStartMinute: number;
+  windowEndMinute: number;
+  headline: string;
+  subheadline: string;
+  ctaLabel: string;
+  participationPolicy: BridgeParticipationPolicy;
+  cooldownSeconds: number;
+  allowMultipleOutstanding: boolean;
+  primaryRewardPreview: {
+    title: string;
+    subtitle: string;
+    badgeLabel: string;
+    minSpendCents: number;
+    remainingInventory: number;
+  } | null;
+}
+
+export interface IssueServerRewardInput {
+  merchantSlug: string;
+  campaignSlug: string;
+  sessionTokenHash: string;
+  usedAccessibleBypass?: boolean;
+  referrerChannel?: string;
+  now?: Date;
+  /**
+   * Randomized live promotional campaigns remain disabled by default.
+   * Local synthetic non-production demos may pass `allowSyntheticPreview: true`.
+   */
+  allowSyntheticPreview?: boolean;
+}
+
+export type IssueServerRewardResult =
+  | {
+      ok: true;
+      newlyIssued: boolean;
+      restoredReason: EligibilityDecision['reason'] | null;
+      reward: CustomerIssuedRewardTicket;
+      existingRewards: CustomerIssuedRewardTicket[];
+      cooldown: EligibilityDecision;
+      campaign: ServerCampaignPublicSummary;
+    }
+  | {
+      ok: false;
+      reason:
+        | 'campaign_not_found'
+        | 'campaign_paused'
+        | 'campaign_inactive'
+        | 'campaign_not_in_date_range'
+        | 'randomized_disabled'
+        | 'inventory_exhausted'
+        | 'exposure_limit_reached';
+      message: string;
+      existingRewards?: CustomerIssuedRewardTicket[];
+    };
 
 export interface AtomicRedemptionInput {
   merchantId: string;
@@ -31,20 +188,119 @@ export interface AtomicRedemptionInput {
   issuedRewardId: string;
   redeemedByUserId: string;
   idempotencyKey: string;
+  /**
+   * ONLY monetary value supplied by the cashier: qualifying pre-discount subtotal in integer cents.
+   * Promotional discount, physical fulfillment COGS, minimum spend, and net payment are derived
+   * strictly server-side from the immutable `bridge_issued_rewards.snapshot_*` record.
+   */
   subtotalCents: number;
-  discountCents: number;
-  physicalCogsCents: number;
-  partySize: number;
-  customerType: 'new' | 'returning' | 'unknown';
+  partySize?: number;
+  customerType?: 'new' | 'returning' | 'unknown';
   posReference?: string | null;
+  now?: Date;
+  enforceRedemptionWindow?: boolean;
 }
 
-export interface AtomicRedemptionResult {
-  ok: true;
-  idempotentReplay: boolean;
+export type AtomicRedemptionFailureReason =
+  | 'campaign_not_found'
+  | 'campaign_paused'
+  | 'campaign_inactive'
+  | 'wrong_location'
+  | 'outside_redemption_window'
+  | 'already_redeemed'
+  | 'expired'
+  | 'cancelled'
+  | 'already_redeemed_or_ineligible';
+
+export type AtomicRedemptionResult =
+  | {
+      ok: true;
+      idempotentReplay: boolean;
+      redemptionId: string;
+      transactionId: string;
+      subtotalCents: number;
+      discountCents: number;
+      netPaidCents: number;
+      physicalCogsCents: number;
+      rewardTitle: string;
+      manualCode: string;
+      redeemedAtIso: string;
+    }
+  | {
+      ok: false;
+      reason: AtomicRedemptionFailureReason;
+      message: string;
+    };
+
+export interface MerchantRewardLookupResult {
+  tone: 'green' | 'amber' | 'red';
+  statusCode:
+    | 'valid_and_eligible'
+    | 'outside_redemption_window'
+    | 'campaign_paused'
+    | 'campaign_entry_qr'
+    | 'demo_code_not_redeemable'
+    | 'already_redeemed'
+    | 'expired'
+    | 'cancelled'
+    | 'campaign_inactive'
+    | 'wrong_location'
+    | 'not_found_or_wrong_merchant'
+    | 'invalid_code';
+  headline: string;
+  detail: string;
+  canRedeem: boolean;
+  reward: {
+    issuedRewardId: string;
+    campaignId: string;
+    locationId: string;
+    merchantName: string;
+    locationName: string;
+    campaignName: string;
+    manualCode: string;
+    publicReference: string;
+    title: string;
+    subtitle: string;
+    isPriceDiscount: boolean;
+    retailValueCents: number;
+    discountCents: number;
+    physicalCogsCents: number;
+    minSpendCents: number;
+    businessTimezone: string;
+    eligibleWeekdays: number[];
+    windowStartMinute: number;
+    windowEndMinute: number;
+    terms: string[];
+    status: string;
+    issuedAtIso: string;
+    expiresAtIso: string;
+    redeemedAtIso: string | null;
+    priorRedemptionSummary?: {
+      subtotalCents: number;
+      discountCents: number;
+      netPaidCents: number;
+      redeemedByName: string;
+      redeemedAtIso: string;
+    } | null;
+  } | null;
+}
+
+export interface RecentMerchantRedemptionItem {
   redemptionId: string;
   transactionId: string;
+  manualCode: string;
+  rewardTitle: string;
+  campaignName: string;
+  subtotalCents: number;
+  discountCents: number;
   netPaidCents: number;
+  physicalCogsCents: number;
+  partySize: number;
+  customerType: string;
+  posReference: string | null;
+  transactionStatus: string;
+  redeemedByName: string;
+  redeemedAtIso: string;
 }
 
 export interface AtomicReversalInput {
@@ -53,7 +309,97 @@ export interface AtomicReversalInput {
   reversalType: 'void_recoverable' | 'refund_cogs_incurred';
   reason: string;
   actorUserId: string;
+  actorRole?: 'baratrust_admin' | 'merchant_owner' | 'merchant_employee';
   idempotencyKey: string;
+}
+
+function toIso(val: unknown): string {
+  if (val instanceof Date) return val.toISOString();
+  if (typeof val === 'string') return new Date(val).toISOString();
+  return new Date().toISOString();
+}
+
+function toNullableIso(val: unknown): string | null {
+  if (val === null || val === undefined) return null;
+  return toIso(val);
+}
+
+interface RawIssuedRewardRow extends Record<string, unknown> {
+  id: string;
+  manual_code: string;
+  public_reference: string;
+  status: 'issued' | 'redeemed' | 'expired' | 'cancelled';
+  snapshot_title: string;
+  snapshot_subtitle: string;
+  snapshot_is_price_discount: boolean;
+  snapshot_retail_value_cents: number;
+  snapshot_discount_cents: number;
+  snapshot_physical_cogs_cents: number;
+  snapshot_min_spend_cents: number;
+  snapshot_business_timezone: string;
+  snapshot_terms_json: string[] | null;
+  issued_at: Date | string;
+  expires_at: Date | string;
+  next_eligible_at: Date | string | null;
+  redeemed_at: Date | string | null;
+  cancelled_at: Date | string | null;
+}
+
+function mapIssuedRewardToTicket(
+  row: RawIssuedRewardRow,
+  campaignStatus: string,
+  now: Date
+): CustomerIssuedRewardTicket {
+  const expiresAtIso = toIso(row.expires_at);
+  const isExpiredByClock = new Date(expiresAtIso).getTime() <= now.getTime();
+  let effectiveStatus: EffectiveTicketStatus;
+
+  if (row.status === 'redeemed') {
+    effectiveStatus = 'redeemed';
+  } else if (row.status === 'cancelled') {
+    effectiveStatus = 'cancelled';
+  } else if (row.status === 'expired' || isExpiredByClock) {
+    effectiveStatus = 'expired';
+  } else if (campaignStatus === 'paused') {
+    effectiveStatus = 'temporarily_unavailable';
+  } else {
+    effectiveStatus = 'available';
+  }
+
+  return {
+    issuedRewardId: row.id,
+    manualCode: row.manual_code,
+    publicReference: row.public_reference,
+    qrPayload: buildIndividualRewardQrPayload(row.public_reference),
+    rawStatus: row.status,
+    effectiveStatus,
+    title: row.snapshot_title,
+    subtitle: row.snapshot_subtitle,
+    isPriceDiscount: Boolean(row.snapshot_is_price_discount),
+    retailValueCents: Number(row.snapshot_retail_value_cents),
+    discountCents: Number(row.snapshot_discount_cents),
+    physicalCogsCents: Number(row.snapshot_physical_cogs_cents),
+    minSpendCents: Number(row.snapshot_min_spend_cents),
+    businessTimezone: row.snapshot_business_timezone,
+    terms: Array.isArray(row.snapshot_terms_json) ? row.snapshot_terms_json : [],
+    issuedAtIso: toIso(row.issued_at),
+    expiresAtIso,
+    nextEligibleAtIso: toNullableIso(row.next_eligible_at),
+    redeemedAtIso: toNullableIso(row.redeemed_at),
+    cancelledAtIso: toNullableIso(row.cancelled_at),
+  };
+}
+
+function toCooldownSummaries(
+  tickets: readonly CustomerIssuedRewardTicket[]
+): ExistingRewardSummary[] {
+  return tickets.map((t) => ({
+    id: t.issuedRewardId,
+    status: t.rawStatus,
+    issuedAtIso: t.issuedAtIso,
+    expiresAtIso: t.expiresAtIso,
+    nextEligibleAtIso: t.nextEligibleAtIso,
+  }));
 }
 
 /**
@@ -85,16 +431,35 @@ export async function appendBridgeAuditEventTx(
 }
 
 /**
- * Atomically reserves 1 unit of reward inventory and inserts an issued reward row
- * capturing an IMMUTABLE SNAPSHOT of the reward's current terms & unit economics.
- *
- * Returns `null` if inventory is exhausted (`issued_count >= max_inventory`) or inactive.
+ * Low-level atomic inventory reservation + issuance helper (used by Phase 3B/3C tests
+ * and higher-level issuance orchestration). Enforces campaign exposure cap as well as
+ * per-reward inventory cap.
  */
 export async function reserveInventoryAndIssueReward(
   adapter: BridgeTransactionAdapter,
   input: ReserveAndIssueRewardInput
 ): Promise<ReservedIssuedRewardRow | null> {
+  const publicReference = input.publicReference ?? generateOpaqueRewardReference();
+
   return withBridgeTransaction(adapter, async (tx) => {
+    // Lock campaign row first to prevent exposure cap races
+    const campRes = await tx.query<{
+      id: string;
+      status: string;
+      max_promotional_exposure_cents: number;
+      committed_exposure_cents: number;
+    }>(
+      `SELECT id, status, max_promotional_exposure_cents, committed_exposure_cents
+         FROM bridge_campaigns
+        WHERE id = $1 AND merchant_id = $2
+        FOR UPDATE`,
+      [input.campaignId, input.merchantId]
+    );
+    const camp = campRes.rows[0];
+    if (!camp || camp.status !== 'active') {
+      return null;
+    }
+
     const reserved = await tx.query<{
       id: string;
       title: string;
@@ -127,18 +492,45 @@ export async function reserveInventoryAndIssueReward(
       return null;
     }
 
+    const unitPromoExposureCents = def.is_price_discount
+      ? Number(def.discount_cents)
+      : Number(def.physical_cogs_cents);
+
+    if (
+      Number(camp.committed_exposure_cents) + unitPromoExposureCents >
+      Number(camp.max_promotional_exposure_cents)
+    ) {
+      // Undo inventory increment by rolling back via return-after-revert
+      await tx.query(
+        `UPDATE bridge_reward_definitions
+            SET issued_count = issued_count - 1,
+                updated_at = NOW()
+          WHERE id = $1`,
+        [def.id]
+      );
+      return null;
+    }
+
+    await tx.query(
+      `UPDATE bridge_campaigns
+          SET committed_exposure_cents = committed_exposure_cents + $1,
+              updated_at = NOW()
+        WHERE id = $2`,
+      [unitPromoExposureCents, input.campaignId]
+    );
+
     const issued = await tx.query<{ id: string }>(
       `INSERT INTO bridge_issued_rewards (
          campaign_id, merchant_id, reward_definition_id, session_id,
-         manual_code, qr_token_hash, status,
+         manual_code, public_reference, qr_token_hash, status,
          snapshot_title, snapshot_subtitle, snapshot_is_price_discount,
          snapshot_retail_value_cents, snapshot_discount_cents,
          snapshot_physical_cogs_cents, snapshot_min_spend_cents,
          snapshot_business_timezone, snapshot_terms_json,
-         expires_at
+         expires_at, next_eligible_at
        )
-       VALUES ($1, $2, $3, $4, $5, $6, 'issued',
-               $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16::timestamptz)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'issued',
+               $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $17::timestamptz, $18::timestamptz)
        RETURNING id`,
       [
         input.campaignId,
@@ -146,6 +538,7 @@ export async function reserveInventoryAndIssueReward(
         input.rewardDefinitionId,
         input.sessionId,
         input.manualCode,
+        publicReference,
         input.qrTokenHash,
         def.title,
         def.subtitle,
@@ -157,6 +550,7 @@ export async function reserveInventoryAndIssueReward(
         input.businessTimezone,
         JSON.stringify(def.terms_json ?? []),
         input.expiresAtIso,
+        input.nextEligibleAtIso ?? null,
       ]
     );
 
@@ -171,121 +565,1158 @@ export async function reserveInventoryAndIssueReward(
         campaignId: input.campaignId,
         rewardDefinitionId: input.rewardDefinitionId,
         issuedCountAfter: def.issued_count,
+        unitPromoExposureCents,
       },
     });
 
     return {
       issuedRewardId,
       manualCode: input.manualCode,
-      issuedCountAfter: def.issued_count,
-      maxInventory: def.max_inventory,
+      publicReference,
+      issuedCountAfter: Number(def.issued_count),
+      maxInventory: Number(def.max_inventory),
       snapshotTitle: def.title,
-      snapshotMinSpendCents: def.min_spend_cents,
+      snapshotMinSpendCents: Number(def.min_spend_cents),
+    };
+  });
+}
+
+async function loadCampaignRowBySlugsTx(
+  tx: BridgeSqlRunner,
+  merchantSlug: string,
+  campaignSlug: string,
+  lockForUpdate: boolean
+) {
+  const lockClause = lockForUpdate ? 'FOR UPDATE OF c' : '';
+  const res = await tx.query<{
+    merchant_id: string;
+    merchant_slug: string;
+    business_name: string;
+    tagline: string;
+    logo_url: string | null;
+    primary_color: string;
+    accent_color: string;
+    surface_color: string;
+    merchant_status: string;
+    location_id: string;
+    location_name: string;
+    city: string;
+    state: string;
+    location_active: boolean;
+    campaign_id: string;
+    campaign_slug: string;
+    campaign_name: string;
+    experience_template: 'guaranteed-offer' | 'mystery-lantern';
+    campaign_status: string;
+    allow_randomized_live: boolean;
+    business_timezone: string;
+    starts_at: Date | string;
+    ends_at: Date | string;
+    max_promotional_exposure_cents: number;
+    committed_exposure_cents: number;
+    eligible_weekdays: number[];
+    window_start_minute: number;
+    window_end_minute: number;
+    headline: string;
+    subheadline: string;
+    cta_label: string;
+    participation_policy: BridgeParticipationPolicy;
+    cooldown_seconds: number;
+    allow_multiple_outstanding: boolean;
+  }>(
+    `SELECT m.id AS merchant_id, m.slug AS merchant_slug, m.business_name, m.tagline,
+            m.logo_url, m.primary_color, m.accent_color, m.surface_color, m.status AS merchant_status,
+            l.id AS location_id, l.name AS location_name, l.city, l.state, l.is_active AS location_active,
+            c.id AS campaign_id, c.slug AS campaign_slug, c.name AS campaign_name,
+            c.experience_template, c.status AS campaign_status, c.allow_randomized_live,
+            c.business_timezone, c.starts_at, c.ends_at,
+            c.max_promotional_exposure_cents, c.committed_exposure_cents,
+            cfg.eligible_weekdays, cfg.window_start_minute, cfg.window_end_minute,
+            cfg.headline, cfg.subheadline, cfg.cta_label,
+            cfg.participation_policy, cfg.cooldown_seconds, cfg.allow_multiple_outstanding
+       FROM bridge_campaigns c
+       JOIN bridge_merchants m ON m.id = c.merchant_id
+       JOIN bridge_locations l ON l.id = c.location_id AND l.merchant_id = c.merchant_id
+       JOIN bridge_campaign_configs cfg ON cfg.campaign_id = c.id AND cfg.merchant_id = c.merchant_id
+      WHERE m.slug = $1 AND c.slug = $2
+      ${lockClause}`,
+    [merchantSlug, campaignSlug]
+  );
+  return res.rows[0] ?? null;
+}
+
+function buildPublicSummary(
+  row: NonNullable<Awaited<ReturnType<typeof loadCampaignRowBySlugsTx>>>,
+  primaryReward: {
+    title: string;
+    subtitle: string;
+    badge_label: string;
+    min_spend_cents: number;
+    max_inventory: number;
+    issued_count: number;
+  } | null
+): ServerCampaignPublicSummary {
+  return {
+    merchantId: row.merchant_id,
+    merchantSlug: row.merchant_slug,
+    businessName: row.business_name,
+    tagline: row.tagline,
+    logoUrl: row.logo_url,
+    primaryColor: row.primary_color,
+    accentColor: row.accent_color,
+    surfaceColor: row.surface_color,
+    locationId: row.location_id,
+    locationName: row.location_name,
+    cityState: [row.city, row.state].filter(Boolean).join(', '),
+    businessTimezone: row.business_timezone,
+    campaignId: row.campaign_id,
+    campaignSlug: row.campaign_slug,
+    campaignName: row.campaign_name,
+    experienceTemplate: row.experience_template,
+    status: row.campaign_status,
+    startsAtIso: toIso(row.starts_at),
+    endsAtIso: toIso(row.ends_at),
+    eligibleWeekdays: Array.isArray(row.eligible_weekdays) ? row.eligible_weekdays : [],
+    windowStartMinute: Number(row.window_start_minute),
+    windowEndMinute: Number(row.window_end_minute),
+    headline: row.headline,
+    subheadline: row.subheadline,
+    ctaLabel: row.cta_label,
+    participationPolicy: row.participation_policy,
+    cooldownSeconds: Number(row.cooldown_seconds),
+    allowMultipleOutstanding: Boolean(row.allow_multiple_outstanding),
+    primaryRewardPreview: primaryReward
+      ? {
+          title: primaryReward.title,
+          subtitle: primaryReward.subtitle,
+          badgeLabel: primaryReward.badge_label,
+          minSpendCents: Number(primaryReward.min_spend_cents),
+          remainingInventory: Math.max(
+            0,
+            Number(primaryReward.max_inventory) - Number(primaryReward.issued_count)
+          ),
+        }
+      : null,
+  };
+}
+
+/**
+ * Read-only customer session state fetch (GET `/api/bridge/play/[merchant]/[campaign]/session`).
+ * Restores previously issued reward(s), authoritative live status, QR payload, and cooldown
+ * WITHOUT creating sessions or consuming inventory.
+ */
+export async function getCustomerCampaignSessionState(
+  adapter: BridgeTransactionAdapter,
+  params: {
+    merchantSlug: string;
+    campaignSlug: string;
+    sessionTokenHash: string | null;
+    now?: Date;
+  }
+): Promise<
+  | {
+      found: true;
+      campaign: ServerCampaignPublicSummary;
+      inventoryExhausted: boolean;
+      existingRewards: CustomerIssuedRewardTicket[];
+      activeReward: CustomerIssuedRewardTicket | null;
+      cooldown: EligibilityDecision;
+    }
+  | { found: false }
+> {
+  const now = params.now ?? new Date();
+
+  return withBridgeTransaction(adapter, async (tx) => {
+    const camp = await loadCampaignRowBySlugsTx(tx, params.merchantSlug, params.campaignSlug, false);
+    if (!camp || camp.merchant_status !== 'active' || !camp.location_active) {
+      return { found: false };
+    }
+    // Fail-closed for unpublished states
+    if (
+      camp.campaign_status === 'draft' ||
+      camp.campaign_status === 'scheduled' ||
+      camp.campaign_status === 'archived'
+    ) {
+      return { found: false };
+    }
+
+    const rewardDefs = await tx.query<{
+      title: string;
+      subtitle: string;
+      badge_label: string;
+      min_spend_cents: number;
+      max_inventory: number;
+      issued_count: number;
+      is_price_discount: boolean;
+      discount_cents: number;
+      physical_cogs_cents: number;
+    }>(
+      `SELECT title, subtitle, badge_label, min_spend_cents, max_inventory, issued_count,
+              is_price_discount, discount_cents, physical_cogs_cents
+         FROM bridge_reward_definitions
+        WHERE campaign_id = $1 AND merchant_id = $2 AND is_active = true
+        ORDER BY distribution_weight DESC, created_at ASC`,
+      [camp.campaign_id, camp.merchant_id]
+    );
+
+    const anyAvailable = rewardDefs.rows.some((r) => {
+      const unitExposure = r.is_price_discount ? Number(r.discount_cents) : Number(r.physical_cogs_cents);
+      return (
+        Number(r.issued_count) < Number(r.max_inventory) &&
+        Number(camp.committed_exposure_cents) + unitExposure <=
+          Number(camp.max_promotional_exposure_cents)
+      );
+    });
+
+    const summary = buildPublicSummary(camp, rewardDefs.rows[0] ?? null);
+    let tickets: CustomerIssuedRewardTicket[] = [];
+
+    if (params.sessionTokenHash) {
+      const sessRes = await tx.query<{ id: string }>(
+        `SELECT id
+           FROM bridge_participation_sessions
+          WHERE campaign_id = $1 AND merchant_id = $2 AND session_token_hash = $3`,
+        [camp.campaign_id, camp.merchant_id, params.sessionTokenHash]
+      );
+      if (sessRes.rows[0]) {
+        const issuedRows = await tx.query<RawIssuedRewardRow>(
+          `SELECT id, manual_code, public_reference, status,
+                  snapshot_title, snapshot_subtitle, snapshot_is_price_discount,
+                  snapshot_retail_value_cents, snapshot_discount_cents,
+                  snapshot_physical_cogs_cents, snapshot_min_spend_cents,
+                  snapshot_business_timezone, snapshot_terms_json,
+                  issued_at, expires_at, next_eligible_at, redeemed_at, cancelled_at
+             FROM bridge_issued_rewards
+            WHERE session_id = $1 AND campaign_id = $2 AND merchant_id = $3
+            ORDER BY issued_at DESC`,
+          [sessRes.rows[0].id, camp.campaign_id, camp.merchant_id]
+        );
+        tickets = issuedRows.rows.map((r) =>
+          mapIssuedRewardToTicket(r, camp.campaign_status, now)
+        );
+      }
+    }
+
+    const cooldown = evaluateParticipationEligibility({
+      now,
+      config: {
+        policy: camp.participation_policy,
+        cooldownSeconds: Number(camp.cooldown_seconds),
+        businessTimezone: camp.business_timezone,
+        allowMultipleOutstanding: Boolean(camp.allow_multiple_outstanding),
+      },
+      existingRewards: toCooldownSummaries(tickets),
+    });
+
+    // Prefer the most recent available/unexpired reward if present, otherwise most recent reward
+    const activeReward =
+      tickets.find((t) => t.effectiveStatus === 'available') ?? tickets[0] ?? null;
+
+    return {
+      found: true,
+      campaign: summary,
+      inventoryExhausted: !anyAvailable,
+      existingRewards: tickets,
+      activeReward,
+      cooldown,
+    };
+  });
+}
+
+/**
+ * Full server-authoritative reward issuance (`POST /api/bridge/play/[merchant]/[campaign]/claim`).
+ *
+ * Concurrency & integrity guarantees:
+ * - Acquires `FOR UPDATE` on `bridge_campaigns` + `bridge_participation_sessions`
+ * - Enforces merchant status, campaign active state, start/end dates, randomized-live block,
+ *   customer cooldown/outstanding-reward policy, reward inventory cap, AND promotional exposure cap
+ * - Concurrent duplicate taps from the same guest session return the original reward without
+ *   issuing a second reward or consuming additional inventory
+ */
+export async function issueServerReward(
+  adapter: BridgeTransactionAdapter,
+  input: IssueServerRewardInput
+): Promise<IssueServerRewardResult> {
+  const now = input.now ?? new Date();
+
+  return withBridgeTransaction(adapter, async (tx) => {
+    const camp = await loadCampaignRowBySlugsTx(tx, input.merchantSlug, input.campaignSlug, true);
+    if (!camp || camp.merchant_status !== 'active' || !camp.location_active) {
+      return {
+        ok: false,
+        reason: 'campaign_not_found',
+        message: 'This promotional campaign is not currently available.',
+      };
+    }
+
+    if (camp.campaign_status === 'paused') {
+      return {
+        ok: false,
+        reason: 'campaign_paused',
+        message: 'This campaign is temporarily paused by the business.',
+      };
+    }
+
+    if (camp.campaign_status !== 'active') {
+      return {
+        ok: false,
+        reason: 'campaign_inactive',
+        message: 'This promotional campaign is not currently active.',
+      };
+    }
+
+    const nowMs = now.getTime();
+    if (nowMs < new Date(camp.starts_at).getTime() || nowMs >= new Date(camp.ends_at).getTime()) {
+      return {
+        ok: false,
+        reason: 'campaign_not_in_date_range',
+        message: 'This campaign is outside its scheduled promotional dates.',
+      };
+    }
+
+    // Load active reward definitions for campaign
+    const allRewardsRes = await tx.query<{
+      id: string;
+      code_prefix: string;
+      title: string;
+      subtitle: string;
+      badge_label: string;
+      is_price_discount: boolean;
+      retail_value_cents: number;
+      discount_cents: number;
+      physical_cogs_cents: number;
+      min_spend_cents: number;
+      distribution_weight: number;
+      max_inventory: number;
+      issued_count: number;
+      terms_json: string[];
+    }>(
+      `SELECT id, code_prefix, title, subtitle, badge_label, is_price_discount,
+              retail_value_cents, discount_cents, physical_cogs_cents, min_spend_cents,
+              distribution_weight, max_inventory, issued_count, terms_json
+         FROM bridge_reward_definitions
+        WHERE campaign_id = $1 AND merchant_id = $2 AND is_active = true
+        ORDER BY distribution_weight DESC, created_at ASC`,
+      [camp.campaign_id, camp.merchant_id]
+    );
+
+    const isRandomizedCampaign =
+      camp.experience_template === 'mystery-lantern' || allRewardsRes.rows.length > 1;
+    if (isRandomizedCampaign && !camp.allow_randomized_live && !input.allowSyntheticPreview) {
+      return {
+        ok: false,
+        reason: 'randomized_disabled',
+        message:
+          'Randomized live promotional campaigns are disabled pending separate review. Guaranteed Offer is the active pilot format.',
+      };
+    }
+
+    // Upsert & lock participation session row so rapid double-taps serialize cleanly
+    await tx.query(
+      `INSERT INTO bridge_participation_sessions (
+         campaign_id, merchant_id, session_token_hash, used_accessible_bypass, referrer_channel
+       )
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (campaign_id, session_token_hash) DO NOTHING`,
+      [
+        camp.campaign_id,
+        camp.merchant_id,
+        input.sessionTokenHash,
+        Boolean(input.usedAccessibleBypass),
+        (input.referrerChannel ?? 'direct').slice(0, 64),
+      ]
+    );
+
+    const sessRes = await tx.query<{ id: string }>(
+      `SELECT id
+         FROM bridge_participation_sessions
+        WHERE campaign_id = $1 AND merchant_id = $2 AND session_token_hash = $3
+        FOR UPDATE`,
+      [camp.campaign_id, camp.merchant_id, input.sessionTokenHash]
+    );
+    const sessionId = sessRes.rows[0].id;
+
+    // Fetch existing rewards for this session
+    const existingRows = await tx.query<RawIssuedRewardRow>(
+      `SELECT id, manual_code, public_reference, status,
+              snapshot_title, snapshot_subtitle, snapshot_is_price_discount,
+              snapshot_retail_value_cents, snapshot_discount_cents,
+              snapshot_physical_cogs_cents, snapshot_min_spend_cents,
+              snapshot_business_timezone, snapshot_terms_json,
+              issued_at, expires_at, next_eligible_at, redeemed_at, cancelled_at
+         FROM bridge_issued_rewards
+        WHERE session_id = $1 AND campaign_id = $2 AND merchant_id = $3
+        ORDER BY issued_at DESC`,
+      [sessionId, camp.campaign_id, camp.merchant_id]
+    );
+
+    const existingTickets = existingRows.rows.map((r) =>
+      mapIssuedRewardToTicket(r, camp.campaign_status, now)
+    );
+
+    const policyConfig = {
+      policy: camp.participation_policy,
+      cooldownSeconds: Number(camp.cooldown_seconds),
+      businessTimezone: camp.business_timezone,
+      allowMultipleOutstanding: Boolean(camp.allow_multiple_outstanding),
+    };
+
+    const eligibility = evaluateParticipationEligibility({
+      now,
+      config: policyConfig,
+      existingRewards: toCooldownSummaries(existingTickets),
+    });
+
+    const summary = buildPublicSummary(camp, allRewardsRes.rows[0] ?? null);
+
+    // If customer already claimed and cooldown/outstanding policy blocks a new claim,
+    // restore their existing reward WITHOUT consuming any inventory!
+    if (!eligibility.canClaimNew && existingTickets.length > 0) {
+      const restored =
+        existingTickets.find((t) => t.effectiveStatus === 'available') ?? existingTickets[0];
+      return {
+        ok: true,
+        newlyIssued: false,
+        restoredReason: eligibility.reason,
+        reward: restored,
+        existingRewards: existingTickets,
+        cooldown: eligibility,
+        campaign: summary,
+      };
+    }
+
+    // Filter rewards that still have remaining inventory
+    const inStockRewards = allRewardsRes.rows.filter(
+      (r) => Number(r.issued_count) < Number(r.max_inventory)
+    );
+    if (inStockRewards.length === 0) {
+      return {
+        ok: false,
+        reason: 'inventory_exhausted',
+        message: 'All promotional passes for this campaign have been claimed.',
+        existingRewards: existingTickets,
+      };
+    }
+
+    // Filter rewards that fit within the remaining promotional exposure cap
+    const committedExposure = Number(camp.committed_exposure_cents);
+    const maxExposure = Number(camp.max_promotional_exposure_cents);
+    const withinExposureRewards = inStockRewards.filter((r) => {
+      const unitExposure = r.is_price_discount
+        ? Number(r.discount_cents)
+        : Number(r.physical_cogs_cents);
+      return committedExposure + unitExposure <= maxExposure;
+    });
+
+    if (withinExposureRewards.length === 0) {
+      return {
+        ok: false,
+        reason: 'exposure_limit_reached',
+        message: 'This campaign has reached its promotional budget limit.',
+        existingRewards: existingTickets,
+      };
+    }
+
+    // Select reward: deterministic first option for Guaranteed Offer; CSPRNG weighted for synthetic Mystery Lantern
+    let chosen = withinExposureRewards[0];
+    if (camp.experience_template === 'mystery-lantern' && withinExposureRewards.length > 1) {
+      const totalWeight = withinExposureRewards.reduce(
+        (acc, r) => acc + Math.max(1, Number(r.distribution_weight)),
+        0
+      );
+      let roll = crypto.randomInt(0, totalWeight);
+      for (const candidate of withinExposureRewards) {
+        roll -= Math.max(1, Number(candidate.distribution_weight));
+        if (roll < 0) {
+          chosen = candidate;
+          break;
+        }
+      }
+    }
+
+    const unitPromoExposureCents = chosen.is_price_discount
+      ? Number(chosen.discount_cents)
+      : Number(chosen.physical_cogs_cents);
+
+    // Atomically increment campaign exposure (DB CHECK enforces committed <= max)
+    const expUpdate = await tx.query<{ committed_exposure_cents: number }>(
+      `UPDATE bridge_campaigns
+          SET committed_exposure_cents = committed_exposure_cents + $1,
+              updated_at = NOW()
+        WHERE id = $2
+          AND status = 'active'
+          AND committed_exposure_cents + $1 <= max_promotional_exposure_cents
+      RETURNING committed_exposure_cents`,
+      [unitPromoExposureCents, camp.campaign_id]
+    );
+    if (!expUpdate.rows[0]) {
+      return {
+        ok: false,
+        reason: 'exposure_limit_reached',
+        message: 'This campaign has reached its promotional budget limit.',
+        existingRewards: existingTickets,
+      };
+    }
+
+    // Atomically increment reward inventory (DB CHECK enforces issued_count <= max_inventory)
+    const invUpdate = await tx.query<{ issued_count: number; max_inventory: number }>(
+      `UPDATE bridge_reward_definitions
+          SET issued_count = issued_count + 1,
+              updated_at = NOW()
+        WHERE id = $1
+          AND campaign_id = $2
+          AND merchant_id = $3
+          AND is_active = true
+          AND issued_count < max_inventory
+      RETURNING issued_count, max_inventory`,
+      [chosen.id, camp.campaign_id, camp.merchant_id]
+    );
+    if (!invUpdate.rows[0]) {
+      throw new Error('Concurrent inventory depletion detected; rolling back transaction.');
+    }
+
+    // Compute authoritative expiration (min of campaign ends_at and now + 14 days)
+    const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
+    const campaignEndMs = new Date(camp.ends_at).getTime();
+    const expiresAt = new Date(Math.min(campaignEndMs, nowMs + fourteenDaysMs));
+
+    const nextEligibleAt = computeNextEligibleAt(now, policyConfig);
+
+    const manualCode = generateManualRedemptionCode(chosen.code_prefix);
+    const publicReference = generateOpaqueRewardReference();
+    const qrTokenHash = hashBridgeToken(publicReference);
+
+    const inserted = await tx.query<RawIssuedRewardRow>(
+      `INSERT INTO bridge_issued_rewards (
+         campaign_id, merchant_id, reward_definition_id, session_id,
+         manual_code, public_reference, qr_token_hash, status,
+         snapshot_title, snapshot_subtitle, snapshot_is_price_discount,
+         snapshot_retail_value_cents, snapshot_discount_cents,
+         snapshot_physical_cogs_cents, snapshot_min_spend_cents,
+         snapshot_business_timezone, snapshot_terms_json,
+         issued_at, expires_at, next_eligible_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'issued',
+               $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb,
+               $17::timestamptz, $18::timestamptz, $19::timestamptz)
+       RETURNING id, manual_code, public_reference, status,
+                 snapshot_title, snapshot_subtitle, snapshot_is_price_discount,
+                 snapshot_retail_value_cents, snapshot_discount_cents,
+                 snapshot_physical_cogs_cents, snapshot_min_spend_cents,
+                 snapshot_business_timezone, snapshot_terms_json,
+                 issued_at, expires_at, next_eligible_at, redeemed_at, cancelled_at`,
+      [
+        camp.campaign_id,
+        camp.merchant_id,
+        chosen.id,
+        sessionId,
+        manualCode,
+        publicReference,
+        qrTokenHash,
+        chosen.title,
+        chosen.subtitle,
+        chosen.is_price_discount,
+        chosen.retail_value_cents,
+        chosen.discount_cents,
+        chosen.physical_cogs_cents,
+        chosen.min_spend_cents,
+        camp.business_timezone,
+        JSON.stringify(chosen.terms_json ?? []),
+        now.toISOString(),
+        expiresAt.toISOString(),
+        nextEligibleAt ? nextEligibleAt.toISOString() : null,
+      ]
+    );
+
+    const newTicket = mapIssuedRewardToTicket(inserted.rows[0], camp.campaign_status, now);
+
+    await appendBridgeAuditEventTx(tx, {
+      merchantId: camp.merchant_id,
+      actorUserId: null,
+      eventType: 'reward.issued',
+      entityType: 'bridge_issued_rewards',
+      entityId: newTicket.issuedRewardId,
+      metadata: {
+        campaignId: camp.campaign_id,
+        rewardDefinitionId: chosen.id,
+        issuedCountAfter: Number(invUpdate.rows[0].issued_count),
+        committedExposureAfter: Number(expUpdate.rows[0].committed_exposure_cents),
+      },
+    });
+
+    const updatedTickets = [newTicket, ...existingTickets];
+    const updatedCooldown = evaluateParticipationEligibility({
+      now,
+      config: policyConfig,
+      existingRewards: toCooldownSummaries(updatedTickets),
+    });
+
+    return {
+      ok: true,
+      newlyIssued: true,
+      restoredReason: null,
+      reward: newTicket,
+      existingRewards: updatedTickets,
+      cooldown: updatedCooldown,
+      campaign: summary,
+    };
+  });
+}
+
+/**
+ * Read-only merchant verification lookup (`POST /api/bridge/merchant/lookup`).
+ *
+ * CRITICAL GUARANTEE: Looking up or scanning a reward NEVER consumes it and NEVER
+ * mutates database state. Strictly enforces merchant and location isolation.
+ */
+export async function lookupRewardForMerchant(
+  adapter: BridgeTransactionAdapter,
+  params: {
+    merchantId: string;
+    locationId: string | null;
+    parsedInput: ParsedQrPayload;
+    now?: Date;
+  }
+): Promise<MerchantRewardLookupResult> {
+  const now = params.now ?? new Date();
+  const { parsedInput } = params;
+
+  if (parsedInput.kind === 'public_demo') {
+    return {
+      tone: 'red',
+      statusCode: 'demo_code_not_redeemable',
+      headline: 'Public Demonstration Code — Not Redeemable',
+      detail:
+        'This code belongs to the fictional BaraTrust public sales demonstration and cannot be redeemed at a merchant register.',
+      canRedeem: false,
+      reward: null,
+    };
+  }
+
+  if (parsedInput.kind === 'campaign_entry') {
+    return {
+      tone: 'amber',
+      statusCode: 'campaign_entry_qr',
+      headline: 'Campaign Entry QR Scanned',
+      detail:
+        'This QR code is a customer campaign flyer/signage link (Type A), not an individual customer reward ticket (Type B). Ask the customer to show their reward ticket QR.',
+      canRedeem: false,
+      reward: null,
+    };
+  }
+
+  if (parsedInput.kind === 'unknown') {
+    return {
+      tone: 'red',
+      statusCode: 'invalid_code',
+      headline: 'Unrecognized Reward Code',
+      detail: 'That QR code or manual code format is not recognized as a valid Bridge reward ticket.',
+      canRedeem: false,
+      reward: null,
+    };
+  }
+
+  return withBridgeTransaction(adapter, async (tx) => {
+    const isQr = parsedInput.kind === 'merchant_reward';
+    const lookupValue = isQr ? parsedInput.publicReference : parsedInput.manualCode;
+
+    const whereClause = isQr
+      ? 'ir.public_reference = $1'
+      : 'UPPER(ir.manual_code) = UPPER($1)';
+
+    const res = await tx.query<{
+      issued_reward_id: string;
+      campaign_id: string;
+      merchant_id: string;
+      location_id: string;
+      merchant_name: string;
+      location_name: string;
+      campaign_name: string;
+      campaign_status: string;
+      campaign_starts_at: Date | string;
+      campaign_ends_at: Date | string;
+      eligible_weekdays: number[];
+      window_start_minute: number;
+      window_end_minute: number;
+      manual_code: string;
+      public_reference: string;
+      status: string;
+      snapshot_title: string;
+      snapshot_subtitle: string;
+      snapshot_is_price_discount: boolean;
+      snapshot_retail_value_cents: number;
+      snapshot_discount_cents: number;
+      snapshot_physical_cogs_cents: number;
+      snapshot_min_spend_cents: number;
+      snapshot_business_timezone: string;
+      snapshot_terms_json: string[] | null;
+      issued_at: Date | string;
+      expires_at: Date | string;
+      redeemed_at: Date | string | null;
+      tx_subtotal_cents: number | null;
+      tx_discount_cents: number | null;
+      tx_net_paid_cents: number | null;
+      redeemed_by_name: string | null;
+      redemption_recorded_at: Date | string | null;
+    }>(
+      `SELECT ir.id AS issued_reward_id, ir.campaign_id, ir.merchant_id,
+              c.location_id, m.business_name AS merchant_name, l.name AS location_name,
+              c.name AS campaign_name, c.status AS campaign_status,
+              c.starts_at AS campaign_starts_at, c.ends_at AS campaign_ends_at,
+              cfg.eligible_weekdays, cfg.window_start_minute, cfg.window_end_minute,
+              ir.manual_code, ir.public_reference, ir.status,
+              ir.snapshot_title, ir.snapshot_subtitle, ir.snapshot_is_price_discount,
+              ir.snapshot_retail_value_cents, ir.snapshot_discount_cents,
+              ir.snapshot_physical_cogs_cents, ir.snapshot_min_spend_cents,
+              ir.snapshot_business_timezone, ir.snapshot_terms_json,
+              ir.issued_at, ir.expires_at, ir.redeemed_at,
+              t.subtotal_cents AS tx_subtotal_cents,
+              t.discount_cents AS tx_discount_cents,
+              t.net_paid_cents AS tx_net_paid_cents,
+              u.display_name AS redeemed_by_name,
+              r.redeemed_at AS redemption_recorded_at
+         FROM bridge_issued_rewards ir
+         JOIN bridge_campaigns c ON c.id = ir.campaign_id AND c.merchant_id = ir.merchant_id
+         JOIN bridge_campaign_configs cfg ON cfg.campaign_id = c.id AND cfg.merchant_id = c.merchant_id
+         JOIN bridge_merchants m ON m.id = ir.merchant_id
+         JOIN bridge_locations l ON l.id = c.location_id AND l.merchant_id = ir.merchant_id
+         LEFT JOIN bridge_redemptions r ON r.issued_reward_id = ir.id AND r.merchant_id = ir.merchant_id
+         LEFT JOIN bridge_transactions t ON t.redemption_id = r.id AND t.merchant_id = ir.merchant_id
+         LEFT JOIN bridge_users u ON u.id = r.redeemed_by_user_id
+        WHERE ${whereClause}
+          AND ir.merchant_id = $2`,
+      [lookupValue, params.merchantId]
+    );
+
+    const row = res.rows[0];
+    if (!row) {
+      return {
+        tone: 'red',
+        statusCode: 'not_found_or_wrong_merchant',
+        headline: 'Reward Not Found for This Business',
+        detail:
+          'No reward matching that QR code or manual code exists for your business. Check the code or confirm the customer is at the right merchant.',
+        canRedeem: false,
+        reward: null,
+      };
+    }
+
+    const rewardPayload: NonNullable<MerchantRewardLookupResult['reward']> = {
+      issuedRewardId: row.issued_reward_id,
+      campaignId: row.campaign_id,
+      locationId: row.location_id,
+      merchantName: row.merchant_name,
+      locationName: row.location_name,
+      campaignName: row.campaign_name,
+      manualCode: row.manual_code,
+      publicReference: row.public_reference,
+      title: row.snapshot_title,
+      subtitle: row.snapshot_subtitle,
+      isPriceDiscount: Boolean(row.snapshot_is_price_discount),
+      retailValueCents: Number(row.snapshot_retail_value_cents),
+      discountCents: Number(row.snapshot_discount_cents),
+      physicalCogsCents: Number(row.snapshot_physical_cogs_cents),
+      minSpendCents: Number(row.snapshot_min_spend_cents),
+      businessTimezone: row.snapshot_business_timezone,
+      eligibleWeekdays: Array.isArray(row.eligible_weekdays) ? row.eligible_weekdays : [],
+      windowStartMinute: Number(row.window_start_minute),
+      windowEndMinute: Number(row.window_end_minute),
+      terms: Array.isArray(row.snapshot_terms_json) ? row.snapshot_terms_json : [],
+      status: row.status,
+      issuedAtIso: toIso(row.issued_at),
+      expiresAtIso: toIso(row.expires_at),
+      redeemedAtIso: toNullableIso(row.redeemed_at),
+      priorRedemptionSummary:
+        row.tx_subtotal_cents !== null && row.redemption_recorded_at
+          ? {
+              subtotalCents: Number(row.tx_subtotal_cents),
+              discountCents: Number(row.tx_discount_cents ?? 0),
+              netPaidCents: Number(row.tx_net_paid_cents ?? 0),
+              redeemedByName: row.redeemed_by_name ?? 'Staff',
+              redeemedAtIso: toIso(row.redemption_recorded_at),
+            }
+          : null,
+    };
+
+    if (params.locationId && row.location_id !== params.locationId) {
+      return {
+        tone: 'red',
+        statusCode: 'wrong_location',
+        headline: 'Wrong Business Location',
+        detail: `This reward is valid only at ${row.location_name}.`,
+        canRedeem: false,
+        reward: rewardPayload,
+      };
+    }
+
+    if (row.status === 'redeemed') {
+      return {
+        tone: 'red',
+        statusCode: 'already_redeemed',
+        headline: 'Already Redeemed',
+        detail:
+          'This reward was already redeemed and cannot be used a second time. Screenshots of previously redeemed passes are not valid.',
+        canRedeem: false,
+        reward: rewardPayload,
+      };
+    }
+
+    if (row.status === 'cancelled') {
+      return {
+        tone: 'red',
+        statusCode: 'cancelled',
+        headline: 'Reward Cancelled',
+        detail: 'This reward has been cancelled and is no longer eligible.',
+        canRedeem: false,
+        reward: rewardPayload,
+      };
+    }
+
+    const expiresMs = new Date(row.expires_at).getTime();
+    if (row.status === 'expired' || expiresMs <= now.getTime()) {
+      return {
+        tone: 'red',
+        statusCode: 'expired',
+        headline: 'Reward Expired',
+        detail: 'This reward passed its expiration timestamp and can no longer be redeemed.',
+        canRedeem: false,
+        reward: rewardPayload,
+      };
+    }
+
+    if (row.campaign_status === 'paused') {
+      return {
+        tone: 'amber',
+        statusCode: 'campaign_paused',
+        headline: 'Campaign Temporarily Paused',
+        detail:
+          'This campaign is currently paused by management. Redemption is temporarily suspended.',
+        canRedeem: false,
+        reward: rewardPayload,
+      };
+    }
+
+    const nowMs = now.getTime();
+    if (
+      row.campaign_status !== 'active' ||
+      nowMs < new Date(row.campaign_starts_at).getTime() ||
+      nowMs >= new Date(row.campaign_ends_at).getTime()
+    ) {
+      return {
+        tone: 'red',
+        statusCode: 'campaign_inactive',
+        headline: 'Campaign Inactive',
+        detail: 'This promotional campaign is outside its active dates.',
+        canRedeem: false,
+        reward: rewardPayload,
+      };
+    }
+
+    const windowCheck = isWithinLocalBusinessWindow({
+      now,
+      businessTimezone: row.snapshot_business_timezone,
+      eligibleWeekdays: rewardPayload.eligibleWeekdays,
+      windowStartMinute: rewardPayload.windowStartMinute,
+      windowEndMinute: rewardPayload.windowEndMinute,
+    });
+
+    if (!windowCheck.eligible) {
+      return {
+        tone: 'amber',
+        statusCode: 'outside_redemption_window',
+        headline: 'Outside Eligible Redemption Hours',
+        detail:
+          'This reward is valid, but the current local business time is outside the configured redemption window.',
+        canRedeem: false,
+        reward: rewardPayload,
+      };
+    }
+
+    return {
+      tone: 'green',
+      statusCode: 'valid_and_eligible',
+      headline: 'Valid & Ready to Redeem',
+      detail: 'Reward is authentic, unexpired, and eligible right now. Enter the qualifying pre-discount subtotal to confirm.',
+      canRedeem: true,
+      reward: rewardPayload,
     };
   });
 }
 
 /**
  * Atomically locks a single-use issued reward (`status = 'issued' -> 'redeemed'`),
- * records the redemption + Refined Option A integer-cent transaction, and writes
- * an audit event. Safe under concurrent requests and idempotent on network retries.
+ * derives discount & physical COGS strictly server-side from `snapshot_*` (Phase 3C Section 7),
+ * records the Refined Option A integer-cent transaction, detects conflicting idempotency reuse (409),
+ * and appends an audit event.
  */
 export async function recordAtomicRedemptionAndTransaction(
   adapter: BridgeTransactionAdapter,
   input: AtomicRedemptionInput
-): Promise<AtomicRedemptionResult | { ok: false; reason: 'already_redeemed_or_ineligible' }> {
-  if (
-    !Number.isInteger(input.subtotalCents) ||
-    !Number.isInteger(input.discountCents) ||
-    !Number.isInteger(input.physicalCogsCents) ||
-    input.subtotalCents < 0 ||
-    input.discountCents < 0 ||
-    input.discountCents > input.subtotalCents ||
-    input.physicalCogsCents < 0
-  ) {
-    throw new Error('Invalid integer-cent financial values for Bridge transaction.');
+): Promise<AtomicRedemptionResult> {
+  if (!Number.isInteger(input.subtotalCents) || input.subtotalCents < 0 || input.subtotalCents > 10_000_000) {
+    throw new BridgeFinancialValidationError(
+      'Qualifying pre-discount subtotal must be a valid nonnegative integer-cent amount.'
+    );
   }
+  const partySize = input.partySize ?? 1;
+  if (!Number.isInteger(partySize) || partySize < 1 || partySize > 50) {
+    throw new BridgeFinancialValidationError('Party size must be between 1 and 50.');
+  }
+  const customerType = input.customerType ?? 'unknown';
+  const posReference = input.posReference?.trim() ? input.posReference.trim().slice(0, 80) : null;
+  const now = input.now ?? new Date();
+  const enforceWindow = input.enforceRedemptionWindow ?? false;
 
-  const netPaidCents = input.subtotalCents - input.discountCents;
+  const requestPayloadHash = computeRedemptionPayloadHash({
+    issuedRewardId: input.issuedRewardId,
+    subtotalCents: input.subtotalCents,
+    partySize,
+    customerType,
+    posReference,
+  });
 
   return withBridgeTransaction(adapter, async (tx) => {
-    // 1. Check idempotent retry first
+    // 1. Check idempotent retry first — AND detect conflicting payload reuse!
     const existing = await tx.query<{
       redemption_id: string;
       transaction_id: string;
+      request_payload_hash: string;
+      subtotal_cents: number;
+      discount_cents: number;
       net_paid_cents: number;
+      physical_cogs_cents: number;
+      snapshot_title: string;
+      manual_code: string;
+      redeemed_at: Date | string;
     }>(
-      `SELECT r.id AS redemption_id, t.id AS transaction_id, t.net_paid_cents
+      `SELECT r.id AS redemption_id, t.id AS transaction_id, r.request_payload_hash,
+              t.subtotal_cents, t.discount_cents, t.net_paid_cents, t.physical_cogs_cents,
+              ir.snapshot_title, ir.manual_code, r.redeemed_at
          FROM bridge_redemptions r
          JOIN bridge_transactions t ON t.redemption_id = r.id AND t.merchant_id = r.merchant_id
+         JOIN bridge_issued_rewards ir ON ir.id = r.issued_reward_id AND ir.merchant_id = r.merchant_id
         WHERE r.merchant_id = $1 AND r.idempotency_key = $2`,
       [input.merchantId, input.idempotencyKey]
     );
 
     if (existing.rows[0]) {
+      const prior = existing.rows[0];
+      if (prior.request_payload_hash && prior.request_payload_hash !== requestPayloadHash) {
+        throw new BridgeIdempotencyConflictError();
+      }
       return {
         ok: true,
         idempotentReplay: true,
-        redemptionId: existing.rows[0].redemption_id,
-        transactionId: existing.rows[0].transaction_id,
-        netPaidCents: existing.rows[0].net_paid_cents,
+        redemptionId: prior.redemption_id,
+        transactionId: prior.transaction_id,
+        subtotalCents: Number(prior.subtotal_cents),
+        discountCents: Number(prior.discount_cents),
+        netPaidCents: Number(prior.net_paid_cents),
+        physicalCogsCents: Number(prior.physical_cogs_cents),
+        rewardTitle: prior.snapshot_title,
+        manualCode: prior.manual_code,
+        redeemedAtIso: toIso(prior.redeemed_at),
       };
     }
 
-    // 2. Atomically lock issued reward (single winner only!)
-    const locked = await tx.query<{
+    // 2. Lock campaign row FOR SHARE so mid-redemption suspension cannot race
+    const campRes = await tx.query<{
       id: string;
+      status: string;
+      location_id: string;
+      starts_at: Date | string;
+      ends_at: Date | string;
+      business_timezone: string;
+      eligible_weekdays: number[] | null;
+      window_start_minute: number | null;
+      window_end_minute: number | null;
+    }>(
+      `SELECT c.id, c.status, c.location_id, c.starts_at, c.ends_at, c.business_timezone,
+              cfg.eligible_weekdays, cfg.window_start_minute, cfg.window_end_minute
+         FROM bridge_campaigns c
+         LEFT JOIN bridge_campaign_configs cfg ON cfg.campaign_id = c.id AND cfg.merchant_id = c.merchant_id
+        WHERE c.id = $1 AND c.merchant_id = $2
+        FOR SHARE OF c`,
+      [input.campaignId, input.merchantId]
+    );
+
+    const camp = campRes.rows[0];
+    if (!camp) {
+      return {
+        ok: false,
+        reason: 'campaign_not_found',
+        message: 'Campaign not found for this merchant.',
+      };
+    }
+    if (camp.status === 'paused') {
+      return {
+        ok: false,
+        reason: 'campaign_paused',
+        message: 'This campaign is currently paused and redemptions are suspended.',
+      };
+    }
+    const nowMs = now.getTime();
+    if (
+      camp.status !== 'active' ||
+      nowMs < new Date(camp.starts_at).getTime() ||
+      nowMs >= new Date(camp.ends_at).getTime()
+    ) {
+      return {
+        ok: false,
+        reason: 'campaign_inactive',
+        message: 'This campaign is not currently active.',
+      };
+    }
+    if (camp.location_id !== input.locationId) {
+      return {
+        ok: false,
+        reason: 'wrong_location',
+        message: 'This reward is not valid at this business location.',
+      };
+    }
+
+    if (
+      enforceWindow &&
+      Array.isArray(camp.eligible_weekdays) &&
+      camp.window_start_minute !== null &&
+      camp.window_end_minute !== null
+    ) {
+      const win = isWithinLocalBusinessWindow({
+        now,
+        businessTimezone: camp.business_timezone,
+        eligibleWeekdays: camp.eligible_weekdays,
+        windowStartMinute: Number(camp.window_start_minute),
+        windowEndMinute: Number(camp.window_end_minute),
+      });
+      if (!win.eligible) {
+        return {
+          ok: false,
+          reason: 'outside_redemption_window',
+          message: 'Current local business time is outside the eligible redemption window.',
+        };
+      }
+    }
+
+    // 3. Row-lock issued reward exclusively (`FOR UPDATE`) — single winner only!
+    const rewardRes = await tx.query<{
+      id: string;
+      manual_code: string;
+      status: string;
+      expires_at: Date | string;
+      snapshot_title: string;
       snapshot_is_price_discount: boolean;
+      snapshot_discount_cents: number;
+      snapshot_physical_cogs_cents: number;
       snapshot_min_spend_cents: number;
     }>(
-      `UPDATE bridge_issued_rewards
-          SET status = 'redeemed',
-              redeemed_at = NOW()
+      `SELECT id, manual_code, status, expires_at, snapshot_title,
+              snapshot_is_price_discount, snapshot_discount_cents,
+              snapshot_physical_cogs_cents, snapshot_min_spend_cents
+         FROM bridge_issued_rewards
         WHERE id = $1
           AND merchant_id = $2
           AND campaign_id = $3
-          AND status = 'issued'
-          AND expires_at > NOW()
-      RETURNING id, snapshot_is_price_discount, snapshot_min_spend_cents`,
+        FOR UPDATE`,
       [input.issuedRewardId, input.merchantId, input.campaignId]
     );
 
-    const rewardRow = locked.rows[0];
+    const rewardRow = rewardRes.rows[0];
     if (!rewardRow) {
-      return { ok: false, reason: 'already_redeemed_or_ineligible' };
+      return {
+        ok: false,
+        reason: 'already_redeemed_or_ineligible',
+        message: 'Reward not found for this merchant and campaign.',
+      };
+    }
+    if (rewardRow.status === 'redeemed') {
+      return {
+        ok: false,
+        reason: 'already_redeemed',
+        message: 'This reward has already been redeemed.',
+      };
+    }
+    if (rewardRow.status === 'cancelled') {
+      return {
+        ok: false,
+        reason: 'cancelled',
+        message: 'This reward was cancelled and cannot be redeemed.',
+      };
+    }
+    if (rewardRow.status === 'expired' || new Date(rewardRow.expires_at).getTime() <= nowMs) {
+      return {
+        ok: false,
+        reason: 'expired',
+        message: 'This reward has expired.',
+      };
+    }
+    if (rewardRow.status !== 'issued') {
+      return {
+        ok: false,
+        reason: 'already_redeemed_or_ineligible',
+        message: 'Reward is not eligible for redemption.',
+      };
     }
 
-    if (input.subtotalCents < rewardRow.snapshot_min_spend_cents) {
-      throw new Error('Qualifying pre-discount subtotal is below reward minimum spend.');
+    // 4. Authoritative server-derived Refined Option A financial calculation
+    const minSpendCents = Number(rewardRow.snapshot_min_spend_cents);
+    if (input.subtotalCents < minSpendCents) {
+      throw new BridgeFinancialValidationError(
+        `Qualifying pre-discount subtotal ($${(input.subtotalCents / 100).toFixed(2)}) is below the minimum purchase requirement ($${(minSpendCents / 100).toFixed(2)}).`
+      );
     }
 
-    // Refined Option A: pure bill discounts always have 0 physical COGS
-    const enforcedPhysicalCogsCents = rewardRow.snapshot_is_price_discount
+    const derivedDiscountCents = rewardRow.snapshot_is_price_discount
+      ? Number(rewardRow.snapshot_discount_cents)
+      : 0;
+    const derivedPhysicalCogsCents = rewardRow.snapshot_is_price_discount
       ? 0
-      : input.physicalCogsCents;
+      : Number(rewardRow.snapshot_physical_cogs_cents);
 
-    const redemptionInsert = await tx.query<{ id: string }>(
-      `INSERT INTO bridge_redemptions (issued_reward_id, merchant_id, location_id, redeemed_by_user_id, idempotency_key)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id`,
+    if (derivedDiscountCents > input.subtotalCents) {
+      throw new BridgeFinancialValidationError(
+        'Promotional discount cannot exceed qualifying pre-discount subtotal.'
+      );
+    }
+
+    const netPaidCents = input.subtotalCents - derivedDiscountCents;
+
+    // 5. Mark reward redeemed atomically
+    await tx.query(
+      `UPDATE bridge_issued_rewards
+          SET status = 'redeemed',
+              redeemed_at = $1::timestamptz
+        WHERE id = $2 AND merchant_id = $3 AND status = 'issued'`,
+      [now.toISOString(), input.issuedRewardId, input.merchantId]
+    );
+
+    const redemptionInsert = await tx.query<{ id: string; redeemed_at: Date | string }>(
+      `INSERT INTO bridge_redemptions (
+         issued_reward_id, merchant_id, location_id, redeemed_by_user_id,
+         idempotency_key, request_payload_hash, redeemed_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz)
+       RETURNING id, redeemed_at`,
       [
         input.issuedRewardId,
         input.merchantId,
         input.locationId,
         input.redeemedByUserId,
         input.idempotencyKey,
+        requestPayloadHash,
+        now.toISOString(),
       ]
     );
 
     const redemptionId = redemptionInsert.rows[0].id;
+    const redeemedAtIso = toIso(redemptionInsert.rows[0].redeemed_at);
 
     const txInsert = await tx.query<{ id: string }>(
       `INSERT INTO bridge_transactions (
          redemption_id, campaign_id, merchant_id, location_id,
          subtotal_cents, discount_cents, net_paid_cents, physical_cogs_cents,
-         party_size, customer_type, pos_reference, status
+         party_size, customer_type, pos_reference, status, transaction_at
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'completed')
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'completed', $12::timestamptz)
        RETURNING id`,
       [
         redemptionId,
@@ -293,12 +1724,13 @@ export async function recordAtomicRedemptionAndTransaction(
         input.merchantId,
         input.locationId,
         input.subtotalCents,
-        input.discountCents,
+        derivedDiscountCents,
         netPaidCents,
-        enforcedPhysicalCogsCents,
-        input.partySize,
-        input.customerType,
-        input.posReference ?? null,
+        derivedPhysicalCogsCents,
+        partySize,
+        customerType,
+        posReference,
+        now.toISOString(),
       ]
     );
 
@@ -312,10 +1744,11 @@ export async function recordAtomicRedemptionAndTransaction(
       entityId: transactionId,
       metadata: {
         redemptionId,
+        issuedRewardId: input.issuedRewardId,
         subtotalCents: input.subtotalCents,
-        discountCents: input.discountCents,
+        discountCents: derivedDiscountCents,
         netPaidCents,
-        physicalCogsCents: enforcedPhysicalCogsCents,
+        physicalCogsCents: derivedPhysicalCogsCents,
       },
     });
 
@@ -324,20 +1757,136 @@ export async function recordAtomicRedemptionAndTransaction(
       idempotentReplay: false,
       redemptionId,
       transactionId,
+      subtotalCents: input.subtotalCents,
+      discountCents: derivedDiscountCents,
       netPaidCents,
+      physicalCogsCents: derivedPhysicalCogsCents,
+      rewardTitle: rewardRow.snapshot_title,
+      manualCode: rewardRow.manual_code,
+      redeemedAtIso,
     };
+  });
+}
+
+/**
+ * Lists recent completed/reversed redemptions scoped strictly to a merchant (and optional location).
+ */
+export async function listRecentMerchantRedemptions(
+  adapter: BridgeTransactionAdapter,
+  params: { merchantId: string; locationId?: string | null; limit?: number }
+): Promise<RecentMerchantRedemptionItem[]> {
+  const limit = Math.max(1, Math.min(params.limit ?? 15, 50));
+
+  return withBridgeTransaction(adapter, async (tx) => {
+    const queryParams: unknown[] = [params.merchantId];
+    let locationFilter = '';
+    if (params.locationId) {
+      queryParams.push(params.locationId);
+      locationFilter = `AND r.location_id = $${queryParams.length}`;
+    }
+    queryParams.push(limit);
+
+    const res = await tx.query<{
+      redemption_id: string;
+      transaction_id: string;
+      manual_code: string;
+      reward_title: string;
+      campaign_name: string;
+      subtotal_cents: number;
+      discount_cents: number;
+      net_paid_cents: number;
+      physical_cogs_cents: number;
+      party_size: number;
+      customer_type: string;
+      pos_reference: string | null;
+      transaction_status: string;
+      redeemed_by_name: string;
+      redeemed_at: Date | string;
+    }>(
+      `SELECT r.id AS redemption_id, t.id AS transaction_id,
+              ir.manual_code, ir.snapshot_title AS reward_title,
+              c.name AS campaign_name,
+              t.subtotal_cents, t.discount_cents, t.net_paid_cents, t.physical_cogs_cents,
+              t.party_size, t.customer_type, t.pos_reference,
+              t.status AS transaction_status,
+              u.display_name AS redeemed_by_name,
+              r.redeemed_at
+         FROM bridge_redemptions r
+         JOIN bridge_transactions t ON t.redemption_id = r.id AND t.merchant_id = r.merchant_id
+         JOIN bridge_issued_rewards ir ON ir.id = r.issued_reward_id AND ir.merchant_id = r.merchant_id
+         JOIN bridge_campaigns c ON c.id = t.campaign_id AND c.merchant_id = r.merchant_id
+         JOIN bridge_users u ON u.id = r.redeemed_by_user_id
+        WHERE r.merchant_id = $1
+          ${locationFilter}
+        ORDER BY r.redeemed_at DESC
+        LIMIT $${queryParams.length}`,
+      queryParams
+    );
+
+    return res.rows.map((r) => ({
+      redemptionId: r.redemption_id,
+      transactionId: r.transaction_id,
+      manualCode: r.manual_code,
+      rewardTitle: r.reward_title,
+      campaignName: r.campaign_name,
+      subtotalCents: Number(r.subtotal_cents),
+      discountCents: Number(r.discount_cents),
+      netPaidCents: Number(r.net_paid_cents),
+      physicalCogsCents: Number(r.physical_cogs_cents),
+      partySize: Number(r.party_size),
+      customerType: r.customer_type,
+      posReference: r.pos_reference,
+      transactionStatus: r.transaction_status,
+      redeemedByName: r.redeemed_by_name,
+      redeemedAtIso: toIso(r.redeemed_at),
+    }));
   });
 }
 
 /**
  * Atomically records a transaction reversal distinguishing pre-fulfillment voids
  * (recoverable physical COGS) from post-consumption refunds (incurred physical COGS).
+ * Enforces elevated role (`baratrust_admin` or `merchant_owner`) when `actorRole` is provided.
  */
 export async function recordTransactionReversal(
   adapter: BridgeTransactionAdapter,
   input: AtomicReversalInput
-): Promise<{ reversalId: string; newStatus: 'voided' | 'refunded'; recoveredCogsCents: number; incurredCogsCents: number }> {
+): Promise<{
+  reversalId: string;
+  newStatus: 'voided' | 'refunded';
+  recoveredCogsCents: number;
+  incurredCogsCents: number;
+  idempotentReplay: boolean;
+}> {
+  if (input.actorRole && input.actorRole === 'merchant_employee') {
+    throw new BridgeAuthorizationError(
+      'Financial reversals require Merchant Owner or BaraTrust Administrator authorization.'
+    );
+  }
+
   return withBridgeTransaction(adapter, async (tx) => {
+    const existingRev = await tx.query<{
+      id: string;
+      reversal_type: string;
+      recovered_cogs_cents: number;
+      incurred_cogs_cents: number;
+    }>(
+      `SELECT id, reversal_type, recovered_cogs_cents, incurred_cogs_cents
+         FROM bridge_transaction_reversals
+        WHERE merchant_id = $1 AND idempotency_key = $2`,
+      [input.merchantId, input.idempotencyKey]
+    );
+    if (existingRev.rows[0]) {
+      const prior = existingRev.rows[0];
+      return {
+        reversalId: prior.id,
+        newStatus: prior.reversal_type === 'void_recoverable' ? 'voided' : 'refunded',
+        recoveredCogsCents: Number(prior.recovered_cogs_cents),
+        incurredCogsCents: Number(prior.incurred_cogs_cents),
+        idempotentReplay: true,
+      };
+    }
+
     const txRows = await tx.query<{
       id: string;
       status: string;
@@ -360,8 +1909,8 @@ export async function recordTransactionReversal(
 
     const isVoid = input.reversalType === 'void_recoverable';
     const newStatus: 'voided' | 'refunded' = isVoid ? 'voided' : 'refunded';
-    const recoveredCogsCents = isVoid ? row.physical_cogs_cents : 0;
-    const incurredCogsCents = isVoid ? 0 : row.physical_cogs_cents;
+    const recoveredCogsCents = isVoid ? Number(row.physical_cogs_cents) : 0;
+    const incurredCogsCents = isVoid ? 0 : Number(row.physical_cogs_cents);
 
     await tx.query(
       `UPDATE bridge_transactions SET status = $1 WHERE id = $2 AND merchant_id = $3`,
@@ -406,6 +1955,7 @@ export async function recordTransactionReversal(
       newStatus,
       recoveredCogsCents,
       incurredCogsCents,
+      idempotentReplay: false,
     };
   });
 }

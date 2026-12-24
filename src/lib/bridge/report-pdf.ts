@@ -101,19 +101,18 @@ function fmtDateShort(iso: string): string {
 }
 
 function formatExpenseSummaryLine(
+  customerDiscountsCents: number,
   physicalFulfillmentCents: number,
   campaignFeeCents: number,
   additionalMerchantExpensesCents: number
 ): string {
-  const parts = [
-    `Rewards ${formatMoneyCents(physicalFulfillmentCents)}`,
-    `Fee ${formatMoneyCents(campaignFeeCents)}`,
-  ];
-  if (additionalMerchantExpensesCents > 0) {
-    parts.push(`Extra ${formatMoneyCents(additionalMerchantExpensesCents)}`);
-  } else {
-    parts.push('Extra $0.00');
+  const parts: string[] = [];
+  if (customerDiscountsCents > 0) {
+    parts.push(`Discounts ${formatMoneyCents(customerDiscountsCents)}`);
   }
+  parts.push(`Rewards ${formatMoneyCents(physicalFulfillmentCents)}`);
+  parts.push(`Fee ${formatMoneyCents(campaignFeeCents)}`);
+  parts.push(`Extra ${formatMoneyCents(additionalMerchantExpensesCents)}`);
   return parts.join(' + ');
 }
 
@@ -158,6 +157,7 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
     : '';
 
   const expenseBreakdownLine = formatExpenseSummaryLine(
+    active.customerBillDiscountsCents ?? 0,
     active.assumptions.physicalFulfillmentCostCents,
     active.assumptions.campaignFeeCents,
     active.assumptions.additionalMerchantExpensesCents
@@ -491,7 +491,7 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
 
     <div class="objective-strip">
       <div><strong>Campaign Objective:</strong> ${esc(objectiveLabel)}</div>
-      <div><strong>Accounting Basis:</strong> Net sales paid after customer discounts</div>
+      <div><strong>Accounting Basis:</strong> Counterfactual pre-discount contribution (deducts 100% of discounts once)</div>
     </div>
 
     <div class="verdict-box ${verdictToneClass}">
@@ -575,15 +575,15 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
     </table>
 
     <table>
-      <thead><tr><th>Sales &amp; Campaign Expenses (Strict Net-Paid)</th><th class="num">Amount</th></tr></thead>
+      <thead><tr><th>Sales &amp; Campaign Expenses (Counterfactual Model B)</th><th class="num">Amount</th></tr></thead>
       <tbody>
-        <tr><td>Pre-Discount Order Subtotals</td><td class="num">${esc(formatMoneyCents(rec.preDiscountSubtotalCents))}</td></tr>
-        <tr><td>Customer Bill Discounts (Shown Separately)</td><td class="num">−${esc(formatMoneyCents(rec.customerBillDiscountsCents))}</td></tr>
-        <tr><td><strong>Sales Recorded During Redemptions (Net Paid)</strong></td><td class="num"><strong>${esc(formatMoneyCents(rec.actualNetPaidCents))}</strong></td></tr>
+        <tr><td>Pre-Discount Order Subtotals (Gross Qualifying Sales)</td><td class="num">${esc(formatMoneyCents(rec.preDiscountSubtotalCents))}</td></tr>
+        <tr><td>Customer Bill Discounts (Deducted Once in Model B)</td><td class="num">−${esc(formatMoneyCents(rec.customerBillDiscountsCents))}</td></tr>
+        <tr><td><strong>Actual Customer Payments (Net-Paid Sales)</strong></td><td class="num"><strong>${esc(formatMoneyCents(rec.actualNetPaidCents))}</strong></td></tr>
         <tr><td>Reward Fulfillment Cost (Physical Items)</td><td class="num">${esc(formatMoneyCents(rec.recordedPhysicalFulfillmentCostCents))}</td></tr>
         <tr><td>BaraTrust Campaign Service Fee</td><td class="num">${esc(formatMoneyCents(active.assumptions.campaignFeeCents))}</td></tr>
         <tr><td>Additional Merchant Advertising &amp; Operating Expenses</td><td class="num">${esc(formatMoneyCents(active.assumptions.additionalMerchantExpensesCents))}</td></tr>
-        <tr><td><strong>Total Campaign Expenses</strong></td><td class="num"><strong>${esc(formatMoneyCents(active.totalCampaignCostCents))}</strong></td></tr>
+        <tr><td><strong>Total Promotional &amp; Campaign Cost (Discounts + Rewards + Fee + Extra)</strong></td><td class="num"><strong>${esc(formatMoneyCents(active.totalCampaignCostCents))}</strong></td></tr>
         <tr><td>Outstanding Pass Liability / Max Remaining Exposure</td><td class="num">${esc(formatMoneyCents(snap.inventory.outstandingPotentialLiabilityCents))} / ${esc(formatMoneyCents(snap.inventory.maxRemainingExposureCents))}</td></tr>
       </tbody>
     </table>
@@ -750,8 +750,8 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
 
   <div class="disclosure">
     <strong>Plain-English Definitions &amp; Disclosures:</strong>
-    <em>Sales recorded during reward redemptions</em> reflect actual net customer payments after bill discounts (bill discounts are never counted twice as a fulfillment expense) and are not automatically proven additional business.
-    <em>Reward fulfillment cost</em> reflects the merchant's actual cost for complimentary physical items.
+    <em>Actual customer payments (net-paid sales)</em> equal pre-discount order subtotals minus customer bill discounts.
+    <em>Counterfactual Modeled Profit (Model B)</em> applies the assumed pre-promotion profit margin to estimated incremental pre-discount sales and deducts 100% of customer bill discounts once (explicitly accounting for both incremental-visit discounts and displaced full-price revenue on non-incremental visits — never double-counted) alongside physical reward fulfillment costs and campaign fees.
     ${esc(snap.funnel.uniqueParticipantsLimitationNote)}
     ${comm.limitationsDisclosure ? ` ${esc(comm.limitationsDisclosure)}` : ''}
   </div>
@@ -777,12 +777,44 @@ const WINDOWS_EDGE_CANDIDATES = [
 ];
 
 function findLocalChromiumExecutable(): string | undefined {
-  const envPath = process.env.BRIDGE_PDF_CHROMIUM_PATH?.trim();
-  if (envPath && fs.existsSync(envPath)) return envPath;
-  for (const p of WINDOWS_EDGE_CANDIDATES) {
-    if (fs.existsSync(p)) return p;
+  if (process.env.BRIDGE_PDF_CHROMIUM_PATH && fs.existsSync(process.env.BRIDGE_PDF_CHROMIUM_PATH)) {
+    return process.env.BRIDGE_PDF_CHROMIUM_PATH;
+  }
+  for (const candidate of WINDOWS_EDGE_CANDIDATES) {
+    if (fs.existsSync(candidate)) return candidate;
   }
   return undefined;
+}
+
+async function resolveServerlessChromiumLaunchOptions(
+  executablePathOverride?: string
+): Promise<{ executablePath?: string; args?: string[] }> {
+  if (executablePathOverride) {
+    return { executablePath: executablePathOverride };
+  }
+  const localPath = findLocalChromiumExecutable();
+  if (localPath) {
+    return { executablePath: localPath };
+  }
+  // Support @sparticuz/chromium on Vercel Node.js serverless runtimes when installed
+  try {
+    const modName = '@sparticuz/chromium';
+    const sparticuz = (await import(/* webpackIgnore: true */ modName)) as {
+      default?: { executablePath: () => Promise<string>; args?: string[] };
+      executablePath?: () => Promise<string>;
+      args?: string[];
+    };
+    const api = sparticuz.default ?? sparticuz;
+    if (typeof api.executablePath === 'function') {
+      const execPath = await api.executablePath();
+      if (execPath) {
+        return { executablePath: execPath, args: api.args ?? [] };
+      }
+    }
+  } catch {
+    // @sparticuz/chromium not installed in local dev; Playwright's bundled Chromium will be attempted
+  }
+  return {};
 }
 
 export interface GenerateMerchantPdfOptions {
@@ -839,14 +871,14 @@ export async function generateMerchantReportPdfBuffer(
     null;
   try {
     const pw = await import('playwright');
-    const executablePath =
-      options?.executablePathOverride !== undefined
-        ? options.executablePathOverride
-        : findLocalChromiumExecutable();
+    const launchOpts = await resolveServerlessChromiumLaunchOptions(
+      options?.executablePathOverride ?? undefined
+    );
 
     try {
       browser = await pw.chromium.launch({
-        ...(executablePath ? { executablePath } : {}),
+        ...(launchOpts.executablePath ? { executablePath: launchOpts.executablePath } : {}),
+        ...(launchOpts.args && launchOpts.args.length > 0 ? { args: launchOpts.args } : {}),
         headless: true,
       });
     } catch (launchErr) {

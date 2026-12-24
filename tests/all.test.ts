@@ -18,3 +18,4 @@ import './bridge-phase3b-db-integration.test';
 import './bridge-phase3c-unit.test';
 import './bridge-phase3d.test';
 import './bridge-phase3e.test';
+import './bridge-phase3e1.test';

@@ -671,7 +671,7 @@ export default function MerchantDashboardClient({
                     mutedText={mutedText}
                     label="What did it cost?"
                     value={formatMoneyCents(active.totalCampaignCostCents)}
-                    sub={`Fulfillment ${formatMoneyCents(active.assumptions.physicalFulfillmentCostCents)} + Fee ${formatMoneyCents(active.assumptions.campaignFeeCents)} + Extra ${formatMoneyCents(active.assumptions.additionalMerchantExpensesCents)}`}
+                    sub={`Discounts ${formatMoneyCents(rec.customerBillDiscountsCents)} + Fulfillment ${formatMoneyCents(active.assumptions.physicalFulfillmentCostCents)} + Fee ${formatMoneyCents(active.assumptions.campaignFeeCents)} + Extra ${formatMoneyCents(active.assumptions.additionalMerchantExpensesCents)}`}
                     badge="COST"
                   />
                   <KpiCard
@@ -878,10 +878,10 @@ export default function MerchantDashboardClient({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h2 className="text-lg font-bold">
-                        Strict Net-Paid Accounting &amp; Editable Modeling Assumptions
+                        Counterfactual Pre-Discount Accounting (Model B) &amp; Editable Assumptions
                       </h2>
                       <p className={`text-xs ${mutedText}`}>
-                        Changing modeling assumptions recalculates estimates live and NEVER alters historical transactions or recorded fulfillment costs.
+                        Applies pre-promotion margin to incremental pre-discount sales and deducts 100% of customer bill discounts exactly once (explicitly accounting for displaced full-price revenue on non-incremental visits — never double-counted). Changing assumptions NEVER alters historical records.
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -1001,17 +1001,30 @@ export default function MerchantDashboardClient({
 
                     <div className={`rounded-xl border p-4 ${subCardBg}`}>
                       <h3 className="text-sm font-bold">
-                        Modeled Outcome ({active.scenarioLabel})
+                        Modeled Outcome ({active.scenarioLabel} · Model B Default)
                       </h3>
                       <dl className="mt-3 space-y-2 text-xs">
-                        <LedgerRow label={`Estimated additional sales (${active.assumptions.incrementalityPercent}% share)`} val={formatMoneyCents(active.estimatedIncrementalRevenueCents)} />
-                        <LedgerRow label={`Estimated gross contribution (${active.assumptions.contributionMarginPercent}% margin)`} val={formatMoneyCents(active.estimatedIncrementalContributionCents)} />
-                        <LedgerRow label="Total campaign expenses (Fulfillment + Fee + Extra)" val={formatMoneyCents(active.totalCampaignCostCents)} />
-                        <LedgerRow label="Estimated campaign profit / loss (Modeled)" val={formatMoneyCents(active.estimatedCampaignProfitCents)} bold />
-                        <LedgerRow label="Estimated return (Modeled)" val={active.estimatedRoiPercent !== null ? `${active.estimatedRoiPercent}%` : 'N/A (zero costs)'} bold />
-                        <LedgerRow label="Break-even additional sales needed" val={formatMoneyCents(active.breakEvenIncrementalRevenueCents)} />
-                        <LedgerRow label="Break-even share of recorded sales" val={active.breakEvenIncrementalityPercent !== null ? `${active.breakEvenIncrementalityPercent}%` : 'N/A (zero sales or margin)'} />
+                        <LedgerRow label={`Estimated additional pre-discount sales (${active.assumptions.incrementalityPercent}% share)`} val={formatMoneyCents(active.estimatedIncrementalRevenueCents)} />
+                        <LedgerRow label={`Estimated gross contribution (${active.assumptions.contributionMarginPercent}% pre-promo margin)`} val={formatMoneyCents(active.estimatedIncrementalContributionCents)} />
+                        {rec.customerBillDiscountsCents > 0 && (
+                          <>
+                            <LedgerRow label="Customer discounts on incremental visits" val={`-${formatMoneyCents(active.discountsOnIncrementalVisitsCents)}`} />
+                            <LedgerRow label="Displaced full-price discounts on non-incremental visits" val={`-${formatMoneyCents(active.displacedFullPriceDiscountsCents)}`} />
+                          </>
+                        )}
+                        <LedgerRow label="Total promotional &amp; campaign expenses (deducted once)" val={formatMoneyCents(active.totalCampaignCostCents)} />
+                        <LedgerRow label="Estimated campaign profit / loss (Model B)" val={formatMoneyCents(active.estimatedCampaignProfitCents)} bold />
+                        <LedgerRow label="Estimated return (Model B)" val={active.estimatedRoiPercent !== null ? `${active.estimatedRoiPercent}%` : 'N/A (zero costs)'} bold />
+                        <LedgerRow label="Break-even additional pre-discount sales needed" val={formatMoneyCents(active.breakEvenIncrementalRevenueCents)} />
+                        <LedgerRow label="Break-even share of pre-discount sales" val={active.breakEvenIncrementalityPercent !== null ? `${active.breakEvenIncrementalityPercent}%` : 'N/A (zero sales or margin)'} />
                       </dl>
+                      {rec.customerBillDiscountsCents > 0 && (
+                        <p className={`mt-3 border-t border-slate-200/60 pt-2 text-[11px] ${mutedText}`}>
+                          <strong>Model A (Legacy Net-Paid Comparison):</strong> Applying margin to net-paid sales ({formatMoneyCents(rec.actualNetPaidCents)}) would show{' '}
+                          <strong>{formatMoneyCents(active.modelAComparison.estimatedCampaignProfitCents)}</strong> (overstating profit by{' '}
+                          <strong>{formatMoneyCents(active.modelAComparison.overstatementGapVsModelBCents)}</strong> because displaced full-price discounts are omitted). BaraTrust defaults to Model B so merchant profitability is never overstated.
+                        </p>
+                      )}
                     </div>
                   </div>
 

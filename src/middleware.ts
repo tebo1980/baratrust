@@ -35,13 +35,23 @@ const clerkHandler = clerkMiddleware(
 
 export default function middleware(req: any, evt: any) {
   const pathname = req?.nextUrl?.pathname || "";
+  const isStagingOrPreview =
+    process.env.BRIDGE_RUNTIME_ENV === 'staging' || process.env.VERCEL_ENV === 'preview';
+
+  const attachNoIndexIfStaging = (res: any) => {
+    if (isStagingOrPreview && res?.headers?.set) {
+      res.headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    }
+    return res;
+  };
+
   if (isPublicGameRoute(pathname)) {
-    return NextResponse.next();
+    return attachNoIndexIfStaging(NextResponse.next());
   }
   const isProdRuntime =
     process.env.VERCEL_ENV === 'production' || process.env.BRIDGE_RUNTIME_ENV === 'production';
   if (!isProdRuntime && (process.env.NODE_ENV === 'test' || process.env.TEST_ENV === 'true')) {
-    return NextResponse.next();
+    return attachNoIndexIfStaging(NextResponse.next());
   }
   return clerkHandler(req, evt);
 }

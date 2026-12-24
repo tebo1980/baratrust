@@ -144,7 +144,19 @@ export interface StructuralBreakEvenAnalysis {
   maxSustainableCampaignCostAtBaseline60PctCents: number;
 }
 
+export interface ModelANetPaidComparison {
+  accountingModel: 'model_a_net_paid_legacy';
+  estimatedIncrementalNetRevenueCents: number;
+  estimatedIncrementalContributionCents: number;
+  totalCostExcludingDiscountsCents: number;
+  estimatedCampaignProfitCents: number;
+  estimatedRoiPercent: number | null;
+  /** Positive when Model A overstates profit relative to Model B (caused by uncounted displaced discounts + margin-on-discount distortion). */
+  overstatementGapVsModelBCents: number;
+}
+
 export interface ModeledCampaignEconomics {
+  accountingModel: 'model_b_counterfactual_pre_discount_v2';
   scenarioKey: 'A_30' | 'B_60' | 'C_80' | 'CUSTOM';
   scenarioLabel: string;
   isModeledEstimate: true;
@@ -158,21 +170,37 @@ export interface ModeledCampaignEconomics {
     physicalFulfillmentCostCents: number;
     usesFulfillmentCostOverride: boolean;
   };
+  /** Recorded pre-discount (gross) qualifying sales. */
+  preDiscountQualifyingRevenueCents: number;
+  /** Recorded net-paid sales after customer bill discounts (`preDiscount - discounts`). */
   associatedTransactionRevenueCents: number;
+  /** Total customer bill discounts deducted ONCE at 100% under Model B. */
   customerBillDiscountsCents: number;
+  /** Portion of customer discounts granted on genuinely incremental visits (`discounts * incrementality`). */
+  discountsOnIncrementalVisitsCents: number;
+  /** Displaced full-price revenue granted to customers who would have purchased anyway (`discounts * (1 - incrementality)`). */
+  displacedFullPriceDiscountsCents: number;
+  /** Estimated incremental pre-discount sales (`preDiscount * incrementality`). */
   estimatedIncrementalRevenueCents: number;
+  /** Estimated incremental gross contribution before promotional discounts & reward costs (`preDiscount * incrementality * margin`). */
   estimatedIncrementalContributionCents: number;
+  /** Total promotional & campaign costs (`customerBillDiscounts + physicalFulfillment + campaignFee + additionalExpenses`). */
   totalCampaignCostCents: number;
+  /** Direct non-discount cash outlay (`physicalFulfillment + campaignFee + additionalExpenses`). */
+  directCashCampaignOutlayCents: number;
+  /** Model B Counterfactual Profit = `estimatedIncrementalContribution - customerBillDiscounts - physicalFulfillment - campaignFee - additionalExpenses`. */
   estimatedCampaignProfitCents: number;
   /** Null when totalCampaignCostCents === 0 to prevent division-by-zero distortion. */
   estimatedRoiPercent: number | null;
   /** Null when contributionMarginBps === 0. */
   breakEvenIncrementalRevenueCents: number | null;
-  /** Null when associatedTransactionRevenueCents === 0 or contributionMarginBps === 0. */
+  /** Null when preDiscountQualifyingRevenueCents === 0 or contributionMarginBps === 0. */
   breakEvenIncrementalityPercent: number | null;
-  /** True when modeled break-even requires > 100% of associated revenue. */
+  /** True when modeled break-even requires > 100% of pre-discount qualifying revenue. */
   breakEvenExceedsAssociatedRevenue: boolean;
-  /** Volume-dependent break-even visit projections separating fixed costs from variable per-visit reward costs. */
+  /** Transparent comparison against legacy Model A (net-paid incremental contribution) for auditability. */
+  modelAComparison: ModelANetPaidComparison;
+  /** Volume-dependent break-even visit projections separating fixed costs from variable per-visit reward & discount costs. */
   volumeDependentBreakEven: {
     fixedCampaignCostCents: number;
     variableCostPerVisitCents: number;
@@ -189,7 +217,7 @@ export interface ModeledCampaignEconomics {
 }
 
 export interface FullCampaignFinancialSummary {
-  accountingStandard: 'strict_net_paid_no_double_count';
+  accountingStandard: 'counterfactual_pre_discount_v2';
   recorded: RecordedFinancialLedgerTotals;
   activeModel: ModeledCampaignEconomics;
   scenarios: {
@@ -243,17 +271,15 @@ export const STANDARD_499_PACKAGE_DEFAULTS = {
 } as const;
 
 export const FINANCIAL_FORMULA_DOCUMENTATION: readonly string[] = [
-  'Associated Transaction Revenue (Net Paid) = Sum of (Pre-Discount Subtotal - Customer Bill Discount) for completed qualifying transactions.',
-  'Customer Bill Discounts are displayed separately for transparency and are NEVER added to Physical Reward Fulfillment Costs (prevents discount double-counting).',
-  'Physical Reward Fulfillment Costs = Sum of physical item COGS on completed transactions + unrecoverable physical COGS on refunded transactions (voided recoverable transactions = $0).',
-  'Fixed Campaign Costs = BaraTrust Campaign Fee + Additional Fixed Merchant Operating/Ad Expenses.',
-  'Total Campaign Cost = Fixed Campaign Costs + Physical Reward Fulfillment Costs.',
-  'Estimated Incremental Revenue (Modeled) = Associated Transaction Revenue * Assumed Incrementality %.',
-  'Estimated Incremental Contribution (Modeled) = Estimated Incremental Revenue * Assumed Contribution Margin %.',
-  'Estimated Campaign Profit / Loss (Modeled) = Estimated Incremental Contribution - Total Campaign Cost.',
-  'Estimated ROI % (Modeled) = (Estimated Campaign Profit / Total Campaign Cost) * 100 (N/A when Total Campaign Cost is $0).',
-  'Fixed-Volume Break-Even Incremental Revenue = Total Campaign Cost / Assumed Contribution Margin % (holds historical reward cost constant; N/A when Margin is 0%).',
-  'Volume-Dependent Projected Contribution per Visit = (Average Net Transaction * Contribution Margin * Assumed Incrementality) - Variable Reward Cost per Visit.',
+  'Counterfactual Accounting Default (Model B v2): Pre-discount qualifying sales are multiplied by Assumed Incrementality * Contribution Margin, then ALL promotional discounts (100%: both incremental-visit discounts and displaced full-price revenue on non-incremental visits), physical reward fulfillment costs, campaign fees, and additional expenses are deducted exactly once.',
+  'Zero Double-Counting Guarantee: Customer bill discounts are NEVER deducted before applying Contribution Margin AND also charged as an expense. Model B applies margin to pre-discount sales (because variable product costs stay tied to full-price goods) and deducts 100% of bill discounts once.',
+  'Actual Net-Paid Sales = Pre-Discount Qualifying Subtotals - Customer Bill Discounts (matches POS register/bank deposits dollar-for-dollar).',
+  'Physical Reward Fulfillment Costs = Sum of physical item COGS on completed transactions + unrecoverable physical COGS on refunded transactions (voided recoverable transactions = $0; pure bill-discount rewards = $0 physical COGS).',
+  'Total Promotional & Campaign Cost = Customer Bill Discounts + Physical Reward Fulfillment Costs + BaraTrust Campaign Fee + Additional Merchant Expenses.',
+  'Estimated Campaign Profit / Loss (Model B) = (Pre-Discount Sales * Assumed Incrementality * Pre-Promo Margin) - Total Promotional & Campaign Cost.',
+  'Estimated ROI % (Modeled) = (Estimated Campaign Profit / Total Promotional & Campaign Cost) * 100 (N/A when Total Cost is $0).',
+  'Fixed-Volume Break-Even Pre-Discount Incremental Sales = Total Promotional & Campaign Cost / Pre-Promo Margin (N/A when Margin is 0%).',
+  'Volume-Dependent Projected Contribution per Visit = (Average Pre-Discount Order * Margin * Incrementality) - Average Discount per Visit - Average Physical Reward Cost per Visit - Additional Variable Cost per Visit.',
   'Volume-Dependent Required Break-Even Visits = Ceiling(Fixed Campaign Costs / Projected Contribution per Visit). If Projected Contribution per Visit <= $0, increasing volume alone cannot achieve break-even.',
 ];
 
@@ -448,17 +474,54 @@ export function evaluateModeledEconomics(
     : recorded.recordedPhysicalFulfillmentCostCents;
 
   const fixedCampaignCostCents = campaignFeeCents + additionalMerchantExpensesCents;
-  const associatedRevenueCents = recorded.associatedTransactionRevenueCents;
+  const preDiscountRevenueCents = recorded.preDiscountSubtotalCents;
+  const customerDiscountsCents = recorded.customerBillDiscountsCents;
+  const associatedRevenueCents = recorded.associatedTransactionRevenueCents; // net paid
+
+  // MODEL B (Counterfactual Default v2):
+  // Variable product costs remain tied to full-price goods served; ALL customer discounts
+  // (both on incremental visits and displaced full-price sales on non-incremental visits)
+  // are deducted exactly ONCE at 100% so merchant profitability is never overstated!
   const estimatedIncrementalRevenueCents = Math.round(
-    (associatedRevenueCents * incrementalityBps) / 10000
+    (preDiscountRevenueCents * incrementalityBps) / 10000
   );
   const estimatedIncrementalContributionCents = Math.round(
     (estimatedIncrementalRevenueCents * contributionMarginBps) / 10000
   );
-  const totalCampaignCostCents =
+  const discountsOnIncrementalVisitsCents = Math.round(
+    (customerDiscountsCents * incrementalityBps) / 10000
+  );
+  const displacedFullPriceDiscountsCents =
+    customerDiscountsCents - discountsOnIncrementalVisitsCents;
+
+  const directCashCampaignOutlayCents =
     physicalFulfillmentCostCents + fixedCampaignCostCents;
+  const totalCampaignCostCents =
+    customerDiscountsCents + directCashCampaignOutlayCents;
   const estimatedCampaignProfitCents =
     estimatedIncrementalContributionCents - totalCampaignCostCents;
+
+  // Transparent legacy Model A comparison (for auditability & reconciliation)
+  const modelAIncNetRevCents = Math.round(
+    (associatedRevenueCents * incrementalityBps) / 10000
+  );
+  const modelAIncContribCents = Math.round(
+    (modelAIncNetRevCents * contributionMarginBps) / 10000
+  );
+  const modelAProfitCents = modelAIncContribCents - directCashCampaignOutlayCents;
+  const modelARoiPercent =
+    directCashCampaignOutlayCents > 0
+      ? round2((modelAProfitCents / directCashCampaignOutlayCents) * 100)
+      : null;
+  const modelAComparison: ModelANetPaidComparison = {
+    accountingModel: 'model_a_net_paid_legacy',
+    estimatedIncrementalNetRevenueCents: modelAIncNetRevCents,
+    estimatedIncrementalContributionCents: modelAIncContribCents,
+    totalCostExcludingDiscountsCents: directCashCampaignOutlayCents,
+    estimatedCampaignProfitCents: modelAProfitCents,
+    estimatedRoiPercent: modelARoiPercent,
+    overstatementGapVsModelBCents: modelAProfitCents - estimatedCampaignProfitCents,
+  };
 
   const estimatedRoiPercent =
     totalCampaignCostCents > 0
@@ -471,51 +534,51 @@ export function evaluateModeledEconomics(
       : null;
 
   const breakEvenIncrementalityPercent =
-    associatedRevenueCents > 0 && breakEvenIncrementalRevenueCents !== null
-      ? round2((breakEvenIncrementalRevenueCents / associatedRevenueCents) * 100)
+    preDiscountRevenueCents > 0 && breakEvenIncrementalRevenueCents !== null
+      ? round2((breakEvenIncrementalRevenueCents / preDiscountRevenueCents) * 100)
       : null;
 
   const breakEvenExceedsAssociatedRevenue =
     breakEvenIncrementalityPercent !== null && breakEvenIncrementalityPercent > 100;
 
-  // Volume-dependent break-even projections (separating fixed costs from per-redemption variable reward cost)
+  // Volume-dependent break-even projections (separating fixed costs from per-redemption variable reward & discount cost)
   let volumeDependentBreakEven: ModeledCampaignEconomics['volumeDependentBreakEven'] = null;
-  if (recorded.completedTransactionCount > 0 && recorded.averageQualifyingTransactionCents !== null) {
-    const exactAvgTxCents = associatedRevenueCents / recorded.completedTransactionCount;
-    const exactVariableRewardPerVisitCents =
-      physicalFulfillmentCostCents / recorded.completedTransactionCount +
+  if (recorded.completedTransactionCount > 0 && recorded.averagePreDiscountSubtotalCents !== null) {
+    const exactAvgGrossTxCents = preDiscountRevenueCents / recorded.completedTransactionCount;
+    const exactVariablePromoPerVisitCents =
+      (physicalFulfillmentCostCents + customerDiscountsCents) / recorded.completedTransactionCount +
       additionalVariablePerVisitCents;
 
     volumeDependentBreakEven = {
       fixedCampaignCostCents,
-      variableCostPerVisitCents: Math.round(exactVariableRewardPerVisitCents),
+      variableCostPerVisitCents: Math.round(exactVariablePromoPerVisitCents),
       at100Pct: computeVolumeDependentBreakEvenProjection({
         fixedCampaignCostCents,
-        averageNetTransactionCents: exactAvgTxCents,
+        averageNetTransactionCents: exactAvgGrossTxCents,
         contributionMarginBps,
         incrementalityBps: 10000,
-        variableCostPerVisitCents: exactVariableRewardPerVisitCents,
+        variableCostPerVisitCents: exactVariablePromoPerVisitCents,
       }),
       at60Pct: computeVolumeDependentBreakEvenProjection({
         fixedCampaignCostCents,
-        averageNetTransactionCents: exactAvgTxCents,
+        averageNetTransactionCents: exactAvgGrossTxCents,
         contributionMarginBps,
         incrementalityBps: 6000,
-        variableCostPerVisitCents: exactVariableRewardPerVisitCents,
+        variableCostPerVisitCents: exactVariablePromoPerVisitCents,
       }),
       at30Pct: computeVolumeDependentBreakEvenProjection({
         fixedCampaignCostCents,
-        averageNetTransactionCents: exactAvgTxCents,
+        averageNetTransactionCents: exactAvgGrossTxCents,
         contributionMarginBps,
         incrementalityBps: 3000,
-        variableCostPerVisitCents: exactVariableRewardPerVisitCents,
+        variableCostPerVisitCents: exactVariablePromoPerVisitCents,
       }),
       atActiveAssumption: computeVolumeDependentBreakEvenProjection({
         fixedCampaignCostCents,
-        averageNetTransactionCents: exactAvgTxCents,
+        averageNetTransactionCents: exactAvgGrossTxCents,
         contributionMarginBps,
         incrementalityBps,
-        variableCostPerVisitCents: exactVariableRewardPerVisitCents,
+        variableCostPerVisitCents: exactVariablePromoPerVisitCents,
       }),
     };
   }
@@ -528,7 +591,7 @@ export function evaluateModeledEconomics(
     volumeDependentBreakEven !== null
   ) {
     const modeledContributionAt100PctCents = Math.round(
-      (associatedRevenueCents * contributionMarginBps) / 10000
+      (preDiscountRevenueCents * contributionMarginBps) / 10000
     );
     const modeledProfitAt100PctCents =
       modeledContributionAt100PctCents - totalCampaignCostCents;
@@ -538,14 +601,14 @@ export function evaluateModeledEconomics(
         : null;
     const additionalQualifyingRevenueNeededAt100PctCents = Math.max(
       0,
-      breakEvenIncrementalRevenueCents - associatedRevenueCents
+      breakEvenIncrementalRevenueCents - preDiscountRevenueCents
     );
     const requiredTotalRevenueAtBaseline60PctCents = Math.round(
       (breakEvenIncrementalRevenueCents * 10000) / 6000
     );
     const additionalRevenueNeededAtBaseline60PctCents = Math.max(
       0,
-      requiredTotalRevenueAtBaseline60PctCents - associatedRevenueCents
+      requiredTotalRevenueAtBaseline60PctCents - preDiscountRevenueCents
     );
     const requiredAvgTransactionAt100PctCents =
       recorded.completedTransactionCount > 0
@@ -553,7 +616,7 @@ export function evaluateModeledEconomics(
         : null;
     const maxSustainableCampaignCostAt100PctCents = modeledContributionAt100PctCents;
     const maxSustainableCampaignCostAtBaseline60PctCents = Math.round(
-      (associatedRevenueCents * 6000 * contributionMarginBps) / (10000 * 10000)
+      (preDiscountRevenueCents * 6000 * contributionMarginBps) / (10000 * 10000)
     );
 
     structuralBreakEvenAnalysis = {
@@ -594,9 +657,9 @@ export function evaluateModeledEconomics(
       : null;
 
   const disclosures: string[] = [
-    'Associated transaction revenue is observed net-paid checkout activity, NOT proven incremental revenue.',
-    `Modeled estimates assume ${round2(incrementalityBps / 100)}% incrementality and ${round2(contributionMarginBps / 100)}% contribution margin before reward costs.`,
-    'Customer bill discounts are already deducted from net-paid revenue and are not counted twice in fulfillment expenses.',
+    'Associated transaction revenue is observed checkout activity, NOT proven incremental revenue.',
+    `Counterfactual Model B assumes ${round2(incrementalityBps / 100)}% incrementality and ${round2(contributionMarginBps / 100)}% pre-promotion margin on full-price sales, then deducts 100% of customer discounts (${formatMoneyCents(discountsOnIncrementalVisitsCents)} on incremental visits + ${formatMoneyCents(displacedFullPriceDiscountsCents)} displaced full-price revenue) once alongside physical fulfillment costs and campaign fees.`,
+    'Customer bill discounts are deducted exactly once and are never double-counted.',
   ];
   if (usesFulfillmentCostOverride) {
     disclosures.push(
@@ -610,6 +673,7 @@ export function evaluateModeledEconomics(
   }
 
   return {
+    accountingModel: 'model_b_counterfactual_pre_discount_v2',
     scenarioKey,
     scenarioLabel,
     isModeledEstimate: true,
@@ -623,16 +687,21 @@ export function evaluateModeledEconomics(
       physicalFulfillmentCostCents,
       usesFulfillmentCostOverride,
     },
+    preDiscountQualifyingRevenueCents: preDiscountRevenueCents,
     associatedTransactionRevenueCents: associatedRevenueCents,
-    customerBillDiscountsCents: recorded.customerBillDiscountsCents,
+    customerBillDiscountsCents: customerDiscountsCents,
+    discountsOnIncrementalVisitsCents,
+    displacedFullPriceDiscountsCents,
     estimatedIncrementalRevenueCents,
     estimatedIncrementalContributionCents,
     totalCampaignCostCents,
+    directCashCampaignOutlayCents,
     estimatedCampaignProfitCents,
     estimatedRoiPercent,
     breakEvenIncrementalRevenueCents,
     breakEvenIncrementalityPercent,
     breakEvenExceedsAssociatedRevenue,
+    modelAComparison,
     volumeDependentBreakEven,
     structuralBreakEvenAnalysis,
     costPerRedemptionCents,
@@ -697,7 +766,7 @@ export function computeCampaignFinancialSummary(params: {
   const activeModel = evaluateModeledEconomics(recorded, baseAssumptions, activeKey, activeLabel);
 
   return {
-    accountingStandard: 'strict_net_paid_no_double_count',
+    accountingStandard: 'counterfactual_pre_discount_v2',
     recorded,
     activeModel,
     scenarios: {

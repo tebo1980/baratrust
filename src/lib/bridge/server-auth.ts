@@ -6,6 +6,10 @@ import {
 } from '@/lib/bridge/auth';
 import { isBridgeProductionRuntime } from '@/lib/bridge/production-guard';
 import {
+  evaluateBridgeStagingSafety,
+  isBridgeStagingRuntime,
+} from '@/lib/bridge/staging-guard';
+import {
   isLocalPostgresUrl,
   resolveBridgeTransactionAdapter,
   withBridgeTransaction,
@@ -41,6 +45,16 @@ export function isBridgeLocalDbConfigured(
 }
 
 export function getBridgeActiveDbAdapter(): BridgeTransactionAdapter | null {
+  if (isBridgeStagingRuntime()) {
+    const stagingAudit = evaluateBridgeStagingSafety();
+    if (!stagingAudit.safeToServeStaging) {
+      console.error(
+        `[Bridge staging fail-closed] Blocking staging issues: ${stagingAudit.blockingIssues.join(' | ')}`
+      );
+      return null;
+    }
+    return resolveBridgeTransactionAdapter();
+  }
   if (!isBridgeLocalDbConfigured() && !process.env.BRIDGE_PRODUCTION_DB_ENABLED) {
     return null;
   }

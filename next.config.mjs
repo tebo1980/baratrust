@@ -2,7 +2,7 @@
 const nextConfig = {
   poweredByHeader: false,
   experimental: {
-    serverComponentsExternalPackages: ['playwright', 'playwright-core'],
+    serverComponentsExternalPackages: ['playwright', 'playwright-core', '@sparticuz/chromium'],
   },
   images: {
     remotePatterns: [

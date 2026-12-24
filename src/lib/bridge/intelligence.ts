@@ -315,20 +315,32 @@ export function generateDeterministicCampaignAssessment(
   }
 
   // ---------------------------------------------------------------------------
-  // 2. COMMERCIAL ASSUMPTIONS & MODELED ESTIMATES (PLAIN ENGLISH)
+  // 2. COMMERCIAL ASSUMPTIONS & MODELED ESTIMATES (PLAIN ENGLISH — MODEL B)
   // ---------------------------------------------------------------------------
-  const costBreakdownText =
-    active.assumptions.additionalMerchantExpensesCents > 0
-      ? `${formatMoneyCents(active.assumptions.physicalFulfillmentCostCents)} reward fulfillment cost + ${formatMoneyCents(active.assumptions.campaignFeeCents)} BaraTrust campaign fee + ${formatMoneyCents(active.assumptions.additionalMerchantExpensesCents)} additional merchant expenses`
-      : `${formatMoneyCents(active.assumptions.physicalFulfillmentCostCents)} reward fulfillment cost + ${formatMoneyCents(active.assumptions.campaignFeeCents)} BaraTrust campaign fee + $0.00 additional merchant expenses`;
+  const costBreakdownParts: string[] = [];
+  if (rec.customerBillDiscountsCents > 0) {
+    costBreakdownParts.push(
+      `${formatMoneyCents(rec.customerBillDiscountsCents)} customer bill discounts (${formatMoneyCents(active.discountsOnIncrementalVisitsCents)} on incremental visits + ${formatMoneyCents(active.displacedFullPriceDiscountsCents)} displaced full-price revenue on non-incremental visits)`
+    );
+  }
+  costBreakdownParts.push(
+    `${formatMoneyCents(active.assumptions.physicalFulfillmentCostCents)} physical reward fulfillment cost`
+  );
+  costBreakdownParts.push(
+    `${formatMoneyCents(active.assumptions.campaignFeeCents)} BaraTrust campaign fee`
+  );
+  costBreakdownParts.push(
+    `${formatMoneyCents(active.assumptions.additionalMerchantExpensesCents)} additional merchant expenses`
+  );
+  const costBreakdownText = costBreakdownParts.join(' + ');
 
   commercialAssumptionsAndEstimates.push({
     id: 'est_active_model',
     title: sufficientEvidence
       ? `Baseline modeled financial outcome (${active.assumptions.incrementalityPercent}% estimated additional sales)`
       : `Illustrative financial model (${active.assumptions.incrementalityPercent}% assumed additional sales — too early for ROI conclusions)`,
-    detail: `If ${active.assumptions.incrementalityPercent}% of the ${formatMoneyCents(rec.actualNetPaidCents)} in recorded sales were genuinely additional business and your profit margin before reward costs is ${active.assumptions.contributionMarginPercent}%, estimated additional sales would be ${formatMoneyCents(active.estimatedIncrementalRevenueCents)} and estimated gross contribution would be ${formatMoneyCents(active.estimatedIncrementalContributionCents)}. Against ${formatMoneyCents(active.totalCampaignCostCents)} in total campaign expenses (${costBreakdownText}), the modeled result is ${formatMoneyCents(active.estimatedCampaignProfitCents)}${active.estimatedRoiPercent !== null ? ` (${active.estimatedRoiPercent}% modeled return)` : ''}.`,
-    supportingData: `incrementalityPct=${active.assumptions.incrementalityPercent}; marginPct=${active.assumptions.contributionMarginPercent}; totalCostCents=${active.totalCampaignCostCents}; profitCents=${active.estimatedCampaignProfitCents}`,
+    detail: `Using counterfactual pre-discount accounting (Model B), if ${active.assumptions.incrementalityPercent}% of the ${formatMoneyCents(rec.preDiscountSubtotalCents)} in pre-discount qualifying sales were genuinely additional business and your profit margin before rewards is ${active.assumptions.contributionMarginPercent}%, estimated additional pre-discount sales would be ${formatMoneyCents(active.estimatedIncrementalRevenueCents)} and estimated gross contribution would be ${formatMoneyCents(active.estimatedIncrementalContributionCents)}. Deducting ${formatMoneyCents(active.totalCampaignCostCents)} in total promotional and campaign expenses (${costBreakdownText} — each deducted exactly once), the modeled result is ${formatMoneyCents(active.estimatedCampaignProfitCents)}${active.estimatedRoiPercent !== null ? ` (${active.estimatedRoiPercent}% modeled return)` : ''}.`,
+    supportingData: `model=${active.accountingModel}; incrementalityPct=${active.assumptions.incrementalityPercent}; marginPct=${active.assumptions.contributionMarginPercent}; totalCostCents=${active.totalCampaignCostCents}; profitCents=${active.estimatedCampaignProfitCents}; legacyModelAProfitCents=${active.modelAComparison.estimatedCampaignProfitCents}`,
     evidenceStatus: 'modeled_estimate',
   });
 
@@ -339,12 +351,12 @@ export function generateDeterministicCampaignAssessment(
     const volumeProjectionSentence = v60.cannotBreakEvenByVolumeAlone
       ? v60.unprofitableVolumeReason ||
         'Increasing visit volume alone cannot produce break-even because variable reward costs equal or exceed projected contribution per visit.'
-      : `Accounting for both fixed campaign expenses (${formatMoneyCents(structural.fixedCampaignCostCents)}) and variable reward cost per redemption (${formatMoneyCents(structural.variableCostPerVisitCents)}/visit), volume-dependent break-even requires ${v100.requiredTotalVisits ?? 'unreachable'} visits at 100% additional sales, ${v60.requiredTotalVisits ?? 'unreachable'} visits at 60%, or ${v30.requiredTotalVisits !== null ? `${v30.requiredTotalVisits} visits` : 'cannot break even by volume alone'} at 30%.`;
+      : `Accounting for both fixed campaign expenses (${formatMoneyCents(structural.fixedCampaignCostCents)}) and variable promotional cost per redemption (${formatMoneyCents(structural.variableCostPerVisitCents)}/visit), volume-dependent break-even requires ${v100.requiredTotalVisits ?? 'unreachable'} visits at 100% additional sales, ${v60.requiredTotalVisits ?? 'unreachable'} visits at 60%, or ${v30.requiredTotalVisits !== null ? `${v30.requiredTotalVisits} visits` : 'cannot break even by volume alone'} at 30%.`;
 
     commercialAssumptionsAndEstimates.push({
       id: 'est_structural_break_even',
       title: 'Why current sales volume cannot break even under current costs',
-      detail: `Holding recorded reward expenses constant, fixed-volume break-even requires ${formatMoneyCents(active.breakEvenIncrementalRevenueCents)} in genuinely additional sales (${active.breakEvenIncrementalityPercent}% of recorded sales), which exceeds 100% of recorded volume. Even if every dollar of the ${formatMoneyCents(rec.actualNetPaidCents)} in recorded sales were brand-new business (100% additional), ${formatMoneyCents(rec.actualNetPaidCents)} × ${active.assumptions.contributionMarginPercent}% margin equals ${formatMoneyCents(structural.modeledContributionAt100PctCents)} in contribution minus ${formatMoneyCents(active.totalCampaignCostCents)} in total campaign expenses — still a ${formatMoneyCents(Math.abs(structural.modeledProfitAt100PctCents))} modeled loss. ${volumeProjectionSentence} Alternatively, keeping total campaign costs at or below ${formatMoneyCents(structural.maxSustainableCampaignCostAt100PctCents)} (at 100%) or ${formatMoneyCents(structural.maxSustainableCampaignCostAtBaseline60PctCents)} (at 60%) would be required at current volume.`,
+      detail: `Holding recorded promotional costs constant, fixed-volume break-even requires ${formatMoneyCents(active.breakEvenIncrementalRevenueCents)} in genuinely additional pre-discount sales (${active.breakEvenIncrementalityPercent}% of recorded volume), which exceeds 100% of recorded sales. Even if every dollar of the ${formatMoneyCents(rec.preDiscountSubtotalCents)} in pre-discount qualifying sales were brand-new business (100% additional), ${formatMoneyCents(rec.preDiscountSubtotalCents)} × ${active.assumptions.contributionMarginPercent}% margin equals ${formatMoneyCents(structural.modeledContributionAt100PctCents)} in contribution minus ${formatMoneyCents(active.totalCampaignCostCents)} in total promotional and campaign expenses — still a ${formatMoneyCents(Math.abs(structural.modeledProfitAt100PctCents))} modeled loss. ${volumeProjectionSentence} Alternatively, keeping total promotional and campaign costs at or below ${formatMoneyCents(structural.maxSustainableCampaignCostAt100PctCents)} (at 100%) or ${formatMoneyCents(structural.maxSustainableCampaignCostAtBaseline60PctCents)} (at 60%) would be required at current volume.`,
       supportingData: `breakEvenPct=${active.breakEvenIncrementalityPercent}; profitAt100PctCents=${structural.modeledProfitAt100PctCents}; fixedCostCents=${structural.fixedCampaignCostCents}; varCostPerVisitCents=${structural.variableCostPerVisitCents}; reqVisits100=${v100.requiredTotalVisits}; reqVisits60=${v60.requiredTotalVisits}; reqVisits30=${v30.requiredTotalVisits}`,
       evidenceStatus: 'modeled_estimate',
     });
@@ -352,7 +364,7 @@ export function generateDeterministicCampaignAssessment(
     commercialAssumptionsAndEstimates.push({
       id: 'est_scenario_sensitivity',
       title: 'How estimated profit changes across three scenarios (30% / 60% / 80% additional sales)',
-      detail: `Conservative (30% additional): ${formatMoneyCents(scenA.estimatedCampaignProfitCents)} | Baseline (60% additional): ${formatMoneyCents(scenB.estimatedCampaignProfitCents)} | Strong Lift (80% additional): ${formatMoneyCents(scenC.estimatedCampaignProfitCents)}. ${active.breakEvenIncrementalityPercent !== null ? `Breaking even requires approximately ${active.breakEvenIncrementalityPercent}% of recorded redemption sales (${formatMoneyCents(active.breakEvenIncrementalRevenueCents)}) to be genuinely additional business.` : 'Break-even share cannot be computed until completed purchases and a positive profit margin are entered.'}`,
+      detail: `Conservative (30% additional): ${formatMoneyCents(scenA.estimatedCampaignProfitCents)} | Baseline (60% additional): ${formatMoneyCents(scenB.estimatedCampaignProfitCents)} | Strong Lift (80% additional): ${formatMoneyCents(scenC.estimatedCampaignProfitCents)}. ${active.breakEvenIncrementalityPercent !== null ? `Breaking even requires approximately ${active.breakEvenIncrementalityPercent}% of pre-discount qualifying sales (${formatMoneyCents(active.breakEvenIncrementalRevenueCents)}) to be genuinely additional business.` : 'Break-even share cannot be computed until completed purchases and a positive profit margin are entered.'}`,
       supportingData: `scenACents=${scenA.estimatedCampaignProfitCents}; scenBCents=${scenB.estimatedCampaignProfitCents}; scenCCents=${scenC.estimatedCampaignProfitCents}; breakEvenPct=${active.breakEvenIncrementalityPercent ?? 'N/A'}`,
       evidenceStatus: 'modeled_estimate',
     });

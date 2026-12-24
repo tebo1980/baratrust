@@ -1,5 +1,9 @@
 import { Pool as NeonPool, type PoolClient as NeonPoolClient } from '@neondatabase/serverless';
 import { Pool as PgPool, type PoolClient as PgPoolClient } from 'pg';
+import {
+  isBridgeStagingRuntime,
+  resolveBridgeStagingDatabaseUrl,
+} from '@/lib/bridge/staging-guard';
 
 /**
  * Minimal SQL query runner contract shared across:
@@ -178,6 +182,18 @@ export function createNeonBridgeTransactionAdapter(
  * takes priority so accidental fallback to a production Neon URL never occurs.
  */
 export function resolveBridgeTransactionAdapter(): BridgeTransactionAdapter {
+  // Staging mode: strictly isolated — NEVER falls back to production DATABASE_URL or POSTGRES_*
+  if (isBridgeStagingRuntime()) {
+    const stagingDb = resolveBridgeStagingDatabaseUrl();
+    if (!stagingDb.ok) {
+      throw new Error(stagingDb.reason);
+    }
+    if (isLocalPostgresUrl(stagingDb.url)) {
+      return createPgBridgeTransactionAdapter(stagingDb.url);
+    }
+    return createNeonBridgeTransactionAdapter(stagingDb.url);
+  }
+
   const localUrl = process.env.BRIDGE_LOCAL_DATABASE_URL?.trim();
   if (localUrl) {
     if (!isLocalPostgresUrl(localUrl)) {
@@ -187,6 +203,7 @@ export function resolveBridgeTransactionAdapter(): BridgeTransactionAdapter {
   }
 
   const dbUrl =
+    process.env.BRIDGE_DATABASE_URL ||
     process.env.DATABASE_URL ||
     process.env.POSTGRES_DATABASE_URL_UNPOOLED ||
     process.env.POSTGRES_DATABASE_URL;

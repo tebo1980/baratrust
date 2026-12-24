@@ -145,13 +145,21 @@ test('Phase 3D Financial Engine — Strict Net-Paid Accounting, Zero Discount Do
   assert.equal(baseSummary.recorded.recordedPhysicalFulfillmentCostCents, 5975); // $59.75 (NOT $59.75 + $35.00!)
   assert.equal(baseSummary.recorded.confirmedSubsequentVisitCount, 4);
 
-  // Verify total modeled cost = $59.75 + $499.00 = $558.75 (bill discount NEVER added again!)
-  assert.equal(baseSummary.scenarios.scenarioB.totalCampaignCostCents, 55875);
-  assert.equal(baseSummary.scenarios.scenarioB.estimatedIncrementalRevenueCents, 103500); // 60% of $1,725
-  assert.equal(baseSummary.scenarios.scenarioB.estimatedIncrementalContributionCents, 67275); // 65% of $1,035
-  assert.equal(baseSummary.scenarios.scenarioB.estimatedCampaignProfitCents, 11400); // +$114.00
-  assert.equal(baseSummary.scenarios.scenarioA.estimatedCampaignProfitCents, -22237); // 30% -> -$222.37
-  assert.equal(baseSummary.scenarios.scenarioC.estimatedCampaignProfitCents, 33825); // 80% -> +$338.25
+  // Verify Model B Counterfactual Pre-Discount Accounting (default — prevents overstating profit on discounts!)
+  // Total promo + campaign cost = $35.00 bill discounts + $59.75 physical COGS + $499.00 fee = $593.75 (each deducted ONCE!)
+  assert.equal(baseSummary.scenarios.scenarioB.accountingModel, 'model_b_counterfactual_pre_discount_v2');
+  assert.equal(baseSummary.scenarios.scenarioB.totalCampaignCostCents, 59375);
+  assert.equal(baseSummary.scenarios.scenarioB.estimatedIncrementalRevenueCents, 105600); // 60% of $1,760 pre-discount
+  assert.equal(baseSummary.scenarios.scenarioB.estimatedIncrementalContributionCents, 68640); // 65% of $1,056
+  assert.equal(baseSummary.scenarios.scenarioB.discountsOnIncrementalVisitsCents, 2100); // 60% of $35
+  assert.equal(baseSummary.scenarios.scenarioB.displacedFullPriceDiscountsCents, 1400); // 40% of $35
+  assert.equal(baseSummary.scenarios.scenarioB.estimatedCampaignProfitCents, 9265); // +$92.65
+  assert.equal(baseSummary.scenarios.scenarioA.estimatedCampaignProfitCents, -25055); // 30% -> -$250.55
+  assert.equal(baseSummary.scenarios.scenarioC.estimatedCampaignProfitCents, 32145); // 80% -> +$321.45
+  // Transparent legacy Model A comparison preserved cleanly alongside Model B!
+  assert.equal(baseSummary.scenarios.scenarioB.modelAComparison.totalCostExcludingDiscountsCents, 55875);
+  assert.equal(baseSummary.scenarios.scenarioB.modelAComparison.estimatedCampaignProfitCents, 11400); // +$114.00
+  assert.equal(baseSummary.scenarios.scenarioB.modelAComparison.overstatementGapVsModelBCents, 2135); // +$21.35 gap
 
   // Changing modeling assumptions NEVER rewrites historical recorded totals
   const customSummary = computeCampaignFinancialSummary({
@@ -168,7 +176,7 @@ test('Phase 3D Financial Engine — Strict Net-Paid Accounting, Zero Discount Do
   assert.equal(customSummary.recorded.actualNetPaidCents, 172500);
   assert.equal(customSummary.recorded.recordedPhysicalFulfillmentCostCents, 5975);
   assert.equal(customSummary.activeModel.assumptions.usesFulfillmentCostOverride, true);
-  assert.equal(customSummary.activeModel.totalCampaignCostCents, 79900);
+  assert.equal(customSummary.activeModel.totalCampaignCostCents, 83400); // $35 discounts + $100 override COGS + $499 fee + $200 extra
 
   // Zero-denominator safety (0 transactions, 0 costs, 0% margin)
   const zeroSummary = computeCampaignFinancialSummary({

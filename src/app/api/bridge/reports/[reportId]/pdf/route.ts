@@ -15,6 +15,8 @@ import {
 } from '@/lib/bridge/report-pdf';
 
 export const dynamic = 'force-dynamic';
+export const runtime = 'nodejs';
+export const maxDuration = 60;
 
 /**
  * GET /api/bridge/reports/[reportId]/pdf?format=pdf|html

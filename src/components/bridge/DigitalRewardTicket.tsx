@@ -316,17 +316,20 @@ export default function DigitalRewardTicket({
         </span>
       </div>
 
-      {/* Persistence / Cooldown Banner (friendly, non-obstructive) */}
+      {/* Persistence / Cooldown Banner (friendly, non-obstructive, live ticking) */}
       {(persistenceNotice || remainingCooldownSec > 0) && (
         <div
           data-testid="bridge-cooldown-banner"
           className="border-b border-slate-200 bg-slate-50 px-5 py-2.5 text-xs text-slate-700"
         >
           {persistenceNotice && <p className="font-semibold text-slate-900">{persistenceNotice}</p>}
-          {remainingCooldownSec > 0 && remainingCooldownSec <= 3600 && (
+          {remainingCooldownSec > 0 && (
             <p className="mt-0.5 text-slate-600">
-              Next opportunity available in{' '}
-              <span className="font-mono font-bold text-slate-900">
+              You can claim another reward in{' '}
+              <span
+                data-testid="bridge-cooldown-countdown"
+                className="font-mono font-bold text-slate-900"
+              >
                 {formatCountdownMmSs(remainingCooldownSec)}
               </span>
               .

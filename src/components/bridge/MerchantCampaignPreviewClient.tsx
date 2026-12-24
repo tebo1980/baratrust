@@ -101,10 +101,12 @@ export default function MerchantCampaignPreviewClient({
           setPhase('revealed');
           if (data.activeReward.effectiveStatus === 'redeemed') {
             setPersistenceNotice('Your reward has already been redeemed.');
+          } else if (data.activeReward.effectiveStatus === 'expired') {
+            setPersistenceNotice('This reward has expired.');
+          } else if (data.activeReward.effectiveStatus === 'cancelled') {
+            setPersistenceNotice('This reward has been cancelled.');
           } else if (data.activeReward.effectiveStatus === 'available') {
-            setPersistenceNotice(
-              data.cooldown?.friendlyMessage || 'Your reward is still here!'
-            );
+            setPersistenceNotice('Your reward is still here!');
           } else if (data.cooldown?.friendlyMessage) {
             setPersistenceNotice(data.cooldown.friendlyMessage);
           }

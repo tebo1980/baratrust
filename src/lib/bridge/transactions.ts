@@ -309,7 +309,7 @@ export interface AtomicReversalInput {
   reversalType: 'void_recoverable' | 'refund_cogs_incurred';
   reason: string;
   actorUserId: string;
-  actorRole?: 'baratrust_admin' | 'merchant_owner' | 'merchant_employee';
+  actorRole?: 'baratrust_admin' | 'merchant_owner' | 'merchant_manager' | 'merchant_employee';
   idempotencyKey: string;
 }
 

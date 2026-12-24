@@ -127,7 +127,7 @@ async function loadBridgeUserAndMembershipsByClerkId(
       merchant_id: string;
       location_id: string | null;
       user_id: string;
-      role: 'merchant_owner' | 'merchant_employee';
+      role: 'merchant_owner' | 'merchant_manager' | 'merchant_employee';
       is_active: boolean;
       revoked_at: Date | string | null;
       merchant_name: string;

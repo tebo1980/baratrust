@@ -15,13 +15,19 @@ import {
  *   records (`bridge_staff_memberships`) checked on EVERY protected server call.
  */
 
-export type BridgeRole = 'baratrust_admin' | 'merchant_owner' | 'merchant_employee';
+export type BridgeRole =
+  | 'baratrust_admin'
+  | 'merchant_owner'
+  | 'merchant_manager'
+  | 'merchant_employee';
 
 export type BridgePermission =
   | 'merchant:manage_all'
   | 'campaign:configure'
   | 'campaign:pause_own'
   | 'campaign:view_own'
+  | 'staff:manage_own'
+  | 'operator:view_internal_economics'
   | 'report:view_financials'
   | 'report:approve_human_review'
   | 'redemption:verify_and_redeem'
@@ -33,7 +39,7 @@ export interface BridgeStaffMembershipRecord {
   merchantId: string;
   locationId: string | null; // null = merchant-wide access (typical for owner); non-null = location-scoped
   userId: string;
-  role: 'merchant_owner' | 'merchant_employee';
+  role: 'merchant_owner' | 'merchant_manager' | 'merchant_employee';
   isActive: boolean;
   revokedAt: string | Date | null;
 }
@@ -78,6 +84,8 @@ const ROLE_PERMISSIONS: Readonly<Record<BridgeRole, ReadonlySet<BridgePermission
     'campaign:configure',
     'campaign:pause_own',
     'campaign:view_own',
+    'staff:manage_own',
+    'operator:view_internal_economics',
     'report:view_financials',
     'report:approve_human_review',
     'redemption:verify_and_redeem',
@@ -85,6 +93,15 @@ const ROLE_PERMISSIONS: Readonly<Record<BridgeRole, ReadonlySet<BridgePermission
     'transaction:reverse',
   ]),
   merchant_owner: new Set<BridgePermission>([
+    'campaign:pause_own',
+    'campaign:view_own',
+    'staff:manage_own',
+    'report:view_financials',
+    'redemption:verify_and_redeem',
+    'transaction:record',
+    'transaction:reverse',
+  ]),
+  merchant_manager: new Set<BridgePermission>([
     'campaign:pause_own',
     'campaign:view_own',
     'report:view_financials',

@@ -1,0 +1,170 @@
+import type { Metadata } from 'next';
+import { cookies } from 'next/headers';
+import Link from 'next/link';
+import MerchantDashboardClient from '@/components/bridge/MerchantDashboardClient';
+import { authorizeBridgeOperation } from '@/lib/bridge/auth';
+import {
+  BRIDGE_LOCAL_STAFF_ACTOR_COOKIE,
+  getBridgeActiveDbAdapter,
+  isBridgeLocalTestAuthEnabled,
+  resolveServerBridgeStaffSession,
+} from '@/lib/bridge/server-auth';
+import { LOCAL_TEST_STAFF_ACTORS } from '@/lib/bridge/local-seed';
+
+export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = {
+  title: 'BaraTrust Bridge — Merchant Performance Dashboard',
+  robots: 'noindex, nofollow',
+};
+
+export default async function MerchantDashboardPage({
+  searchParams,
+}: {
+  searchParams?: { merchantId?: string; campaignId?: string };
+}) {
+  const localTestAuthEnabled = isBridgeLocalTestAuthEnabled();
+  const adapter = getBridgeActiveDbAdapter();
+  const staffSession = adapter ? await resolveServerBridgeStaffSession(adapter) : null;
+  const cookieStore = cookies();
+  const currentLocalActorKey = localTestAuthEnabled
+    ? cookieStore.get(BRIDGE_LOCAL_STAFF_ACTOR_COOKIE)?.value ?? null
+    : null;
+
+  const targetMerchantId =
+    (staffSession?.principal.isBaratrustAdmin && searchParams?.merchantId) ||
+    staffSession?.activeMerchantId ||
+    undefined;
+
+  const authz = authorizeBridgeOperation({
+    principal: staffSession?.principal,
+    permission: 'report:view_financials',
+    targetMerchantId,
+    targetLocationId: staffSession?.activeLocationId ?? undefined,
+  });
+
+  if (!staffSession) {
+    return (
+      <div className="min-h-screen bg-[#F5F2EB] text-[#10251C] flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-2xl border border-[#D4DDD7] bg-white p-7 shadow-sm space-y-4">
+          <p className="text-xs font-bold uppercase tracking-wider text-[#1F7F60]">
+            BaraTrust Bridge · Protected Merchant Area
+          </p>
+          <h1 className="text-2xl font-bold" style={{ color: '#10251C' }}>Sign in to view your campaign dashboard</h1>
+          <p className="text-sm text-slate-600">
+            Financial performance, inventory exposure, and human-reviewed reports require an authorized Merchant Owner, Merchant Manager, or BaraTrust Operator account.
+          </p>
+          {localTestAuthEnabled && (
+            <LocalActorQuickPicker
+              actors={LOCAL_TEST_STAFF_ACTORS.filter((a) => a.isActive).map((a) => ({
+                actorKey: a.actorKey,
+                label: a.displayName,
+              }))}
+            />
+          )}
+          <div className="flex flex-wrap gap-3 pt-2">
+            <Link
+              href="/sign-in"
+              className="inline-flex min-h-[42px] items-center justify-center rounded-xl bg-[#143B2E] px-4 py-2 text-sm font-bold text-white"
+            >
+              Sign In
+            </Link>
+            <Link
+              href="/merchant/redeem"
+              className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-800"
+            >
+              Go to Counter Redemption
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authz.allowed) {
+    return (
+      <div className="min-h-screen bg-[#F5F2EB] text-[#10251C] flex items-center justify-center p-6">
+        <div
+          data-testid="merchant-dashboard-access-denied"
+          className="max-w-md w-full rounded-2xl border border-red-300 bg-white p-7 shadow-sm space-y-4"
+        >
+          <p className="text-xs font-bold uppercase tracking-wider text-red-700">
+            Access Restricted (403)
+          </p>
+          <h1 className="text-2xl font-bold" style={{ color: '#10251C' }}>Financial dashboard not available for this role</h1>
+          <p className="text-sm text-slate-600">
+            Signed in as <strong>{staffSession.principal.displayName}</strong>. Counter staff accounts are scoped strictly to reward validation and checkout redemption — financial reporting and campaign administration are restricted to Merchant Owners, Managers, and BaraTrust Operators.
+          </p>
+          <div className="flex flex-wrap gap-3 pt-2">
+            <Link
+              href="/merchant/redeem"
+              className="inline-flex min-h-[42px] items-center justify-center rounded-xl bg-[#143B2E] px-4 py-2 text-sm font-bold text-white"
+            >
+              Return to Counter Redemption
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const merchantOptions: Array<{ id: string; name: string }> = [];
+  if (adapter && staffSession.principal.isBaratrustAdmin) {
+    const { withBridgeTransaction } = await import('@/db/bridge-pool');
+    const rows = await withBridgeTransaction(adapter, async (tx) => {
+      const r = await tx.query<{ id: string; business_name: string }>(
+        `SELECT id, business_name FROM bridge_merchants ORDER BY created_at ASC`
+      );
+      return r.rows;
+    });
+    for (const r of rows) {
+      merchantOptions.push({ id: r.id, name: r.business_name });
+    }
+  }
+
+  const resolvedMerchantId =
+    targetMerchantId || merchantOptions[0]?.id || '';
+
+  return (
+    <MerchantDashboardClient
+      initialMerchantId={resolvedMerchantId}
+      initialCampaignId={searchParams?.campaignId ?? ''}
+      viewer={{
+        displayName: staffSession.principal.displayName,
+        email: staffSession.principal.email,
+        effectiveRole: authz.effectiveRole,
+        isBaratrustAdmin: staffSession.principal.isBaratrustAdmin,
+      }}
+      merchantOptions={merchantOptions}
+      localTestAuthEnabled={localTestAuthEnabled}
+      currentLocalActorKey={currentLocalActorKey}
+      localActorOptions={
+        localTestAuthEnabled
+          ? LOCAL_TEST_STAFF_ACTORS.filter((a) => a.isActive).map((a) => ({
+              actorKey: a.actorKey,
+              label: a.displayName,
+            }))
+          : []
+      }
+    />
+  );
+}
+
+function LocalActorQuickPicker({
+  actors,
+}: {
+  actors: Array<{ actorKey: string; label: string }>;
+}) {
+  return (
+    <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+      <p className="font-bold">Local Synthetic Test Mode Active</p>
+      <p className="mt-1">
+        Set cookie <code>bt_local_staff_actor</code> or sign in via the local selector on{' '}
+        <Link href="/merchant/redeem" className="underline font-semibold">
+          /merchant/redeem
+        </Link>{' '}
+        ({actors.length} seeded test actors).
+      </p>
+    </div>
+  );
+}

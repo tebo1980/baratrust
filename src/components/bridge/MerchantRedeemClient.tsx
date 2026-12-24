@@ -39,6 +39,7 @@ interface LocalSandboxActorOption {
 
 interface Props {
   staff: StaffProfile | null;
+  targetMerchantId?: string | null;
   localTestAuthEnabled: boolean;
   localActorOptions?: readonly LocalSandboxActorOption[];
   currentLocalActorKey?: string | null;
@@ -72,6 +73,7 @@ const SANDBOX_CLOCK_PRESETS = [
 
 export default function MerchantRedeemClient({
   staff,
+  targetMerchantId = null,
   localTestAuthEnabled,
   localActorOptions = [],
   currentLocalActorKey = null,
@@ -145,7 +147,10 @@ export default function MerchantRedeemClient({
       const res = await fetch('/api/bridge/merchant/lookup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ input: trimmed }),
+        body: JSON.stringify({
+          input: trimmed,
+          ...(targetMerchantId ? { merchantId: targetMerchantId } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -170,7 +175,7 @@ export default function MerchantRedeemClient({
     } finally {
       setLookingUp(false);
     }
-  }, []);
+  }, [targetMerchantId]);
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -206,6 +211,7 @@ export default function MerchantRedeemClient({
           issuedRewardId: lookupResult.reward.issuedRewardId,
           campaignId: lookupResult.reward.campaignId,
           locationId: lookupResult.reward.locationId,
+          ...(targetMerchantId ? { merchantId: targetMerchantId } : {}),
           subtotalCents,
           idempotencyKey,
           partySize,

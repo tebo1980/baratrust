@@ -39,7 +39,10 @@ export const bridgeMerchants = pgTable(
     primaryColor: text('primary_color').notNull().default('#143B2E'),
     accentColor: text('accent_color').notNull().default('#D97706'),
     surfaceColor: text('surface_color').notNull().default('#FAF7F0'),
-    status: text('status').notNull().default('active'), // 'active' | 'suspended' | 'offboarded'
+    industryLabel: text('industry_label').notNull().default(''),
+    status: text('status').notNull().default('active'), // 'active' | 'suspended' | 'offboarded' | 'archived'
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    internalNotes: text('internal_notes').notNull().default(''),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -103,7 +106,7 @@ export const bridgeStaffMemberships = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => bridgeUsers.id, { onDelete: 'restrict' }),
-    role: text('role').notNull(), // 'merchant_owner' | 'merchant_employee'
+    role: text('role').notNull(), // 'merchant_owner' | 'merchant_manager' | 'merchant_employee'
     isActive: boolean('is_active').notNull().default(true),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -143,6 +146,24 @@ export const bridgeCampaigns = pgTable(
     pausedAt: timestamp('paused_at', { withTimezone: true }),
     maxPromotionalExposureCents: integer('max_promotional_exposure_cents').notNull().default(0),
     committedExposureCents: integer('committed_exposure_cents').notNull().default(0),
+    description: text('description').notNull().default(''),
+    businessObjective: text('business_objective').notNull().default('increase_slow_period_traffic'),
+    loyaltyMode: text('loyalty_mode').notNull().default('none'),
+    campaignIssuanceCap: integer('campaign_issuance_cap'),
+    budgetWarningThresholdBps: integer('budget_warning_threshold_bps').notNull().default(8000),
+    existingRewardPolicyOnStop: text('existing_reward_policy_on_stop').notNull().default('honor_issued_valid'),
+    approvedByUserId: uuid('approved_by_user_id').references(() => bridgeUsers.id, { onDelete: 'restrict' }),
+    approvedAt: timestamp('approved_at', { withTimezone: true }),
+    emergencyStoppedAt: timestamp('emergency_stopped_at', { withTimezone: true }),
+    emergencyStopReason: text('emergency_stop_reason'),
+    internalNotes: text('internal_notes').notNull().default(''),
+    packageTier: text('package_tier').notNull().default('intro_499'),
+    plannedDurationDays: integer('planned_duration_days').notNull().default(28),
+    revisionRoundsIncluded: integer('revision_rounds_included').notNull().default(1),
+    targetDeliveryHoursTenths: integer('target_delivery_hours_tenths').notNull().default(60),
+    additionalMerchantExpensesCents: integer('additional_merchant_expenses_cents').notNull().default(0),
+    campaignViewsCount: integer('campaign_views_count').notNull().default(0),
+    pulseContextJson: jsonb('pulse_context_json').$type<Record<string, unknown>>().notNull().default({}),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -186,6 +207,8 @@ export const bridgeCampaignConfigs = pgTable(
     participationPolicy: text('participation_policy').notNull().default('rolling_24h'),
     cooldownSeconds: integer('cooldown_seconds').notNull().default(86400),
     allowMultipleOutstanding: boolean('allow_multiple_outstanding').notNull().default(false),
+    rewardExpiryDays: integer('reward_expiry_days').notNull().default(7),
+    termsSummary: text('terms_summary').notNull().default(''),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -385,6 +408,10 @@ export const bridgeTransactions = pgTable(
     customerType: text('customer_type').notNull().default('unknown'), // 'new' | 'returning' | 'unknown'
     posReference: text('pos_reference'),
     status: text('status').notNull().default('completed'), // 'completed' | 'voided' | 'refunded'
+    linkedPriorVisitTxId: uuid('linked_prior_visit_tx_id'),
+    needsReview: boolean('needs_review').notNull().default(false),
+    reviewNote: text('review_note'),
+    isHistoricalBaseline: boolean('is_historical_baseline').notNull().default(false),
     transactionAt: timestamp('transaction_at', { withTimezone: true }).defaultNow().notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -466,6 +493,137 @@ export const bridgeAuditEvents = pgTable(
     merchantCreatedIdx: index('bridge_audit_events_merchant_created_idx').on(
       table.merchantId,
       table.createdAt
+    ),
+  })
+);
+
+export const bridgeLoyaltyEvents = pgTable(
+  'bridge_loyalty_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    merchantId: uuid('merchant_id')
+      .notNull()
+      .references(() => bridgeMerchants.id, { onDelete: 'restrict' }),
+    campaignId: uuid('campaign_id').notNull(),
+    sessionId: uuid('session_id').notNull(),
+    issuedRewardId: uuid('issued_reward_id'),
+    loyaltyMode: text('loyalty_mode').notNull(), // 'existing_program' | 'baratrust_assisted' | 'none'
+    eventStatus: text('event_status').notNull(), // 'invited' | 'accepted' | 'declined' | 'existing_member'
+    isFirstTimeVisitor: boolean('is_first_time_visitor').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    campaignTenantFk: foreignKey({
+      name: 'bridge_loyalty_events_campaign_tenant_fk',
+      columns: [table.campaignId, table.merchantId],
+      foreignColumns: [bridgeCampaigns.id, bridgeCampaigns.merchantId],
+    }),
+    sessionTenantFk: foreignKey({
+      name: 'bridge_loyalty_events_session_tenant_fk',
+      columns: [table.sessionId, table.merchantId],
+      foreignColumns: [bridgeParticipationSessions.id, bridgeParticipationSessions.merchantId],
+    }),
+    rewardTenantFk: foreignKey({
+      name: 'bridge_loyalty_events_reward_tenant_fk',
+      columns: [table.issuedRewardId, table.merchantId],
+      foreignColumns: [bridgeIssuedRewards.id, bridgeIssuedRewards.merchantId],
+    }),
+    campaignIdx: index('bridge_loyalty_events_campaign_idx').on(
+      table.campaignId,
+      table.eventStatus
+    ),
+  })
+);
+
+export const bridgeCampaignReports = pgTable(
+  'bridge_campaign_reports',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    merchantId: uuid('merchant_id')
+      .notNull()
+      .references(() => bridgeMerchants.id, { onDelete: 'restrict' }),
+    campaignId: uuid('campaign_id').notNull(),
+    versionNumber: integer('version_number').notNull(),
+    status: text('status').notNull().default('draft'), // 'draft' | 'approved' | 'superseded'
+    reportingPeriodStart: timestamp('reporting_period_start', { withTimezone: true }).notNull(),
+    reportingPeriodEnd: timestamp('reporting_period_end', { withTimezone: true }).notNull(),
+    assumptionsJson: jsonb('assumptions_json').$type<Record<string, unknown>>().notNull().default({}),
+    frozenSnapshotJson: jsonb('frozen_snapshot_json').$type<Record<string, unknown>>().notNull().default({}),
+    biAssessmentJson: jsonb('bi_assessment_json').$type<Record<string, unknown>>().notNull().default({}),
+    operatorCommentaryJson: jsonb('operator_commentary_json').$type<Record<string, unknown>>().notNull().default({}),
+    isFictionalTestData: boolean('is_fictional_test_data').notNull().default(true),
+    createdByUserId: uuid('created_by_user_id')
+      .notNull()
+      .references(() => bridgeUsers.id, { onDelete: 'restrict' }),
+    approvedByUserId: uuid('approved_by_user_id').references(() => bridgeUsers.id, { onDelete: 'restrict' }),
+    approvedAt: timestamp('approved_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    campaignVersionUnique: unique('bridge_campaign_reports_campaign_version_unique').on(
+      table.campaignId,
+      table.versionNumber
+    ),
+    campaignTenantFk: foreignKey({
+      name: 'bridge_campaign_reports_campaign_tenant_fk',
+      columns: [table.campaignId, table.merchantId],
+      foreignColumns: [bridgeCampaigns.id, bridgeCampaigns.merchantId],
+    }),
+  })
+);
+
+export const bridgeOperatorEconomics = pgTable(
+  'bridge_operator_economics',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    merchantId: uuid('merchant_id')
+      .notNull()
+      .references(() => bridgeMerchants.id, { onDelete: 'restrict' }),
+    campaignId: uuid('campaign_id').notNull(),
+    campaignRevenueCents: integer('campaign_revenue_cents').notNull().default(49900),
+    paymentProcessingBps: integer('payment_processing_bps').notNull().default(290),
+    paymentProcessingFixedCents: integer('payment_processing_fixed_cents').notNull().default(30),
+    allocatedInfraCents: integer('allocated_infra_cents').notNull().default(1500),
+    targetHourlyRateCents: integer('target_hourly_rate_cents').notNull().default(7500),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    campaignUnique: unique('bridge_operator_economics_campaign_unique').on(table.campaignId),
+    campaignTenantFk: foreignKey({
+      name: 'bridge_operator_economics_campaign_tenant_fk',
+      columns: [table.campaignId, table.merchantId],
+      foreignColumns: [bridgeCampaigns.id, bridgeCampaigns.merchantId],
+    }),
+  })
+);
+
+export const bridgeOperatorDeliveryLogs = pgTable(
+  'bridge_operator_delivery_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    merchantId: uuid('merchant_id')
+      .notNull()
+      .references(() => bridgeMerchants.id, { onDelete: 'restrict' }),
+    campaignId: uuid('campaign_id').notNull(),
+    actorUserId: uuid('actor_user_id')
+      .notNull()
+      .references(() => bridgeUsers.id, { onDelete: 'restrict' }),
+    activityCategory: text('activity_category').notNull(),
+    minutesSpent: integer('minutes_spent').notNull(),
+    note: text('note').notNull().default(''),
+    loggedAt: timestamp('logged_at', { withTimezone: true }).defaultNow().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    campaignTenantFk: foreignKey({
+      name: 'bridge_operator_delivery_logs_campaign_tenant_fk',
+      columns: [table.campaignId, table.merchantId],
+      foreignColumns: [bridgeCampaigns.id, bridgeCampaigns.merchantId],
+    }),
+    campaignIdx: index('bridge_operator_delivery_logs_campaign_idx').on(
+      table.campaignId,
+      table.loggedAt
     ),
   })
 );

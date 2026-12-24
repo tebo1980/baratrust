@@ -273,8 +273,13 @@ test('Phase 3C Local PostgreSQL — End-to-End Issuance, Non-Consuming Lookup, R
       path.resolve(process.cwd(), 'drizzle', '0005_bridge_phase3c_issuance_redemption.sql'),
       'utf8'
     );
+    const up0006 = fs.readFileSync(
+      path.resolve(process.cwd(), 'drizzle', '0006_bridge_phase3d_operations_bi.sql'),
+      'utf8'
+    );
     await db.exec(up0004);
     await db.exec(up0005);
+    await db.exec(up0006);
 
     const adapter = createPgliteAdapter(db);
     const seedRes = await seedLocalSyntheticBridgeData(adapter);

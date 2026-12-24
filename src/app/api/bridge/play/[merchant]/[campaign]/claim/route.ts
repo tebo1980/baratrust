@@ -10,6 +10,7 @@ import {
 import { generateLocalQrDataUrl } from '@/lib/bridge/qr';
 import {
   getBridgeActiveDbAdapter,
+  isBridgeCustomerCampaignAccessEnabled,
   resolveBridgeServerClock,
 } from '@/lib/bridge/server-auth';
 import { issueServerReward } from '@/lib/bridge/transactions';
@@ -32,7 +33,7 @@ export async function POST(
   req: Request,
   context: { params: { merchant: string; campaign: string } }
 ) {
-  if (!isBridgeSyntheticPreviewsEnabled() && !process.env.BRIDGE_PRODUCTION_DB_ENABLED) {
+  if (!isBridgeCustomerCampaignAccessEnabled()) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
 

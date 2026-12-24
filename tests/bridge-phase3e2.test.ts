@@ -10,7 +10,11 @@ import {
   isBridgeStagingOrPreviewDeployment,
   verifyStagingDatabaseIdentity,
 } from '../src/lib/bridge/staging-guard';
-import { isBridgeLocalTestAuthEnabled } from '../src/lib/bridge/server-auth';
+import {
+  isBridgeCustomerCampaignAccessEnabled,
+  isBridgeLocalTestAuthEnabled,
+  isBridgeServerBackedDbAvailable,
+} from '../src/lib/bridge/server-auth';
 import {
   createCampaignReportDraft,
   approveCampaignReport,
@@ -154,6 +158,18 @@ test('Phase 3E.2 (Section 2) — All 10 Mandatory Fail-Closed Staging Isolation 
   assert.equal(syntheticAuth.safeToServeStaging, false);
   assert.ok(syntheticAuth.blockingIssues.some((i) => i.includes('BRIDGE_LOCAL_TEST_AUTH_ENABLED')));
   assert.equal(isBridgeLocalTestAuthEnabled({ ...VALID_STAGING_ENV, BRIDGE_LOCAL_TEST_AUTH_ENABLED: 'true' }), false);
+
+  // Customer /play/* campaign access: enabled on valid staging, fail-closed on invalid staging and production!
+  assert.equal(isBridgeCustomerCampaignAccessEnabled(VALID_STAGING_ENV), true);
+  assert.equal(isBridgeServerBackedDbAvailable(VALID_STAGING_ENV), true);
+  assert.equal(
+    isBridgeCustomerCampaignAccessEnabled({ ...VALID_STAGING_ENV, BRIDGE_RUNTIME_ENV: undefined }),
+    false
+  );
+  assert.equal(
+    isBridgeCustomerCampaignAccessEnabled({ VERCEL_ENV: 'production' }),
+    false
+  );
 
   // Route isolation matrix: Bridge routes allowed; non-Bridge routes (Reality Check, Contact, Stripe, Hunter, Dashboard) blocked!
   assert.equal(isBridgeStagingOrPreviewDeployment({ VERCEL_GIT_COMMIT_REF: 'staging/bridge-pilot' }), true);

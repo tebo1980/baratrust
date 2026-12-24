@@ -7,7 +7,8 @@ import {
 import { findSyntheticCampaignBySlugs } from '@/lib/bridge/synthetic-merchants';
 import {
   getBridgeActiveDbAdapter,
-  isBridgeLocalDbConfigured,
+  isBridgeCustomerCampaignAccessEnabled,
+  isBridgeServerBackedDbAvailable,
 } from '@/lib/bridge/server-auth';
 import { withBridgeTransaction } from '@/db/bridge-pool';
 import MerchantCampaignPreviewClient from '@/components/bridge/MerchantCampaignPreviewClient';
@@ -190,16 +191,20 @@ export default async function PlayMerchantCampaignPage({
 }: {
   params: { merchant: string; campaign: string };
 }) {
-  // Strictly fail-closed unless explicitly enabled in local non-production environments
-  if (!isBridgeSyntheticPreviewsEnabled()) {
+  // Strictly fail-closed on production and on any misconfigured staging deployment
+  if (!isBridgeCustomerCampaignAccessEnabled()) {
     notFound();
   }
 
-  const serverBacked = isBridgeLocalDbConfigured();
+  const serverBacked = isBridgeServerBackedDbAvailable();
   const dbConfig = serverBacked
     ? await loadCampaignConfigFromLocalDb(params.merchant, params.campaign)
     : null;
-  const config = dbConfig ?? findSyntheticCampaignBySlugs(params.merchant, params.campaign);
+  const config =
+    dbConfig ??
+    (isBridgeSyntheticPreviewsEnabled()
+      ? findSyntheticCampaignBySlugs(params.merchant, params.campaign)
+      : null);
   if (!config) {
     notFound();
   }

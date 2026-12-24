@@ -2,7 +2,10 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { isBridgeSyntheticPreviewsEnabled } from '@/lib/bridge/campaign-config';
 import { findPrimarySyntheticCampaign } from '@/lib/bridge/synthetic-merchants';
-import { isBridgeLocalDbConfigured } from '@/lib/bridge/server-auth';
+import {
+  isBridgeCustomerCampaignAccessEnabled,
+  isBridgeServerBackedDbAvailable,
+} from '@/lib/bridge/server-auth';
 import MerchantCampaignPreviewClient from '@/components/bridge/MerchantCampaignPreviewClient';
 
 export const dynamic = 'force-dynamic';
@@ -17,12 +20,13 @@ export default function PlayMerchantPrimaryPage({
 }: {
   params: { merchant: string };
 }) {
-  // Strictly fail-closed unless explicitly enabled in local non-production environments
-  if (!isBridgeSyntheticPreviewsEnabled()) {
+  if (!isBridgeCustomerCampaignAccessEnabled()) {
     notFound();
   }
 
-  const config = findPrimarySyntheticCampaign(params.merchant);
+  const config = isBridgeSyntheticPreviewsEnabled()
+    ? findPrimarySyntheticCampaign(params.merchant)
+    : null;
   if (!config) {
     notFound();
   }
@@ -30,7 +34,7 @@ export default function PlayMerchantPrimaryPage({
   return (
     <MerchantCampaignPreviewClient
       config={config}
-      serverBacked={isBridgeLocalDbConfigured()}
+      serverBacked={isBridgeServerBackedDbAvailable()}
     />
   );
 }

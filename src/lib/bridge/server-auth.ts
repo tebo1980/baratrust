@@ -5,6 +5,7 @@ import {
   type BridgeStaffMembershipRecord,
 } from '@/lib/bridge/auth';
 import { isBridgeProductionRuntime } from '@/lib/bridge/production-guard';
+import { isBridgeSyntheticPreviewsEnabled } from '@/lib/bridge/campaign-config';
 import {
   evaluateBridgeStagingSafety,
   isBridgeStagingOrPreviewDeployment,
@@ -42,6 +43,50 @@ export function isBridgeLocalDbConfigured(
 ): boolean {
   const localUrl = env.BRIDGE_LOCAL_DATABASE_URL?.trim();
   return Boolean(localUrl && isLocalPostgresUrl(localUrl));
+}
+
+/**
+ * Returns true ONLY when running in a valid, fail-closed staging deployment where
+ * all 10 staging safety invariants pass.
+ */
+export function isBridgeStagingServerBacked(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return (
+    isBridgeStagingOrPreviewDeployment(env) &&
+    evaluateBridgeStagingSafety(env).safeToServeStaging
+  );
+}
+
+/**
+ * True when customer `/play/*` pages and APIs are backed by an active PostgreSQL database
+ * (either valid isolated staging, disposable local DB, or explicitly enabled production DB).
+ */
+export function isBridgeServerBackedDbAvailable(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return (
+    isBridgeStagingServerBacked(env) ||
+    isBridgeLocalDbConfigured(env) ||
+    env.BRIDGE_PRODUCTION_DB_ENABLED === 'true'
+  );
+}
+
+/**
+ * True when `/play/*` customer campaign routes may serve requests.
+ * Remains strictly fail-closed (false) on production unless `BRIDGE_PRODUCTION_DB_ENABLED === 'true'`,
+ * and strictly fail-closed on staging if any of the 10 staging isolation guards fails.
+ */
+export function isBridgeCustomerCampaignAccessEnabled(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  if (isBridgeStagingOrPreviewDeployment(env)) {
+    return evaluateBridgeStagingSafety(env).safeToServeStaging;
+  }
+  return (
+    isBridgeSyntheticPreviewsEnabled(env) ||
+    env.BRIDGE_PRODUCTION_DB_ENABLED === 'true'
+  );
 }
 
 export function getBridgeActiveDbAdapter(): BridgeTransactionAdapter | null {

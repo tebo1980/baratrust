@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
-import { isBridgeSyntheticPreviewsEnabled } from '@/lib/bridge/campaign-config';
 import {
   BRIDGE_GUEST_SESSION_COOKIE,
   verifySignedGuestSessionToken,
@@ -8,6 +7,7 @@ import {
 import { generateLocalQrDataUrl } from '@/lib/bridge/qr';
 import {
   getBridgeActiveDbAdapter,
+  isBridgeCustomerCampaignAccessEnabled,
   resolveBridgeServerClock,
 } from '@/lib/bridge/server-auth';
 import { getCustomerCampaignSessionState } from '@/lib/bridge/transactions';
@@ -18,7 +18,7 @@ export async function GET(
   req: Request,
   context: { params: { merchant: string; campaign: string } }
 ) {
-  if (!isBridgeSyntheticPreviewsEnabled() && !process.env.BRIDGE_PRODUCTION_DB_ENABLED) {
+  if (!isBridgeCustomerCampaignAccessEnabled()) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
 

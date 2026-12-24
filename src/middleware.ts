@@ -25,6 +25,19 @@ export function isPublicGameRoute(pathname: string): boolean {
   );
 }
 
+/**
+ * Anonymous customer campaign pages and APIs never require Clerk authentication.
+ * Bypassing clerkMiddleware here guarantees zero auth interference on customer QR flows
+ * while all `/merchant/*`, `/internal/*`, and merchant/operator APIs remain Clerk-protected.
+ */
+export function isAnonymousBridgeCustomerRoute(pathname: string): boolean {
+  return (
+    pathname === '/play' ||
+    pathname.startsWith('/play/') ||
+    pathname.startsWith('/api/bridge/play/')
+  );
+}
+
 const clerkHandler = clerkMiddleware(
   (auth, req) => {
     // 2. If they try to enter the VIP area, demand to see their ID
@@ -93,7 +106,7 @@ export default function middleware(req: any, evt: any) {
     }
   }
 
-  if (isPublicGameRoute(pathname)) {
+  if (isPublicGameRoute(pathname) || isAnonymousBridgeCustomerRoute(pathname)) {
     return attachStagingHeaders(NextResponse.next());
   }
 

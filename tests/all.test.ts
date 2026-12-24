@@ -13,3 +13,5 @@ import './security-and-stripe-maintenance.test';
 import './operator-notifications-phase-1a.test';
 import './capybara-game.test';
 import './bridge-integration.test';
+import './bridge-phase3b-unit.test';
+import './bridge-phase3b-db-integration.test';

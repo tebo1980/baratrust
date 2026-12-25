@@ -23,6 +23,24 @@ export const DEFAULT_LOCK_HEARTBEAT_MS = 900;
 export const DEFAULT_LOCK_WAIT_TIMEOUT_MS = 6_000;
 export const DEFAULT_LOCK_POLL_INTERVAL_MS = 100;
 
+/**
+ * Origin-wide lock key for anonymous guest cookie initialization (`GET /session`).
+ * Because `bt_bridge_sess` is origin-scoped (`path: '/'`), serializing first-time
+ * cookie minting across ALL `/play/*` campaigns on the origin prevents cross-campaign
+ * tabs from overwriting one another's guest session cookie (Phase 3F.3.2 / EDGE-2C).
+ */
+export const ORIGIN_SESSION_INIT_LOCK_KEY = 'bt_bridge_guest_session_init';
+export const ORIGIN_SESSION_INIT_SYNC_CHANNEL = 'bt_bridge_guest_session_sync';
+
+/**
+ * Campaign-specific lock key for reward issuance (`POST /claim`), kept separate from
+ * origin-wide session initialization so unrelated campaigns do not block each other's
+ * claims once the browser's guest cookie is established.
+ */
+export function buildCampaignClaimLockKey(merchantSlug: string, campaignSlug: string): string {
+  return `bt_bridge_claim_coord:${merchantSlug}:${campaignSlug}`;
+}
+
 export type CrossTabLockMechanism = 'web_locks' | 'local_storage';
 
 export interface CrossTabLockHandle {
@@ -464,16 +482,57 @@ export async function acquireCrossTabLock(
 }
 
 /**
+ * Universal pre-claim verification decision helper (Phase 3F.3.2 / EDGE-2A & EDGE-2B).
+ * Applies identically across ALL coordination modes (Web Locks, localStorage fallback,
+ * storage unavailable, and previously established sessions) without trusting a cached boolean.
+ */
+export function evaluatePreClaimSessionVerification(input: {
+  probeSucceeded: boolean;
+  hasActiveReward: boolean;
+  guestCookieEstablished: boolean;
+  alreadyAttemptedReinit: boolean;
+}):
+  | 'block_verify_error'
+  | 'restore_existing'
+  | 'proceed_to_claim'
+  | 'reinit_and_reverify'
+  | 'block_cookies_required' {
+  if (!input.probeSucceeded) {
+    return 'block_verify_error';
+  }
+  if (input.hasActiveReward) {
+    return 'restore_existing';
+  }
+  if (input.guestCookieEstablished) {
+    return 'proceed_to_claim';
+  }
+  if (!input.alreadyAttemptedReinit) {
+    return 'reinit_and_reverify';
+  }
+  return 'block_cookies_required';
+}
+
+/**
  * Pure decision helper when cross-tab lock acquisition fails during Claim:
  * - On `contended_timeout`: NEVER proceed to POST /claim (another tab owns the lock).
- * - On `storage_unavailable`: Proceed ONLY if cookie persistence was verified on a round-trip
- *   (`guestCookieEstablished === true`), otherwise fail closed so passes are never orphaned.
+ * - On `storage_unavailable`: Proceed ONLY if cookie persistence was verified on a fresh
+ *   read-only round-trip (`guestCookieEstablished === true`), otherwise fail closed so
+ *   passes are never orphaned.
  */
 export function decideClaimActionAfterLockFailure(input: {
   failureReason: CrossTabLockFailure['reason'];
+  probeSucceeded?: boolean;
   hasActiveRewardAfterSessionCheck: boolean;
   guestCookieEstablished: boolean;
-}): 'restore_existing' | 'block_contended' | 'block_cookies_required' | 'proceed_cookie_verified_fallback' {
+}):
+  | 'restore_existing'
+  | 'block_contended'
+  | 'block_verify_error'
+  | 'block_cookies_required'
+  | 'proceed_cookie_verified_fallback' {
+  if (input.probeSucceeded === false) {
+    return 'block_verify_error';
+  }
   if (input.hasActiveRewardAfterSessionCheck) {
     return 'restore_existing';
   }

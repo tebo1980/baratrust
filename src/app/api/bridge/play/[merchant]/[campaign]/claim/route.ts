@@ -4,9 +4,7 @@ import { z } from 'zod';
 import { isBridgeSyntheticPreviewsEnabled } from '@/lib/bridge/campaign-config';
 import {
   BRIDGE_GUEST_SESSION_COOKIE,
-  createSignedGuestSessionToken,
-  resolveGuestSessionCookieOptions,
-  verifySignedGuestSessionToken,
+  validateEstablishedGuestSessionForClaim,
 } from '@/lib/bridge/codes';
 import { generateLocalQrDataUrl } from '@/lib/bridge/qr';
 import {
@@ -79,21 +77,26 @@ export async function POST(
     parsedBody = validation.data;
   }
 
-  // Verify existing signed guest cookie or mint a new cryptographic session token
-  const existingCookie = cookies().get(BRIDGE_GUEST_SESSION_COOKIE)?.value;
-  const verified = verifySignedGuestSessionToken(existingCookie);
-  let sessionTokenHash: string;
-  let newCookieToSet: string | null = null;
-
-  if (verified.valid) {
-    sessionTokenHash = verified.sessionTokenHash;
-  } else {
-    const minted = createSignedGuestSessionToken();
-    sessionTokenHash = minted.sessionTokenHash;
-    newCookieToSet = minted.cookieValue;
-  }
-
+  // Server-side enforcement (Phase 3F.3.2): independently require an already-established,
+  // valid, non-expired signed guest cookie BEFORE issuing any reward.
+  // POST /claim NEVER mints a new guest identity and issues a reward in the same request.
   const now = resolveBridgeServerClock(req);
+  const existingCookie = cookies().get(BRIDGE_GUEST_SESSION_COOKIE)?.value;
+  const sessionCheck = validateEstablishedGuestSessionForClaim(existingCookie, now);
+  if (!sessionCheck.ok) {
+    return NextResponse.json(
+      {
+        ok: false,
+        reason: sessionCheck.reason,
+        error: sessionCheck.error,
+      },
+      {
+        status: sessionCheck.status,
+        headers: { 'Cache-Control': 'no-store, max-age=0' },
+      }
+    );
+  }
+  const sessionTokenHash = sessionCheck.sessionTokenHash;
 
   try {
     const result = await issueServerReward(adapter, {
@@ -149,14 +152,6 @@ export async function POST(
         headers: { 'Cache-Control': 'no-store, max-age=0' },
       }
     );
-
-    if (newCookieToSet) {
-      res.cookies.set(
-        BRIDGE_GUEST_SESSION_COOKIE,
-        newCookieToSet,
-        resolveGuestSessionCookieOptions()
-      );
-    }
 
     return res;
   } catch (error) {

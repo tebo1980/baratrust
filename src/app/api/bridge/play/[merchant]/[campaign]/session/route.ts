@@ -36,16 +36,16 @@ export async function GET(
   const isReadOnlyCheck = url.searchParams.get('readonly') === '1';
 
   const rawCookie = cookies().get(BRIDGE_GUEST_SESSION_COOKIE)?.value;
-  const verified = verifySignedGuestSessionToken(rawCookie);
   const now = resolveBridgeServerClock(req);
+  const verified = verifySignedGuestSessionToken(rawCookie, { now });
 
   // Pre-mint an anonymous signed httpOnly guest cookie on initial visit (without writing any DB row)
   // so multiple tabs opened in the same browser share one guest session before clicking Claim (DEF-001).
-  // When `readonly=1` is passed (passive polls, post-contention checks, cookie persistence probes),
+  // When `readonly=1` is passed (passive polls, pre-claim cookie verification probes, post-contention checks),
   // NEVER send Set-Cookie so delayed or background checks can never overwrite an active guest cookie.
   let newCookieToSet: string | null = null;
   if (!verified.valid && !isReadOnlyCheck) {
-    newCookieToSet = createSignedGuestSessionToken().cookieValue;
+    newCookieToSet = createSignedGuestSessionToken({ now }).cookieValue;
   }
 
   try {
@@ -77,6 +77,7 @@ export async function GET(
       {
         serverNowIso: now.toISOString(),
         guestCookieEstablished: verified.valid,
+        guestSessionStatus: verified.valid ? 'established' : verified.reason,
         campaign: state.campaign,
         inventoryExhausted: state.inventoryExhausted,
         activeReward,

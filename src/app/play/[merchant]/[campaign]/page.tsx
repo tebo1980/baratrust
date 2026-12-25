@@ -12,6 +12,7 @@ import {
   isBridgeServerBackedDbAvailable,
 } from '@/lib/bridge/server-auth';
 import { isBridgeStagingOrPreviewDeployment } from '@/lib/bridge/staging-guard';
+import { resolveCampaignPreviewContext } from '@/lib/bridge/client-safety';
 import { withBridgeTransaction } from '@/db/bridge-pool';
 import MerchantCampaignPreviewClient from '@/components/bridge/MerchantCampaignPreviewClient';
 
@@ -129,9 +130,10 @@ async function loadCampaignConfigFromLocalDb(
     const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const daySummary = weekdays.map((d) => dayNames[d] || 'Day').join(', ');
 
-    const isStaging = isBridgeStagingOrPreviewDeployment(process.env);
-    const isLocalSandbox = isBridgeLocalTestAuthEnabled(process.env);
-    const isSyntheticPreview = isStaging || isLocalSandbox;
+    const { isSyntheticPreview } = resolveCampaignPreviewContext({
+      isStagingOrPreview: isBridgeStagingOrPreviewDeployment(process.env),
+      isLocalSandbox: isBridgeLocalTestAuthEnabled(process.env),
+    });
 
     return {
       merchant: {
@@ -218,12 +220,10 @@ export default async function PlayMerchantCampaignPage({
     notFound();
   }
 
-  const previewEnvironment: 'production' | 'staging' | 'local' =
-    isBridgeStagingOrPreviewDeployment(process.env)
-      ? 'staging'
-      : isBridgeLocalTestAuthEnabled(process.env)
-        ? 'local'
-        : 'production';
+  const { previewEnvironment } = resolveCampaignPreviewContext({
+    isStagingOrPreview: isBridgeStagingOrPreviewDeployment(process.env),
+    isLocalSandbox: isBridgeLocalTestAuthEnabled(process.env),
+  });
 
   return (
     <MerchantCampaignPreviewClient

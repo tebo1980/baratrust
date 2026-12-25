@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { formatCentsUsd } from '@/lib/bridge/campaign-config';
+import { copyTextToClipboard } from '@/lib/bridge/client-safety';
 import { formatCountdownMmSs } from '@/lib/bridge/cooldown';
 import type { EffectiveTicketStatus } from '@/lib/bridge/transactions';
 
@@ -145,19 +146,13 @@ export default function DigitalRewardTicket({
   const expiryReadable = formatExpiryReadable(expiresAtIso, businessTimezone);
 
   const handleCopyCode = async () => {
-    try {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        await navigator.clipboard.writeText(manualCode);
-        setCopyStatus('copied');
-        window.setTimeout(() => setCopyStatus('idle'), 2200);
-        return;
-      }
-      throw new Error('Clipboard API unavailable');
-    } catch {
-      // Never falsely claim "Copied!" when clipboard access is blocked or unavailable (DEF-007)
-      setCopyStatus('failed');
-      window.setTimeout(() => setCopyStatus('idle'), 3500);
-    }
+    const result = await copyTextToClipboard(
+      typeof navigator !== 'undefined' ? navigator.clipboard : null,
+      manualCode
+    );
+    // Never falsely claim "Copied!" when clipboard access is blocked or unavailable (DEF-007)
+    setCopyStatus(result);
+    window.setTimeout(() => setCopyStatus('idle'), result === 'copied' ? 2200 : 3500);
   };
 
   /**

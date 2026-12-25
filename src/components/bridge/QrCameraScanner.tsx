@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
+import { guardPendingCameraStream } from '@/lib/bridge/client-safety';
 
 interface QrCameraScannerProps {
   onDecoded: (rawPayload: string) => void;
@@ -137,8 +138,7 @@ export default function QrCameraScanner({
       });
 
       // Prevent hardware camera track leak if scanner unmounted while permission prompt was open (DEF-010)
-      if (!mountedRef.current) {
-        stream.getTracks().forEach((track) => track.stop());
+      if (!guardPendingCameraStream(stream, mountedRef.current).attached) {
         return;
       }
 

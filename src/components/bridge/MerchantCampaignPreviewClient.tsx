@@ -14,6 +14,11 @@ import {
 import { generateLocalQrDataUrl, buildIndividualRewardQrPayload } from '@/lib/bridge/qr';
 import type { CustomerIssuedRewardTicket } from '@/lib/bridge/transactions';
 import type { EligibilityDecision } from '@/lib/bridge/cooldown';
+import {
+  acquireCrossTabLock,
+  decideClaimActionAfterLockFailure,
+  type CrossTabLockHandle,
+} from '@/lib/bridge/guest-session-coordinator';
 
 interface EnrichedTicket extends CustomerIssuedRewardTicket {
   qrDataUrl: string;
@@ -21,6 +26,7 @@ interface EnrichedTicket extends CustomerIssuedRewardTicket {
 
 interface SessionApiResponse {
   serverNowIso: string;
+  guestCookieEstablished?: boolean;
   campaign?: {
     status: string;
   };
@@ -48,46 +54,9 @@ interface Props {
   previewEnvironment?: 'production' | 'staging' | 'local';
 }
 
-const CLAIM_LOCK_TTL_MS = 10_000;
-
-function tryAcquireCrossTabClaimLock(lockKey: string, ownerId: string): boolean {
-  if (typeof window === 'undefined') return true;
-  try {
-    const raw = window.localStorage.getItem(lockKey);
-    const now = Date.now();
-    if (raw) {
-      const parsed = JSON.parse(raw) as { ownerId?: string; expiresAt?: number };
-      if (parsed.ownerId && parsed.ownerId !== ownerId && (parsed.expiresAt ?? 0) > now) {
-        return false;
-      }
-    }
-    window.localStorage.setItem(
-      lockKey,
-      JSON.stringify({ ownerId, expiresAt: now + CLAIM_LOCK_TTL_MS })
-    );
-    // Re-read to reduce simultaneous-tab race window before cookies exist (DEF-001)
-    const verify = JSON.parse(window.localStorage.getItem(lockKey) || '{}') as {
-      ownerId?: string;
-    };
-    return verify.ownerId === ownerId;
-  } catch {
-    return true;
-  }
-}
-
-function releaseCrossTabClaimLock(lockKey: string, ownerId: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const raw = window.localStorage.getItem(lockKey);
-    if (!raw) return;
-    const parsed = JSON.parse(raw) as { ownerId?: string };
-    if (parsed.ownerId === ownerId) {
-      window.localStorage.removeItem(lockKey);
-    }
-  } catch {
-    // ignore storage errors in restricted contexts
-  }
-}
+const SESSION_INIT_LOCK_WAIT_MS = 6_000;
+const SESSION_INIT_FETCH_TIMEOUT_MS = 8_000;
+const CLAIM_LOCK_WAIT_TIMEOUT_MS = 6_000;
 
 /**
  * Simplified, mobile-first customer campaign experience (`/play/[merchant]` & `/play/[merchant]/[campaign]`).
@@ -114,15 +83,19 @@ export default function MerchantCampaignPreviewClient({
   const [serverNowIso, setServerNowIso] = useState<string | null>(null);
   const [persistenceNotice, setPersistenceNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorTestId, setErrorTestId] = useState<string>('bridge-claim-error');
+  const [coordinationMode, setCoordinationMode] = useState<string>('pending');
   const [inventoryExhausted, setInventoryExhausted] = useState(false);
   const [isRefreshingStatus, setIsRefreshingStatus] = useState(false);
   const [replayingAnimation, setReplayingAnimation] = useState(false);
 
   const claimInFlightRef = useRef(false);
+  const sessionInitCompletedRef = useRef(false);
+  const guestCookieEstablishedRef = useRef(false);
   const tabOwnerIdRef = useRef<string>(
     `tab-${Math.random().toString(36).slice(2)}-${Date.now()}`
   );
-  const lockKey = `bt_bridge_claim_lock:${config.merchant.slug}:${config.campaign.slug}`;
+  const lockKey = `bt_bridge_session_coord:${config.merchant.slug}:${config.campaign.slug}`;
   const syncEventKey = `bt_bridge_claim_sync:${config.merchant.slug}:${config.campaign.slug}`;
   const isDarkSurface = config.campaign.experienceTemplate === 'mystery-lantern';
 
@@ -132,60 +105,161 @@ export default function MerchantCampaignPreviewClient({
     setReducedMotion(mq.matches);
   }, []);
 
+  const applySessionData = useCallback((data: SessionApiResponse) => {
+    setServerNowIso(data.serverNowIso);
+    if (typeof data.guestCookieEstablished === 'boolean') {
+      guestCookieEstablishedRef.current = data.guestCookieEstablished;
+    }
+    if (data.campaign?.status) {
+      setCampaignStatus(data.campaign.status);
+    }
+    setInventoryExhausted(Boolean(data.inventoryExhausted));
+    setCooldown(data.cooldown);
+    setAllTickets(data.existingRewards ?? []);
+
+    if (data.activeReward) {
+      setActiveTicket(data.activeReward);
+      setPhase('revealed');
+      if (data.activeReward.effectiveStatus === 'redeemed') {
+        setPersistenceNotice('Your reward has already been redeemed.');
+      } else if (data.activeReward.effectiveStatus === 'expired') {
+        setPersistenceNotice('This reward has expired.');
+      } else if (data.activeReward.effectiveStatus === 'cancelled') {
+        setPersistenceNotice('This reward has been cancelled.');
+      } else if (data.activeReward.effectiveStatus === 'temporarily_unavailable') {
+        setPersistenceNotice(
+          'This campaign is temporarily paused. Your saved pass is preserved and will become redeemable again when the campaign resumes.'
+        );
+      } else if (data.activeReward.effectiveStatus === 'available') {
+        setPersistenceNotice('Your reward is still here!');
+      } else if (data.cooldown?.friendlyMessage) {
+        setPersistenceNotice(data.cooldown.friendlyMessage);
+      }
+    }
+  }, []);
+
+  const requestSessionEndpoint = useCallback(
+    async (options: { readOnly: boolean; timeoutMs?: number }): Promise<SessionApiResponse | null> => {
+      const qs = options.readOnly ? '?readonly=1' : '';
+      const controller =
+        typeof AbortController !== 'undefined' && options.timeoutMs
+          ? new AbortController()
+          : null;
+      const timerId =
+        controller && options.timeoutMs
+          ? window.setTimeout(() => controller.abort(), options.timeoutMs)
+          : null;
+
+      try {
+        const res = await fetch(
+          `/api/bridge/play/${encodeURIComponent(config.merchant.slug)}/${encodeURIComponent(config.campaign.slug)}/session${qs}`,
+          {
+            method: 'GET',
+            cache: 'no-store',
+            ...(controller ? { signal: controller.signal } : {}),
+          }
+        );
+        if (!res.ok) return null;
+        return (await res.json()) as SessionApiResponse;
+      } catch {
+        return null;
+      } finally {
+        if (timerId !== null) {
+          window.clearTimeout(timerId);
+        }
+      }
+    },
+    [config.campaign.slug, config.merchant.slug]
+  );
+
+  // Passive status refresh (ALWAYS readOnly=1 so background polls can never overwrite the guest cookie!)
   const fetchServerSession = useCallback(
     async (silent = false) => {
       if (!serverBacked) return;
       if (!silent) setIsRefreshingStatus(true);
       try {
-        const res = await fetch(
-          `/api/bridge/play/${encodeURIComponent(config.merchant.slug)}/${encodeURIComponent(config.campaign.slug)}/session`,
-          { method: 'GET', cache: 'no-store' }
-        );
-        if (!res.ok) return;
-        const data = (await res.json()) as SessionApiResponse;
-        setServerNowIso(data.serverNowIso);
-        if (data.campaign?.status) {
-          setCampaignStatus(data.campaign.status);
+        const data = await requestSessionEndpoint({ readOnly: true });
+        if (data) {
+          applySessionData(data);
         }
-        setInventoryExhausted(Boolean(data.inventoryExhausted));
-        setCooldown(data.cooldown);
-        setAllTickets(data.existingRewards ?? []);
-
-        if (data.activeReward) {
-          setActiveTicket(data.activeReward);
-          setPhase('revealed');
-          if (data.activeReward.effectiveStatus === 'redeemed') {
-            setPersistenceNotice('Your reward has already been redeemed.');
-          } else if (data.activeReward.effectiveStatus === 'expired') {
-            setPersistenceNotice('This reward has expired.');
-          } else if (data.activeReward.effectiveStatus === 'cancelled') {
-            setPersistenceNotice('This reward has been cancelled.');
-          } else if (data.activeReward.effectiveStatus === 'temporarily_unavailable') {
-            setPersistenceNotice(
-              'This campaign is temporarily paused. Your saved pass is preserved and will become redeemable again when the campaign resumes.'
-            );
-          } else if (data.activeReward.effectiveStatus === 'available') {
-            setPersistenceNotice('Your reward is still here!');
-          } else if (data.cooldown?.friendlyMessage) {
-            setPersistenceNotice(data.cooldown.friendlyMessage);
-          }
-        }
-      } catch {
-        // Keep current visible ticket on transient network hiccup
       } finally {
         setInitializing(false);
         if (!silent) setIsRefreshingStatus(false);
       }
     },
-    [config.campaign.slug, config.merchant.slug, serverBacked]
+    [applySessionData, requestSessionEndpoint, serverBacked]
   );
 
-  // Restore any existing reward & cooldown immediately on arrival/refresh/reopen
+  // Initial first-time session hydration & cookie initialization serialized across simultaneous tabs (DEF-001)
   useEffect(() => {
-    if (serverBacked) {
-      fetchServerSession(true);
-    }
-  }, [fetchServerSession, serverBacked]);
+    if (!serverBacked) return;
+    let cancelled = false;
+
+    const initializeSession = async () => {
+      let lockHandle: CrossTabLockHandle | null = null;
+      try {
+        const lockOutcome = await acquireCrossTabLock({
+          lockKey,
+          ownerId: tabOwnerIdRef.current,
+          waitTimeoutMs: SESSION_INIT_LOCK_WAIT_MS,
+          syncChannelName: syncEventKey,
+        });
+
+        if (cancelled) {
+          if (lockOutcome.acquired) lockOutcome.release();
+          return;
+        }
+
+        if (lockOutcome.acquired) {
+          lockHandle = lockOutcome;
+          setCoordinationMode(lockOutcome.mechanism);
+          // Holding the coordination lock: safe to mint guest cookie if absent, with abort timeout
+          // so a hung request can never land a late Set-Cookie overwrite later.
+          const data = await requestSessionEndpoint({
+            readOnly: false,
+            timeoutMs: SESSION_INIT_FETCH_TIMEOUT_MS,
+          });
+          if (!cancelled && data) {
+            sessionInitCompletedRef.current = true;
+            applySessionData(data);
+          }
+        } else if (lockOutcome.reason === 'contended_timeout') {
+          // Another tab is still initializing/claiming — do a read-only check so we NEVER overwrite its cookie.
+          setCoordinationMode('contended_init');
+          const data = await requestSessionEndpoint({
+            readOnly: true,
+            timeoutMs: SESSION_INIT_FETCH_TIMEOUT_MS,
+          });
+          if (!cancelled && data) {
+            applySessionData(data);
+          }
+        } else {
+          // Browser storage & Web Locks unavailable: explicitly mark degraded mode and initialize once.
+          setCoordinationMode('storage_unavailable');
+          const data = await requestSessionEndpoint({
+            readOnly: false,
+            timeoutMs: SESSION_INIT_FETCH_TIMEOUT_MS,
+          });
+          if (!cancelled && data) {
+            sessionInitCompletedRef.current = true;
+            applySessionData(data);
+          }
+        }
+      } finally {
+        if (lockHandle) {
+          lockHandle.release();
+        }
+        if (!cancelled) {
+          setInitializing(false);
+        }
+      }
+    };
+
+    void initializeSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [applySessionData, lockKey, requestSessionEndpoint, serverBacked, syncEventKey]);
 
   // Synchronize reward state across tabs opened in the same browser (DEF-001)
   useEffect(() => {
@@ -198,10 +272,14 @@ export default function MerchantCampaignPreviewClient({
     window.addEventListener('storage', onStorage);
     let channel: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== 'undefined') {
-      channel = new BroadcastChannel(syncEventKey);
-      channel.onmessage = () => {
-        fetchServerSession(true);
-      };
+      try {
+        channel = new BroadcastChannel(syncEventKey);
+        channel.onmessage = () => {
+          fetchServerSession(true);
+        };
+      } catch {
+        channel = null;
+      }
     }
     return () => {
       window.removeEventListener('storage', onStorage);
@@ -252,32 +330,93 @@ export default function MerchantCampaignPreviewClient({
         ? new Promise<void>((resolve) => window.setTimeout(resolve, 850))
         : Promise.resolve();
 
+      let lockHandle: CrossTabLockHandle | null = null;
+
       try {
         if (serverBacked) {
-          // Cross-tab lock prevents simultaneous tabs from issuing 2 rewards before cookies settle (DEF-001)
-          const acquired = tryAcquireCrossTabClaimLock(lockKey, tabOwnerIdRef.current);
-          if (!acquired) {
-            for (let waitStep = 0; waitStep < 20; waitStep += 1) {
-              await new Promise<void>((resolve) => window.setTimeout(resolve, 150));
-              if (tryAcquireCrossTabClaimLock(lockKey, tabOwnerIdRef.current)) {
-                break;
+          // Cross-tab lock serializes first-time guest cookie setup and claiming across tabs (DEF-001).
+          // NEVER silently proceed when lock acquisition fails due to contention or unavailable storage!
+          const lockOutcome = await acquireCrossTabLock({
+            lockKey,
+            ownerId: tabOwnerIdRef.current,
+            waitTimeoutMs: CLAIM_LOCK_WAIT_TIMEOUT_MS,
+            syncChannelName: syncEventKey,
+          });
+
+          if (!lockOutcome.acquired) {
+            if (lockOutcome.reason === 'storage_unavailable' && !sessionInitCompletedRef.current) {
+              const initData = await requestSessionEndpoint({
+                readOnly: false,
+                timeoutMs: SESSION_INIT_FETCH_TIMEOUT_MS,
+              });
+              if (initData) {
+                sessionInitCompletedRef.current = true;
+                applySessionData(initData);
               }
             }
-            // Refresh session first — if sibling tab already issued the reward, display it cleanly
-            const sessionRes = await fetch(
-              `/api/bridge/play/${encodeURIComponent(config.merchant.slug)}/${encodeURIComponent(config.campaign.slug)}/session`,
-              { method: 'GET', cache: 'no-store' }
-            );
-            if (sessionRes.ok) {
-              const sData = (await sessionRes.json()) as SessionApiResponse;
-              if (sData.activeReward) {
-                setServerNowIso(sData.serverNowIso);
-                setActiveTicket(sData.activeReward);
-                setAllTickets(sData.existingRewards ?? [sData.activeReward]);
-                setCooldown(sData.cooldown ?? null);
-                setPersistenceNotice('Your reward is still here!');
-                setPhase('revealed');
-                return;
+
+            // Read-only probe checks whether a sibling tab already issued a pass AND verifies
+            // whether the browser actually persists the signed httpOnly guest cookie.
+            const probeData = await requestSessionEndpoint({
+              readOnly: true,
+              timeoutMs: SESSION_INIT_FETCH_TIMEOUT_MS,
+            });
+            if (probeData) {
+              applySessionData(probeData);
+            }
+
+            const decision = decideClaimActionAfterLockFailure({
+              failureReason: lockOutcome.reason,
+              hasActiveRewardAfterSessionCheck: Boolean(probeData?.activeReward),
+              guestCookieEstablished: Boolean(
+                probeData?.guestCookieEstablished ?? guestCookieEstablishedRef.current
+              ),
+            });
+
+            if (decision === 'restore_existing') {
+              return;
+            }
+
+            if (decision === 'block_contended') {
+              setPhase('idle');
+              setErrorTestId('bridge-claim-coordination-notice');
+              setErrorMessage(
+                'Another tab in this browser is currently finalizing your pass. Please wait a moment and try again, or check the other tab.'
+              );
+              return;
+            }
+
+            if (decision === 'block_cookies_required') {
+              setPhase('idle');
+              setCoordinationMode('cookies_blocked');
+              setErrorTestId('bridge-cookies-required-notice');
+              setErrorMessage(
+                'Browser storage and cookies appear blocked in this window, so your reward pass cannot be saved safely. Please enable cookies or open in a standard browser tab and try again.'
+              );
+              return;
+            }
+
+            // Explicit cookie-verified fallback (storage unavailable, but httpOnly guest cookie persisted)
+            setCoordinationMode('cookie-verified-fallback');
+          } else {
+            lockHandle = lockOutcome;
+            setCoordinationMode(lockOutcome.mechanism);
+
+            // If we waited for a sibling tab or initial session setup did not finish cleanly,
+            // refresh under lock first so we restore any already-issued pass instead of re-claiming.
+            if (lockOutcome.waitedForPeer || !sessionInitCompletedRef.current) {
+              const syncData = await requestSessionEndpoint({
+                readOnly: sessionInitCompletedRef.current,
+                timeoutMs: SESSION_INIT_FETCH_TIMEOUT_MS,
+              });
+              if (syncData) {
+                if (!sessionInitCompletedRef.current) {
+                  sessionInitCompletedRef.current = true;
+                }
+                applySessionData(syncData);
+                if (syncData.activeReward) {
+                  return;
+                }
               }
             }
           }
@@ -308,12 +447,15 @@ export default function MerchantCampaignPreviewClient({
             } else if (data.reason === 'campaign_inactive') {
               setCampaignStatus('ended');
             }
+            setErrorTestId('bridge-claim-error');
             setErrorMessage(
               data.error || 'We could not issue a reward right now. Please try again.'
             );
             return;
           }
 
+          guestCookieEstablishedRef.current = true;
+          sessionInitCompletedRef.current = true;
           setServerNowIso(data.serverNowIso ?? new Date().toISOString());
           setActiveTicket(data.reward);
           setAllTickets(data.existingRewards ?? [data.reward]);
@@ -329,13 +471,17 @@ export default function MerchantCampaignPreviewClient({
           // Notify any other open tabs in the same browser
           try {
             window.localStorage.setItem(syncEventKey, String(Date.now()));
+          } catch {
+            // ignore storage errors in restricted contexts
+          }
+          try {
             if (typeof BroadcastChannel !== 'undefined') {
               const ch = new BroadcastChannel(syncEventKey);
               ch.postMessage({ type: 'claimed', issuedRewardId: data.reward.issuedRewardId });
               ch.close();
             }
           } catch {
-            // ignore storage/channel errors
+            // ignore channel errors in restricted contexts
           }
         } else {
           // Offline non-DB fallback preview
@@ -376,15 +522,27 @@ export default function MerchantCampaignPreviewClient({
         }
       } catch {
         setPhase('idle');
+        setErrorTestId('bridge-claim-error');
         setErrorMessage(
           'Connection error while claiming your reward. Nothing was charged — please try again.'
         );
       } finally {
-        releaseCrossTabClaimLock(lockKey, tabOwnerIdRef.current);
+        if (lockHandle) {
+          lockHandle.release();
+        }
         claimInFlightRef.current = false;
       }
     },
-    [audioEnabled, config, lockKey, reducedMotion, serverBacked, syncEventKey]
+    [
+      applySessionData,
+      audioEnabled,
+      config,
+      lockKey,
+      reducedMotion,
+      requestSessionEndpoint,
+      serverBacked,
+      syncEventKey,
+    ]
   );
 
   // Animation replay strictly separated from claiming — never hits POST /claim!
@@ -415,7 +573,10 @@ export default function MerchantCampaignPreviewClient({
         } as React.CSSProperties
       }
     >
-      <main className="mx-auto max-w-lg px-4 pb-10 pt-5 sm:px-6 sm:pt-8">
+      <main
+        data-coordination-mode={coordinationMode}
+        className="mx-auto max-w-lg px-4 pb-10 pt-5 sm:px-6 sm:pt-8"
+      >
         {/* Merchant Identity Header — compact once reward ticket is revealed so QR stays above the fold */}
         {!showCompactHeader && (
           <div className="text-center">
@@ -598,6 +759,7 @@ export default function MerchantCampaignPreviewClient({
               {errorMessage && (
                 <div
                   role="alert"
+                  data-testid={errorTestId}
                   className="mb-3 rounded-2xl border border-red-300 bg-red-50 px-4 py-3 text-xs font-semibold text-red-900"
                 >
                   {errorMessage}

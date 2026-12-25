@@ -23,6 +23,22 @@ import {
   resolveGuestSessionCookieOptions,
 } from '../src/lib/bridge/codes';
 import { parseBridgeScannedInput } from '../src/lib/bridge/qr';
+import {
+  acquireCrossTabLock,
+  decideClaimActionAfterLockFailure,
+  releaseLocalStorageLock,
+  renewLocalStorageLock,
+  tryAcquireLocalStorageLock,
+  type StorageLike,
+  type WebLocksLike,
+} from '../src/lib/bridge/guest-session-coordinator';
+import {
+  copyTextToClipboard,
+  guardPendingCameraStream,
+  resolveCampaignPreviewContext,
+  resolveMerchantRecentScope,
+} from '../src/lib/bridge/client-safety';
+import { listRecentMerchantRedemptions } from '../src/lib/bridge/transactions';
 
 /**
  * BaraTrust Bridge — Phase 3F.3 Complete Defect Remediation Regression Suite
@@ -67,7 +83,91 @@ async function createSeededPglite() {
   return { db, adapter };
 }
 
-test('DEF-001: GET /session pre-mints signed guest cookie & client coordinates simultaneous tabs', () => {
+function createMemoryStorage(): StorageLike {
+  const map = new Map<string, string>();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k)! : null),
+    setItem: (k, v) => {
+      map.set(k, v);
+    },
+    removeItem: (k) => {
+      map.delete(k);
+    },
+  };
+}
+
+function createThrowingStorage(): StorageLike {
+  const err = () => {
+    throw new Error('SecurityError: storage unavailable');
+  };
+  return {
+    getItem: err,
+    setItem: err,
+    removeItem: err,
+  };
+}
+
+function createMockWebLocks(): WebLocksLike {
+  const held = new Set<string>();
+  const waiters = new Map<string, Array<() => void>>();
+
+  const releaseName = (name: string) => {
+    held.delete(name);
+    const q = waiters.get(name);
+    if (q && q.length > 0) {
+      const next = q.shift()!;
+      next();
+    }
+  };
+
+  return {
+    async request<T>(
+      name: string,
+      options: { mode?: 'exclusive' | 'shared'; ifAvailable?: boolean; signal?: AbortSignal },
+      callback: (lock: { name: string; mode: string } | null) => Promise<T> | T
+    ): Promise<T> {
+      if (options.ifAvailable && held.has(name)) {
+        return callback(null);
+      }
+
+      if (held.has(name)) {
+        await new Promise<void>((resolve, reject) => {
+          if (options.signal?.aborted) {
+            const abortErr = new Error('Lock wait aborted');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+            return;
+          }
+          const q = waiters.get(name) ?? [];
+          const wake = () => {
+            options.signal?.removeEventListener('abort', onAbort);
+            resolve();
+          };
+          const onAbort = () => {
+            const idx = q.indexOf(wake);
+            if (idx >= 0) q.splice(idx, 1);
+            const abortErr = new Error('Lock wait aborted');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+          };
+          q.push(wake);
+          waiters.set(name, q);
+          options.signal?.addEventListener('abort', onAbort, { once: true });
+        });
+      }
+
+      held.add(name);
+      try {
+        return await callback({ name, mode: options.mode ?? 'exclusive' });
+      } finally {
+        releaseName(name);
+      }
+    },
+  };
+}
+
+test('DEF-001 (source + behavioral): GET /session cookie init, readonly guard, and fail-honest cross-tab lock coordination', async () => {
+  // Retain source-level assertions
   const sessionRoute = fs.readFileSync(
     path.join(REPO_ROOT, 'src/app/api/bridge/play/[merchant]/[campaign]/session/route.ts'),
     'utf8'
@@ -78,11 +178,146 @@ test('DEF-001: GET /session pre-mints signed guest cookie & client coordinates s
   );
   assert.match(sessionRoute, /createSignedGuestSessionToken/);
   assert.match(sessionRoute, /resolveGuestSessionCookieOptions/);
-  assert.match(previewClient, /tryAcquireCrossTabClaimLock/);
+  assert.match(sessionRoute, /isReadOnlyCheck/);
+  assert.match(sessionRoute, /guestCookieEstablished/);
+  assert.match(previewClient, /acquireCrossTabLock/);
+  assert.match(previewClient, /decideClaimActionAfterLockFailure/);
   assert.match(previewClient, /BroadcastChannel/);
+
+  // Behavioral 1: localStorage throwing NEVER returns ok=true
+  const throwingStorage = createThrowingStorage();
+  const brokenAttempt = tryAcquireLocalStorageLock(throwingStorage, 'k1', 'tab-a', 3000, 1000);
+  assert.deepEqual(brokenAttempt, { ok: false, reason: 'storage_unavailable' });
+
+  // Behavioral 2: localStorage write/contention, heartbeat renewal, and abandoned-lock expiry
+  const mem = createMemoryStorage();
+  assert.deepEqual(tryAcquireLocalStorageLock(mem, 'k2', 'tab-a', 3000, 1000), { ok: true });
+  assert.deepEqual(tryAcquireLocalStorageLock(mem, 'k2', 'tab-b', 3000, 2000), {
+    ok: false,
+    reason: 'held_by_other',
+  });
+  // Active heartbeat extends lease past original 4000ms expiry
+  assert.equal(renewLocalStorageLock(mem, 'k2', 'tab-a', 3000, 3500), true);
+  assert.deepEqual(tryAcquireLocalStorageLock(mem, 'k2', 'tab-b', 3000, 5000), {
+    ok: false,
+    reason: 'held_by_other',
+  });
+  // Abandoned lock (no further heartbeat) expires cleanly at t=6600 -> tab-b safely takes over
+  assert.deepEqual(tryAcquireLocalStorageLock(mem, 'k2', 'tab-b', 3000, 6600), { ok: true });
+  releaseLocalStorageLock(mem, 'k2', 'tab-b');
+  assert.equal(mem.getItem('k2'), null);
+
+  // Behavioral 3: Web Locks coordinates simultaneous tabs even when localStorage throws!
+  const mockLocks = createMockWebLocks();
+  const h1 = await acquireCrossTabLock({
+    lockKey: 'wl-1',
+    ownerId: 'tab-1',
+    locks: mockLocks,
+    storage: throwingStorage,
+    waitTimeoutMs: 500,
+  });
+  assert.equal(h1.acquired, true);
+  assert.equal(h1.mechanism, 'web_locks');
+  assert.equal(h1.waitedForPeer, false);
+
+  // Contending tab times out cleanly when holder does not release (never silently proceeds!)
+  const timedOut = await acquireCrossTabLock({
+    lockKey: 'wl-1',
+    ownerId: 'tab-2',
+    locks: mockLocks,
+    storage: throwingStorage,
+    waitTimeoutMs: 40,
+  });
+  assert.deepEqual(timedOut, { acquired: false, reason: 'contended_timeout' });
+
+  // Releasing h1 allows waiting tab-3 to acquire cleanly with waitedForPeer=true
+  const waitP = acquireCrossTabLock({
+    lockKey: 'wl-1',
+    ownerId: 'tab-3',
+    locks: mockLocks,
+    storage: throwingStorage,
+    waitTimeoutMs: 500,
+  });
+  setTimeout(() => h1.release(), 25);
+  const h3 = await waitP;
+  assert.equal(h3.acquired, true);
+  assert.equal(h3.mechanism, 'web_locks');
+  assert.equal(h3.waitedForPeer, true);
+  h3.release();
+
+  // Behavioral 4: localStorage fallback when Web Locks is absent -> contention timeout returns contended_timeout
+  const mem2 = createMemoryStorage();
+  const ls1 = await acquireCrossTabLock({
+    lockKey: 'ls-1',
+    ownerId: 'tab-1',
+    locks: null,
+    storage: mem2,
+    waitTimeoutMs: 100,
+    leaseTtlMs: 3000,
+    heartbeatMs: 200,
+    pollIntervalMs: 15,
+  });
+  assert.equal(ls1.acquired, true);
+  assert.equal(ls1.mechanism, 'local_storage');
+  const lsTimeout = await acquireCrossTabLock({
+    lockKey: 'ls-1',
+    ownerId: 'tab-2',
+    locks: null,
+    storage: mem2,
+    waitTimeoutMs: 50,
+    leaseTtlMs: 3000,
+    pollIntervalMs: 15,
+  });
+  assert.deepEqual(lsTimeout, { acquired: false, reason: 'contended_timeout' });
+  ls1.release();
+
+  // Behavioral 5: Both Web Locks and localStorage unavailable -> explicitly returns storage_unavailable
+  const bothBroken = await acquireCrossTabLock({
+    lockKey: 'broken-1',
+    ownerId: 'tab-1',
+    locks: null,
+    storage: throwingStorage,
+    waitTimeoutMs: 50,
+  });
+  assert.deepEqual(bothBroken, { acquired: false, reason: 'storage_unavailable' });
+
+  // Behavioral 6: Fail-honest claim decision matrix
+  assert.equal(
+    decideClaimActionAfterLockFailure({
+      failureReason: 'contended_timeout',
+      hasActiveRewardAfterSessionCheck: false,
+      guestCookieEstablished: true,
+    }),
+    'block_contended'
+  );
+  assert.equal(
+    decideClaimActionAfterLockFailure({
+      failureReason: 'contended_timeout',
+      hasActiveRewardAfterSessionCheck: true,
+      guestCookieEstablished: true,
+    }),
+    'restore_existing'
+  );
+  assert.equal(
+    decideClaimActionAfterLockFailure({
+      failureReason: 'storage_unavailable',
+      hasActiveRewardAfterSessionCheck: false,
+      guestCookieEstablished: false,
+    }),
+    'block_cookies_required'
+  );
+  assert.equal(
+    decideClaimActionAfterLockFailure({
+      failureReason: 'storage_unavailable',
+      hasActiveRewardAfterSessionCheck: false,
+      guestCookieEstablished: true,
+    }),
+    'proceed_cookie_verified_fallback'
+  );
 });
 
-test('DEF-002: Operator redemption route supports merchant selection & /recent accepts ?merchantId= for admins only', () => {
+test('DEF-002 (source + behavioral): Operator redemption scope, RBAC isolation, end-to-end DB redemption, and merchant switch clearing', async () => {
+  // Retain source-level assertions
   const recentRoute = fs.readFileSync(
     path.join(REPO_ROOT, 'src/app/api/bridge/merchant/recent/route.ts'),
     'utf8'
@@ -95,10 +330,125 @@ test('DEF-002: Operator redemption route supports merchant selection & /recent a
     path.join(REPO_ROOT, 'src/components/bridge/MerchantRedeemClient.tsx'),
     'utf8'
   );
-  assert.match(recentRoute, /searchParams\.get\(['"]merchantId['"]\)/);
-  assert.match(recentRoute, /Cross-merchant access is forbidden/);
+  assert.match(recentRoute, /resolveMerchantRecentScope/);
   assert.match(redeemPage, /operatorMerchantOptions/);
   assert.match(redeemClient, /operator-redeem-merchant-select/);
+  assert.match(redeemClient, /handleOperatorMerchantSwitch/);
+  assert.match(redeemClient, /setRecentItems\(\[\]\)/);
+
+  // Behavioral 1: resolveMerchantRecentScope RBAC matrix
+  const merchantA = '11111111-1111-4111-8111-111111111111';
+  const merchantB = '22222222-2222-4222-8222-222222222222';
+  assert.deepEqual(
+    resolveMerchantRecentScope({
+      isBaratrustAdmin: true,
+      activeMerchantId: null,
+      requestedMerchantIdRaw: merchantB,
+    }),
+    { ok: true, targetMerchantId: merchantB }
+  );
+  assert.deepEqual(
+    resolveMerchantRecentScope({
+      isBaratrustAdmin: false,
+      activeMerchantId: merchantA,
+      requestedMerchantIdRaw: merchantB,
+    }),
+    { ok: false, status: 403, error: 'Cross-merchant access is forbidden.' }
+  );
+  assert.deepEqual(
+    resolveMerchantRecentScope({
+      isBaratrustAdmin: false,
+      activeMerchantId: merchantA,
+      requestedMerchantIdRaw: null,
+    }),
+    { ok: true, targetMerchantId: merchantA }
+  );
+
+  // Behavioral 2: Full PGlite operator redemption on Merchant B while Merchant A stays isolated at $0
+  const { db, adapter } = await createSeededPglite();
+  try {
+    const mA = (await db.query<{ id: string }>(
+      `INSERT INTO bridge_merchants (slug, business_name, tagline, primary_color, accent_color, surface_color, status)
+       VALUES ('def2-alpha', 'Alpha Golf', 'QA', '#143B2E', '#D97706', '#FAF7F0', 'active') RETURNING id`
+    )).rows[0];
+    const mB = (await db.query<{ id: string }>(
+      `INSERT INTO bridge_merchants (slug, business_name, tagline, primary_color, accent_color, surface_color, status)
+       VALUES ('def2-beta', 'Beta Goods', 'QA', '#7C2D12', '#D97706', '#FAF7F0', 'active') RETURNING id`
+    )).rows[0];
+    const lB = (await db.query<{ id: string }>(
+      `INSERT INTO bridge_locations (merchant_id, name, address_line, city, state, postal_code, business_timezone, is_active)
+       VALUES ($1, 'Main St', '2 St', 'Louisville', 'KY', '40202', 'America/Kentucky/Louisville', true) RETURNING id`,
+      [mB.id]
+    )).rows[0];
+    const opUser = (await db.query<{ id: string }>(
+      `INSERT INTO bridge_users (clerk_user_id, email, display_name, is_baratrust_admin)
+       VALUES ('clerk_def2_operator', 'operator@example.test', 'BaraTrust Operator', true) RETURNING id`
+    )).rows[0];
+    const cB = (await db.query<{ id: string }>(
+      `INSERT INTO bridge_campaigns (merchant_id, location_id, slug, name, experience_template, status, business_timezone, starts_at, ends_at, max_promotional_exposure_cents)
+       VALUES ($1, $2, 'beta-offer', 'Beta Offer', 'guaranteed-offer', 'active', 'America/Kentucky/Louisville', '2026-06-01T00:00:00Z', '2026-07-01T00:00:00Z', 50000) RETURNING id`,
+      [mB.id, lB.id]
+    )).rows[0];
+    await db.query(
+      `INSERT INTO bridge_campaign_configs (campaign_id, merchant_id, eligible_weekdays, window_start_minute, window_end_minute, headline, subheadline, cta_label, participation_policy, cooldown_seconds, allow_multiple_outstanding, service_fee_cents, default_incrementality_bps, default_margin_bps)
+       VALUES ($1, $2, '[0,1,2,3,4,5,6]'::jsonb, 0, 1439, 'Beta', 'Sub', 'Claim', 'rolling_24h', 86400, false, 49900, 6000, 6500)`,
+      [cB.id, mB.id]
+    );
+    await db.query(
+      `INSERT INTO bridge_reward_definitions (campaign_id, merchant_id, code_prefix, title, is_price_discount, retail_value_cents, discount_cents, physical_cogs_cents, min_spend_cents, max_inventory)
+       VALUES ($1, $2, 'BT', '$8 Off $40+', true, 800, 800, 0, 4000, 20)`,
+      [cB.id, mB.id]
+    );
+
+    const now = new Date('2026-06-15T18:00:00Z');
+    const issued = await issueServerReward(adapter, {
+      merchantSlug: 'def2-beta',
+      campaignSlug: 'beta-offer',
+      sessionTokenHash: createSignedGuestSessionToken().sessionTokenHash,
+      now,
+    });
+    assert.ok(issued.ok);
+
+    // Operator looks up Merchant B reward under Merchant B scope -> valid_and_eligible
+    const lookupB = await lookupRewardForMerchant(adapter, {
+      merchantId: mB.id,
+      locationId: null,
+      parsedInput: parseBridgeScannedInput(issued.reward.manualCode),
+      now,
+    });
+    assert.equal(lookupB.canRedeem, true);
+
+    // Operator completes redemption on Merchant B ($50 subtotal - $8 discount = $42 net paid)
+    const redeemB = await recordAtomicRedemptionAndTransaction(adapter, {
+      merchantId: mB.id,
+      locationId: lB.id,
+      campaignId: cB.id,
+      issuedRewardId: issued.reward.issuedRewardId,
+      redeemedByUserId: opUser.id,
+      idempotencyKey: 'def2-op-redeem-1',
+      subtotalCents: 5000,
+      now,
+    });
+    assert.ok(redeemB.ok);
+    assert.equal(redeemB.netPaidCents, 4200);
+    assert.equal(redeemB.discountCents, 800);
+
+    // Merchant B Recent + Dashboard show exact $42.00 net paid; Merchant A Recent has 0 rows
+    const recentB = await listRecentMerchantRedemptions(adapter, { merchantId: mB.id, limit: 10 });
+    const recentA = await listRecentMerchantRedemptions(adapter, { merchantId: mA.id, limit: 10 });
+    assert.equal(recentB.length, 1);
+    assert.equal(recentB[0].manualCode, issued.reward.manualCode);
+    assert.equal(recentB[0].netPaidCents, 4200);
+    assert.equal(recentA.length, 0);
+
+    const dashB = await loadMerchantDashboardAnalytics(adapter, { merchantId: mB.id, campaignId: cB.id, now });
+    assert.equal(dashB?.financials.recorded.completedTransactionCount, 1);
+    assert.equal(dashB?.financials.recorded.preDiscountSubtotalCents, 5000);
+    assert.equal(dashB?.financials.recorded.customerBillDiscountsCents, 800);
+    assert.equal(dashB?.financials.recorded.actualNetPaidCents, 4200);
+  } finally {
+    await db.close();
+  }
 });
 
 test('DEF-003: Voided and refunded transactions are excluded from active redeemed counts while preserving audit history', async () => {
@@ -297,6 +647,12 @@ test('DEF-005: Conflicting reversal idempotencyKey reuse throws BridgeIdempotenc
       BridgeIdempotencyConflictError
     );
 
+    // Same tx + DIFFERENT reversalType => MUST ALSO throw BridgeIdempotencyConflictError!
+    await assert.rejects(
+      () => recordTransactionReversal(adapter, { merchantId: m.id, transactionId: r1.transactionId, reversalType: 'refund_cogs_incurred', reason: 'Type mismatch', actorUserId: u.id, actorRole: 'merchant_owner', idempotencyKey: 'shared-rev-key' }),
+      BridgeIdempotencyConflictError
+    );
+
     const r2Row = (await db.query<{ status: string }>(`SELECT status FROM bridge_transactions WHERE id = $1`, [r2.transactionId])).rows[0];
     assert.equal(r2Row.status, 'completed');
   } finally {
@@ -366,29 +722,76 @@ test('DEF-006: Paused & ended campaigns preserve customer pass visibility and al
   }
 });
 
-test('DEF-007, DEF-008, DEF-009, DEF-010, DEF-011: Clipboard honesty, environment footer, HTTPS cookie flag, camera unmount cleanup, mobile Sign Out target', () => {
-  // DEF-007: Clipboard catch block never claims Copied!
+test('DEF-007, DEF-008, DEF-009, DEF-010, DEF-011 (source + behavioral): Clipboard honesty, environment footer, HTTPS cookie flag, camera unmount cleanup, mobile Sign Out target', async () => {
+  // DEF-007: Source-level + behavioral clipboard rejection & unavailable handling
   const ticketSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/components/bridge/DigitalRewardTicket.tsx'), 'utf8');
-  const copyFn = ticketSrc.match(/const handleCopyCode[\s\S]*?\};/);
-  assert.ok(copyFn);
-  assert.doesNotMatch(copyFn[0].split('catch')[1] || '', /setCopyStatus\(['"]copied['"]\)/);
+  assert.match(ticketSrc, /copyTextToClipboard/);
+  assert.match(ticketSrc, /Copy Unavailable/);
+  assert.equal(
+    await copyTextToClipboard({ writeText: async () => {} }, 'FP-1234-5678'),
+    'copied'
+  );
+  assert.equal(
+    await copyTextToClipboard(
+      {
+        writeText: async () => {
+          throw new Error('NotAllowedError');
+        },
+      },
+      'FP-1234-5678'
+    ),
+    'failed'
+  );
+  assert.equal(await copyTextToClipboard(null, 'FP-1234-5678'), 'failed');
 
-  // DEF-008: No stale Phase 3C disclosure string; gated on isSyntheticPreview
+  // DEF-008: Source-level + behavioral environment disclosure gating (no stale Phase 3C text)
   const previewSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/components/bridge/MerchantCampaignPreviewClient.tsx'), 'utf8');
   assert.doesNotMatch(previewSrc, /Phase 3C development mode/);
   assert.match(previewSrc, /\{config\.campaign\.isSyntheticPreview && \(/);
+  assert.deepEqual(
+    resolveCampaignPreviewContext({ isStagingOrPreview: false, isLocalSandbox: false }),
+    { isSyntheticPreview: false, previewEnvironment: 'production' }
+  );
+  assert.deepEqual(
+    resolveCampaignPreviewContext({ isStagingOrPreview: true, isLocalSandbox: false }),
+    { isSyntheticPreview: true, previewEnvironment: 'staging' }
+  );
+  assert.deepEqual(
+    resolveCampaignPreviewContext({ isStagingOrPreview: false, isLocalSandbox: true }),
+    { isSyntheticPreview: true, previewEnvironment: 'local' }
+  );
 
   // DEF-009: HTTPS cookie secure flag active on Vercel Preview/Staging & Production, false on plain local HTTP
-  assert.equal(resolveGuestSessionCookieOptions({ VERCEL: '1', VERCEL_ENV: 'preview' }).secure, true);
+  const previewOpts = resolveGuestSessionCookieOptions({ VERCEL: '1', VERCEL_ENV: 'preview' });
+  assert.equal(previewOpts.secure, true);
+  assert.equal(previewOpts.httpOnly, true);
+  assert.equal(previewOpts.sameSite, 'lax');
   assert.equal(resolveGuestSessionCookieOptions({ BRIDGE_RUNTIME_ENV: 'staging' }).secure, true);
   assert.equal(resolveGuestSessionCookieOptions({ VERCEL_ENV: 'production' }).secure, true);
   assert.equal(resolveGuestSessionCookieOptions({ NODE_ENV: 'development' }).secure, false);
 
-  // DEF-010: QrCameraScanner stops tracks if unmounted during getUserMedia
+  // DEF-010: Source-level + behavioral QrCameraScanner unmount-during-getUserMedia cleanup
   const scannerSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/components/bridge/QrCameraScanner.tsx'), 'utf8');
-  assert.match(scannerSrc, /if \(!mountedRef\.current\)/);
+  assert.match(scannerSrc, /guardPendingCameraStream/);
+  let stoppedCount = 0;
+  const fakeStream = {
+    getTracks: () => [
+      { stop: () => { stoppedCount += 1; } },
+      { stop: () => { stoppedCount += 1; } },
+    ],
+  };
+  assert.deepEqual(guardPendingCameraStream(fakeStream, true), {
+    attached: true,
+    stoppedTracksCount: 0,
+  });
+  assert.equal(stoppedCount, 0);
+  assert.deepEqual(guardPendingCameraStream(fakeStream, false), {
+    attached: false,
+    stoppedTracksCount: 2,
+  });
+  assert.equal(stoppedCount, 2);
 
-  // DEF-011: Cashier Sign Out button >= 40px touch target
+  // DEF-011: Cashier Sign Out button >= 40px touch target & sandbox controls >= 36px (measured live in UI-TOUCH-02)
   const redeemSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/components/bridge/MerchantRedeemClient.tsx'), 'utf8');
   assert.match(redeemSrc, /testId="bridge-sign-out-button"[\s\S]{0,160}min-h-\[40px\]/);
 });

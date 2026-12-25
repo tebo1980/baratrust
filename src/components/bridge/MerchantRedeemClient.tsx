@@ -117,6 +117,7 @@ export default function MerchantRedeemClient({
   const [recentError, setRecentError] = useState<string | null>(null);
 
   const subtotalInputRef = useRef<HTMLInputElement | null>(null);
+  const merchantScopeVersionRef = useRef(0);
 
   const selectedOperatorMerchant = operatorMerchantOptions.find(
     (m) => m.id === selectedMerchantId
@@ -124,6 +125,7 @@ export default function MerchantRedeemClient({
 
   const fetchRecent = useCallback(async () => {
     if (!staff) return;
+    const scopeVersion = merchantScopeVersionRef.current;
     setLoadingRecent(true);
     setRecentError(null);
     try {
@@ -132,15 +134,21 @@ export default function MerchantRedeemClient({
         : '';
       const res = await fetch(`/api/bridge/merchant/recent${qs}`, { cache: 'no-store' });
       const data = await res.json();
+      if (scopeVersion !== merchantScopeVersionRef.current) return;
       if (!res.ok) {
+        setRecentItems([]);
         setRecentError(data.error || 'Unable to load recent redemptions.');
         return;
       }
       setRecentItems(data.items ?? []);
     } catch {
+      if (scopeVersion !== merchantScopeVersionRef.current) return;
+      setRecentItems([]);
       setRecentError('Connection error while loading recent redemptions.');
     } finally {
-      setLoadingRecent(false);
+      if (scopeVersion === merchantScopeVersionRef.current) {
+        setLoadingRecent(false);
+      }
     }
   }, [selectedMerchantId, staff]);
 
@@ -154,6 +162,7 @@ export default function MerchantRedeemClient({
     const trimmed = rawCodeOrQr.trim();
     if (!trimmed) return;
 
+    const scopeVersion = merchantScopeVersionRef.current;
     setLookingUp(true);
     setLookupError(null);
     setConfirmError(null);
@@ -175,6 +184,7 @@ export default function MerchantRedeemClient({
         }),
       });
       const data = await res.json();
+      if (scopeVersion !== merchantScopeVersionRef.current) return;
       if (!res.ok) {
         setLookupResult(null);
         setLookupError(data.error || 'Unable to verify reward code.');
@@ -190,12 +200,15 @@ export default function MerchantRedeemClient({
         }, 60);
       }
     } catch {
+      if (scopeVersion !== merchantScopeVersionRef.current) return;
       setLookupResult(null);
       setLookupError(
         'Connection interrupted while verifying reward. Offline redemption is not enabled — check internet connection and retry.'
       );
     } finally {
-      setLookingUp(false);
+      if (scopeVersion === merchantScopeVersionRef.current) {
+        setLookingUp(false);
+      }
     }
   }, [selectedMerchantId]);
 
@@ -221,6 +234,7 @@ export default function MerchantRedeemClient({
       return;
     }
 
+    const scopeVersion = merchantScopeVersionRef.current;
     setConfirming(true);
     setConfirmError(null);
     setUncertainNetworkError(false);
@@ -243,6 +257,7 @@ export default function MerchantRedeemClient({
       });
 
       const data = await res.json();
+      if (scopeVersion !== merchantScopeVersionRef.current) return;
       if (!res.ok || !data.ok) {
         setConfirmError(data.error || 'Redemption could not be completed.');
         return;
@@ -252,13 +267,16 @@ export default function MerchantRedeemClient({
       setLookupResult(null);
       setManualInput('');
     } catch {
+      if (scopeVersion !== merchantScopeVersionRef.current) return;
       // Never falsely indicate success on connection failure — keep same idempotencyKey for safe retry!
       setUncertainNetworkError(true);
       setConfirmError(
         'Connection interrupted before confirmation returned. Tap "Retry Confirmation" safely (protected against duplicate charges) or check Recent Redemptions.'
       );
     } finally {
-      setConfirming(false);
+      if (scopeVersion === merchantScopeVersionRef.current) {
+        setConfirming(false);
+      }
     }
   };
 
@@ -274,6 +292,17 @@ export default function MerchantRedeemClient({
     setCustomerType('unknown');
     setPosReference('');
     setIdempotencyKey(generateIdempotencyKey());
+  };
+
+  const handleOperatorMerchantSwitch = (nextMerchantId: string | null) => {
+    merchantScopeVersionRef.current += 1;
+    setSelectedMerchantId(nextMerchantId);
+    setLookingUp(false);
+    setConfirming(false);
+    setLoadingRecent(false);
+    setRecentItems([]);
+    setRecentError(null);
+    handleNextCustomer();
   };
 
   const handleSandboxActorSwitch = (actorKey: string) => {
@@ -426,8 +455,7 @@ export default function MerchantRedeemClient({
                   data-testid="operator-redeem-merchant-select"
                   value={selectedMerchantId || ''}
                   onChange={(e) => {
-                    setSelectedMerchantId(e.target.value || null);
-                    handleNextCustomer();
+                    handleOperatorMerchantSwitch(e.target.value || null);
                   }}
                   className="min-h-[38px] rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-900"
                 >

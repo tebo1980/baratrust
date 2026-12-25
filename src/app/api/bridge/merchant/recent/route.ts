@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { authorizeBridgeOperation } from '@/lib/bridge/auth';
+import { resolveMerchantRecentScope } from '@/lib/bridge/client-safety';
 import {
   getBridgeActiveDbAdapter,
   resolveServerBridgeStaffSession,
@@ -26,34 +27,15 @@ export async function GET(req: Request) {
   }
 
   const url = new URL(req.url);
-  const requestedMerchantIdRaw = url.searchParams.get('merchantId')?.trim() || null;
-  const requestedMerchantId =
-    requestedMerchantIdRaw && /^[0-9a-f-]{36}$/i.test(requestedMerchantIdRaw)
-      ? requestedMerchantIdRaw
-      : null;
-
-  // Non-admins can NEVER override their assigned merchant; verified BaraTrust Operators
-  // can scope to a specific merchant via `?merchantId=` (DEF-002).
-  if (
-    requestedMerchantId &&
-    !staffSession.principal.isBaratrustAdmin &&
-    requestedMerchantId !== staffSession.activeMerchantId
-  ) {
-    return NextResponse.json(
-      { error: 'Cross-merchant access is forbidden.' },
-      { status: 403 }
-    );
+  const scope = resolveMerchantRecentScope({
+    isBaratrustAdmin: staffSession.principal.isBaratrustAdmin,
+    activeMerchantId: staffSession.activeMerchantId,
+    requestedMerchantIdRaw: url.searchParams.get('merchantId'),
+  });
+  if (!scope.ok) {
+    return NextResponse.json({ error: scope.error }, { status: scope.status });
   }
-
-  const targetMerchantId =
-    (staffSession.principal.isBaratrustAdmin ? requestedMerchantId : null) ??
-    staffSession.activeMerchantId;
-  if (!targetMerchantId) {
-    return NextResponse.json(
-      { error: 'No active merchant assignment found for this staff account.' },
-      { status: 403 }
-    );
-  }
+  const targetMerchantId = scope.targetMerchantId;
 
   const authz = authorizeBridgeOperation({
     principal: staffSession.principal,

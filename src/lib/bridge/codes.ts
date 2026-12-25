@@ -15,6 +15,30 @@ import crypto from 'crypto';
 
 export const BRIDGE_GUEST_SESSION_COOKIE = 'bt_bridge_sess';
 
+/**
+ * Resolves secure cookie options for the anonymous Bridge guest session cookie.
+ * Enables `secure: true` on ALL HTTPS deployments (including Vercel Preview/Staging
+ * and Production) while remaining `false` on plain local `http://127.0.0.1` test servers.
+ */
+export function resolveGuestSessionCookieOptions(
+  env: Record<string, string | undefined> = process.env
+) {
+  const isHttpsDeployment =
+    env.VERCEL === '1' ||
+    env.VERCEL_ENV === 'production' ||
+    env.VERCEL_ENV === 'preview' ||
+    env.BRIDGE_RUNTIME_ENV === 'staging' ||
+    env.BRIDGE_RUNTIME_ENV === 'production';
+
+  return {
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    secure: isHttpsDeployment,
+    path: '/',
+    maxAge: 60 * 60 * 24 * 365,
+  };
+}
+
 const CROCKFORD_ALPHABET = '23456789ABCDEFGHJKMNPQRSTVWXYZ';
 
 function randomCrockfordChars(length: number): string {

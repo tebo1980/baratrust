@@ -21,3 +21,4 @@ import './bridge-phase3e.test';
 import './bridge-phase3e1.test';
 import './bridge-phase3e2.test';
 import './bridge-phase3f1-signin.test';
+import './bridge-phase3f3-remediation.test';

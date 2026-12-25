@@ -348,10 +348,14 @@ interface RawIssuedRewardRow extends Record<string, unknown> {
 function mapIssuedRewardToTicket(
   row: RawIssuedRewardRow,
   campaignStatus: string,
-  now: Date
+  now: Date,
+  existingRewardPolicyOnStop = 'honor_issued_valid',
+  campaignEndsAt?: Date | string
 ): CustomerIssuedRewardTicket {
   const expiresAtIso = toIso(row.expires_at);
-  const isExpiredByClock = new Date(expiresAtIso).getTime() <= now.getTime();
+  const nowMs = now.getTime();
+  const isExpiredByClock = new Date(expiresAtIso).getTime() <= nowMs;
+  const pastCampaignEnd = campaignEndsAt ? new Date(campaignEndsAt).getTime() <= nowMs : false;
   let effectiveStatus: EffectiveTicketStatus;
 
   if (row.status === 'redeemed') {
@@ -362,6 +366,11 @@ function mapIssuedRewardToTicket(
     effectiveStatus = 'expired';
   } else if (campaignStatus === 'paused') {
     effectiveStatus = 'temporarily_unavailable';
+  } else if (
+    campaignStatus === 'ended' &&
+    (existingRewardPolicyOnStop !== 'honor_issued_valid' || pastCampaignEnd)
+  ) {
+    effectiveStatus = 'expired';
   } else {
     effectiveStatus = 'available';
   }
@@ -442,22 +451,37 @@ export async function reserveInventoryAndIssueReward(
   const publicReference = input.publicReference ?? generateOpaqueRewardReference();
 
   return withBridgeTransaction(adapter, async (tx) => {
-    // Lock campaign row first to prevent exposure cap races
+    // Lock campaign row first to prevent exposure & campaign-wide issuance cap races (DEF-004).
+    // Uses to_jsonb(c)->>'campaign_issuance_cap' to remain compatible with pre-0006 schemas.
     const campRes = await tx.query<{
       id: string;
       status: string;
       max_promotional_exposure_cents: number;
       committed_exposure_cents: number;
+      campaign_issuance_cap: string | null;
     }>(
-      `SELECT id, status, max_promotional_exposure_cents, committed_exposure_cents
-         FROM bridge_campaigns
-        WHERE id = $1 AND merchant_id = $2
+      `SELECT c.id, c.status, c.max_promotional_exposure_cents, c.committed_exposure_cents,
+              (to_jsonb(c)->>'campaign_issuance_cap') AS campaign_issuance_cap
+         FROM bridge_campaigns c
+        WHERE c.id = $1 AND c.merchant_id = $2
         FOR UPDATE`,
       [input.campaignId, input.merchantId]
     );
     const camp = campRes.rows[0];
     if (!camp || camp.status !== 'active') {
       return null;
+    }
+
+    if (camp.campaign_issuance_cap !== null && camp.campaign_issuance_cap !== undefined) {
+      const capRes = await tx.query<{ total_issued: string }>(
+        `SELECT COALESCE(SUM(issued_count), 0)::text AS total_issued
+           FROM bridge_reward_definitions
+          WHERE campaign_id = $1 AND merchant_id = $2`,
+        [input.campaignId, input.merchantId]
+      );
+      if (Number(capRes.rows[0]?.total_issued ?? 0) >= Number(camp.campaign_issuance_cap)) {
+        return null;
+      }
     }
 
     const reserved = await tx.query<{
@@ -614,6 +638,8 @@ async function loadCampaignRowBySlugsTx(
     ends_at: Date | string;
     max_promotional_exposure_cents: number;
     committed_exposure_cents: number;
+    campaign_issuance_cap: number | null;
+    existing_reward_policy_on_stop: string;
     eligible_weekdays: number[];
     window_start_minute: number;
     window_end_minute: number;
@@ -631,6 +657,8 @@ async function loadCampaignRowBySlugsTx(
             c.experience_template, c.status AS campaign_status, c.allow_randomized_live,
             c.business_timezone, c.starts_at, c.ends_at,
             c.max_promotional_exposure_cents, c.committed_exposure_cents,
+            (to_jsonb(c)->>'campaign_issuance_cap')::int AS campaign_issuance_cap,
+            COALESCE(to_jsonb(c)->>'existing_reward_policy_on_stop', 'honor_issued_valid') AS existing_reward_policy_on_stop,
             cfg.eligible_weekdays, cfg.window_start_minute, cfg.window_end_minute,
             cfg.headline, cfg.subheadline, cfg.cta_label,
             cfg.participation_policy, cfg.cooldown_seconds, cfg.allow_multiple_outstanding
@@ -759,14 +787,27 @@ export async function getCustomerCampaignSessionState(
       [camp.campaign_id, camp.merchant_id]
     );
 
-    const anyAvailable = rewardDefs.rows.some((r) => {
-      const unitExposure = r.is_price_discount ? Number(r.discount_cents) : Number(r.physical_cogs_cents);
-      return (
-        Number(r.issued_count) < Number(r.max_inventory) &&
-        Number(camp.committed_exposure_cents) + unitExposure <=
-          Number(camp.max_promotional_exposure_cents)
-      );
-    });
+    const totalCampaignIssued = rewardDefs.rows.reduce(
+      (sum, r) => sum + Number(r.issued_count),
+      0
+    );
+    const campaignCapReached =
+      camp.campaign_issuance_cap !== null &&
+      camp.campaign_issuance_cap !== undefined &&
+      totalCampaignIssued >= Number(camp.campaign_issuance_cap);
+
+    const anyAvailable =
+      !campaignCapReached &&
+      rewardDefs.rows.some((r) => {
+        const unitExposure = r.is_price_discount
+          ? Number(r.discount_cents)
+          : Number(r.physical_cogs_cents);
+        return (
+          Number(r.issued_count) < Number(r.max_inventory) &&
+          Number(camp.committed_exposure_cents) + unitExposure <=
+            Number(camp.max_promotional_exposure_cents)
+        );
+      });
 
     const summary = buildPublicSummary(camp, rewardDefs.rows[0] ?? null);
     let tickets: CustomerIssuedRewardTicket[] = [];
@@ -792,7 +833,13 @@ export async function getCustomerCampaignSessionState(
           [sessRes.rows[0].id, camp.campaign_id, camp.merchant_id]
         );
         tickets = issuedRows.rows.map((r) =>
-          mapIssuedRewardToTicket(r, camp.campaign_status, now)
+          mapIssuedRewardToTicket(
+            r,
+            camp.campaign_status,
+            now,
+            camp.existing_reward_policy_on_stop,
+            camp.ends_at
+          )
         );
       }
     }
@@ -952,7 +999,13 @@ export async function issueServerReward(
     );
 
     const existingTickets = existingRows.rows.map((r) =>
-      mapIssuedRewardToTicket(r, camp.campaign_status, now)
+      mapIssuedRewardToTicket(
+        r,
+        camp.campaign_status,
+        now,
+        camp.existing_reward_policy_on_stop,
+        camp.ends_at
+      )
     );
 
     const policyConfig = {
@@ -984,6 +1037,27 @@ export async function issueServerReward(
         cooldown: eligibility,
         campaign: summary,
       };
+    }
+
+    // Atomically enforce campaign-wide issuance cap while holding FOR UPDATE on bridge_campaigns (DEF-004)
+    if (camp.campaign_issuance_cap !== null && camp.campaign_issuance_cap !== undefined) {
+      const totalCampaignIssuedRes = await tx.query<{ total_issued: string }>(
+        `SELECT COALESCE(SUM(issued_count), 0)::text AS total_issued
+           FROM bridge_reward_definitions
+          WHERE campaign_id = $1 AND merchant_id = $2`,
+        [camp.campaign_id, camp.merchant_id]
+      );
+      if (
+        Number(totalCampaignIssuedRes.rows[0]?.total_issued ?? 0) >=
+        Number(camp.campaign_issuance_cap)
+      ) {
+        return {
+          ok: false,
+          reason: 'inventory_exhausted',
+          message: 'All promotional passes for this campaign have been claimed.',
+          existingRewards: existingTickets,
+        };
+      }
     }
 
     // Filter rewards that still have remaining inventory
@@ -1234,6 +1308,7 @@ export async function lookupRewardForMerchant(
       location_name: string;
       campaign_name: string;
       campaign_status: string;
+      existing_reward_policy_on_stop: string;
       campaign_starts_at: Date | string;
       campaign_ends_at: Date | string;
       eligible_weekdays: number[];
@@ -1263,6 +1338,7 @@ export async function lookupRewardForMerchant(
       `SELECT ir.id AS issued_reward_id, ir.campaign_id, ir.merchant_id,
               c.location_id, m.business_name AS merchant_name, l.name AS location_name,
               c.name AS campaign_name, c.status AS campaign_status,
+              COALESCE(to_jsonb(c)->>'existing_reward_policy_on_stop', 'honor_issued_valid') AS existing_reward_policy_on_stop,
               c.starts_at AS campaign_starts_at, c.ends_at AS campaign_ends_at,
               cfg.eligible_weekdays, cfg.window_start_minute, cfg.window_end_minute,
               ir.manual_code, ir.public_reference, ir.status,
@@ -1398,8 +1474,14 @@ export async function lookupRewardForMerchant(
     }
 
     const nowMs = now.getTime();
+    const honoredAfterEarlyEnd =
+      row.campaign_status === 'ended' &&
+      row.existing_reward_policy_on_stop === 'honor_issued_valid' &&
+      nowMs >= new Date(row.campaign_starts_at).getTime() &&
+      nowMs < new Date(row.campaign_ends_at).getTime();
+
     if (
-      row.campaign_status !== 'active' ||
+      (row.campaign_status !== 'active' && !honoredAfterEarlyEnd) ||
       nowMs < new Date(row.campaign_starts_at).getTime() ||
       nowMs >= new Date(row.campaign_ends_at).getTime()
     ) {
@@ -1524,6 +1606,7 @@ export async function recordAtomicRedemptionAndTransaction(
     const campRes = await tx.query<{
       id: string;
       status: string;
+      existing_reward_policy_on_stop: string;
       location_id: string;
       starts_at: Date | string;
       ends_at: Date | string;
@@ -1532,7 +1615,9 @@ export async function recordAtomicRedemptionAndTransaction(
       window_start_minute: number | null;
       window_end_minute: number | null;
     }>(
-      `SELECT c.id, c.status, c.location_id, c.starts_at, c.ends_at, c.business_timezone,
+      `SELECT c.id, c.status,
+              COALESCE(to_jsonb(c)->>'existing_reward_policy_on_stop', 'honor_issued_valid') AS existing_reward_policy_on_stop,
+              c.location_id, c.starts_at, c.ends_at, c.business_timezone,
               cfg.eligible_weekdays, cfg.window_start_minute, cfg.window_end_minute
          FROM bridge_campaigns c
          LEFT JOIN bridge_campaign_configs cfg ON cfg.campaign_id = c.id AND cfg.merchant_id = c.merchant_id
@@ -1557,8 +1642,14 @@ export async function recordAtomicRedemptionAndTransaction(
       };
     }
     const nowMs = now.getTime();
+    const honoredAfterEarlyEnd =
+      camp.status === 'ended' &&
+      camp.existing_reward_policy_on_stop === 'honor_issued_valid' &&
+      nowMs >= new Date(camp.starts_at).getTime() &&
+      nowMs < new Date(camp.ends_at).getTime();
+
     if (
-      camp.status !== 'active' ||
+      (camp.status !== 'active' && !honoredAfterEarlyEnd) ||
       nowMs < new Date(camp.starts_at).getTime() ||
       nowMs >= new Date(camp.ends_at).getTime()
     ) {
@@ -1868,17 +1959,26 @@ export async function recordTransactionReversal(
   return withBridgeTransaction(adapter, async (tx) => {
     const existingRev = await tx.query<{
       id: string;
+      transaction_id: string;
       reversal_type: string;
       recovered_cogs_cents: number;
       incurred_cogs_cents: number;
     }>(
-      `SELECT id, reversal_type, recovered_cogs_cents, incurred_cogs_cents
+      `SELECT id, transaction_id, reversal_type, recovered_cogs_cents, incurred_cogs_cents
          FROM bridge_transaction_reversals
         WHERE merchant_id = $1 AND idempotency_key = $2`,
       [input.merchantId, input.idempotencyKey]
     );
     if (existingRev.rows[0]) {
       const prior = existingRev.rows[0];
+      if (
+        prior.transaction_id !== input.transactionId ||
+        prior.reversal_type !== input.reversalType
+      ) {
+        throw new BridgeIdempotencyConflictError(
+          'Idempotency key was already used for a different transaction reversal.'
+        );
+      }
       return {
         reversalId: prior.id,
         newStatus: prior.reversal_type === 'void_recoverable' ? 'voided' : 'refunded',

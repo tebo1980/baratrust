@@ -116,7 +116,7 @@ export default function DigitalRewardTicket({
   onReplayAnimation,
   extraAction,
 }: DigitalRewardTicketProps) {
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [savingImage, setSavingImage] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [remainingCooldownSec, setRemainingCooldownSec] = useState<number>(0);
@@ -146,12 +146,17 @@ export default function DigitalRewardTicket({
 
   const handleCopyCode = async () => {
     try {
-      await navigator.clipboard.writeText(manualCode);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2200);
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(manualCode);
+        setCopyStatus('copied');
+        window.setTimeout(() => setCopyStatus('idle'), 2200);
+        return;
+      }
+      throw new Error('Clipboard API unavailable');
     } catch {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2200);
+      // Never falsely claim "Copied!" when clipboard access is blocked or unavailable (DEF-007)
+      setCopyStatus('failed');
+      window.setTimeout(() => setCopyStatus('idle'), 3500);
     }
   };
 
@@ -422,11 +427,25 @@ export default function DigitalRewardTicket({
           <button
             type="button"
             onClick={handleCopyCode}
+            data-testid="bridge-copy-code-btn"
             className="min-h-[40px] shrink-0 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 transition hover:bg-slate-100"
           >
-            {copied ? 'Copied!' : 'Copy Code'}
+            {copyStatus === 'copied'
+              ? 'Copied!'
+              : copyStatus === 'failed'
+                ? 'Copy Unavailable'
+                : 'Copy Code'}
           </button>
         </div>
+        {copyStatus === 'failed' && (
+          <p
+            role="status"
+            data-testid="bridge-copy-failed-notice"
+            className="mt-1.5 text-center text-xs font-medium text-amber-800"
+          >
+            Clipboard access was blocked by your browser — select and copy the code above manually.
+          </p>
+        )}
 
         {/* Action Row: Save Reward + Refresh Status + Optional Replay */}
         <div className="mt-3.5 flex flex-wrap items-center gap-2">

@@ -36,22 +36,51 @@ export default async function MerchantRedeemPage({
       ? searchParams.merchantId
       : null;
 
+  let operatorMerchantOptions: Array<{
+    id: string;
+    name: string;
+    locationId: string | null;
+    locationName: string | null;
+  }> = [];
+
+  let effectiveTargetMerchantId = requestedMerchantId;
   let resolvedMerchantName = staffSession?.activeMerchantName ?? null;
   let resolvedLocationName = staffSession?.activeLocationName ?? null;
-  if (adapter && requestedMerchantId) {
-    const scopeRes = await withBridgeTransaction(adapter, async (tx) =>
-      tx.query<{ merchant_name: string; location_name: string | null }>(
-        `SELECT m.business_name AS merchant_name,
-                (SELECT l.name FROM bridge_locations l WHERE l.merchant_id = m.id ORDER BY l.created_at ASC LIMIT 1) AS location_name
+
+  if (adapter && staffSession?.principal.isBaratrustAdmin) {
+    const merchantsRes = await withBridgeTransaction(adapter, async (tx) =>
+      tx.query<{
+        id: string;
+        merchant_name: string;
+        location_id: string | null;
+        location_name: string | null;
+      }>(
+        `SELECT m.id,
+                m.business_name AS merchant_name,
+                (SELECT l.id FROM bridge_locations l WHERE l.merchant_id = m.id AND l.is_active = true ORDER BY l.created_at ASC LIMIT 1) AS location_id,
+                (SELECT l.name FROM bridge_locations l WHERE l.merchant_id = m.id AND l.is_active = true ORDER BY l.created_at ASC LIMIT 1) AS location_name
          FROM bridge_merchants m
-         WHERE m.id = $1
-         LIMIT 1`,
-        [requestedMerchantId]
+         WHERE m.status = 'active'
+         ORDER BY m.created_at ASC`
       )
     );
-    if (scopeRes.rows[0]) {
-      resolvedMerchantName = scopeRes.rows[0].merchant_name;
-      resolvedLocationName = scopeRes.rows[0].location_name;
+    operatorMerchantOptions = merchantsRes.rows.map((r) => ({
+      id: r.id,
+      name: r.merchant_name,
+      locationId: r.location_id,
+      locationName: r.location_name,
+    }));
+
+    const matched =
+      (requestedMerchantId
+        ? operatorMerchantOptions.find((m) => m.id === requestedMerchantId)
+        : null) ??
+      operatorMerchantOptions[0] ??
+      null;
+    if (matched) {
+      effectiveTargetMerchantId = matched.id;
+      resolvedMerchantName = matched.name;
+      resolvedLocationName = matched.locationName;
     }
   }
 
@@ -91,7 +120,8 @@ export default async function MerchantRedeemPage({
             }
           : null
       }
-      targetMerchantId={requestedMerchantId}
+      targetMerchantId={effectiveTargetMerchantId}
+      operatorMerchantOptions={operatorMerchantOptions}
       signedInUnmappedEmail={signedInUnmappedEmail}
       localTestAuthEnabled={localTestAuthEnabled}
       localActorOptions={

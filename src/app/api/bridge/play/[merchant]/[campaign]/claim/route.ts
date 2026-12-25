@@ -5,6 +5,7 @@ import { isBridgeSyntheticPreviewsEnabled } from '@/lib/bridge/campaign-config';
 import {
   BRIDGE_GUEST_SESSION_COOKIE,
   createSignedGuestSessionToken,
+  resolveGuestSessionCookieOptions,
   verifySignedGuestSessionToken,
 } from '@/lib/bridge/codes';
 import { generateLocalQrDataUrl } from '@/lib/bridge/qr';
@@ -150,13 +151,11 @@ export async function POST(
     );
 
     if (newCookieToSet) {
-      res.cookies.set(BRIDGE_GUEST_SESSION_COOKIE, newCookieToSet, {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: process.env.NODE_ENV === 'production' && process.env.VERCEL_ENV === 'production',
-        path: '/',
-        maxAge: 60 * 60 * 24 * 365,
-      });
+      res.cookies.set(
+        BRIDGE_GUEST_SESSION_COOKIE,
+        newCookieToSet,
+        resolveGuestSessionCookieOptions()
+      );
     }
 
     return res;

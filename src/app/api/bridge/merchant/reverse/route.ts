@@ -7,6 +7,7 @@ import {
 } from '@/lib/bridge/server-auth';
 import {
   BridgeAuthorizationError,
+  BridgeIdempotencyConflictError,
   recordTransactionReversal,
 } from '@/lib/bridge/transactions';
 import { readBoundedJsonBody } from '@/lib/security/public-guard';
@@ -93,6 +94,12 @@ export async function POST(req: Request) {
   } catch (error) {
     if (error instanceof BridgeAuthorizationError) {
       return NextResponse.json({ ok: false, error: error.message }, { status: 403 });
+    }
+    if (error instanceof BridgeIdempotencyConflictError) {
+      return NextResponse.json(
+        { ok: false, reason: 'idempotency_conflict', error: error.message },
+        { status: 409 }
+      );
     }
     return NextResponse.json(
       { ok: false, error: error instanceof Error ? error.message : 'Unable to reverse transaction.' },

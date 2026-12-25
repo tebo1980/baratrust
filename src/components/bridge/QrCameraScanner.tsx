@@ -43,6 +43,7 @@ export default function QrCameraScanner({
   const rafRef = useRef<number | null>(null);
   const unreadableTimerRef = useRef<number | null>(null);
   const activeRef = useRef(false);
+  const mountedRef = useRef(true);
 
   const stopCamera = useCallback(() => {
     activeRef.current = false;
@@ -65,7 +66,9 @@ export default function QrCameraScanner({
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       stopCamera();
     };
   }, [stopCamera]);
@@ -133,6 +136,12 @@ export default function QrCameraScanner({
         audio: false,
       });
 
+      // Prevent hardware camera track leak if scanner unmounted while permission prompt was open (DEF-010)
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
       streamRef.current = stream;
       activeRef.current = true;
       setCameraState('scanning');
@@ -158,6 +167,7 @@ export default function QrCameraScanner({
         }
       }, 6000);
     } catch (err) {
+      if (!mountedRef.current) return;
       const name = err instanceof Error ? err.name : '';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
         setCameraState('permission_denied');

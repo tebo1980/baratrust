@@ -21,6 +21,9 @@ interface EnrichedTicket extends CustomerIssuedRewardTicket {
 
 interface SessionApiResponse {
   serverNowIso: string;
+  campaign?: {
+    status: string;
+  };
   inventoryExhausted: boolean;
   activeReward: EnrichedTicket | null;
   existingRewards: EnrichedTicket[];
@@ -42,6 +45,48 @@ interface ClaimApiResponse {
 interface Props {
   config: BridgeMerchantCampaignConfig;
   serverBacked: boolean;
+  previewEnvironment?: 'production' | 'staging' | 'local';
+}
+
+const CLAIM_LOCK_TTL_MS = 10_000;
+
+function tryAcquireCrossTabClaimLock(lockKey: string, ownerId: string): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(lockKey);
+    const now = Date.now();
+    if (raw) {
+      const parsed = JSON.parse(raw) as { ownerId?: string; expiresAt?: number };
+      if (parsed.ownerId && parsed.ownerId !== ownerId && (parsed.expiresAt ?? 0) > now) {
+        return false;
+      }
+    }
+    window.localStorage.setItem(
+      lockKey,
+      JSON.stringify({ ownerId, expiresAt: now + CLAIM_LOCK_TTL_MS })
+    );
+    // Re-read to reduce simultaneous-tab race window before cookies exist (DEF-001)
+    const verify = JSON.parse(window.localStorage.getItem(lockKey) || '{}') as {
+      ownerId?: string;
+    };
+    return verify.ownerId === ownerId;
+  } catch {
+    return true;
+  }
+}
+
+function releaseCrossTabClaimLock(lockKey: string, ownerId: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.localStorage.getItem(lockKey);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as { ownerId?: string };
+    if (parsed.ownerId === ownerId) {
+      window.localStorage.removeItem(lockKey);
+    }
+  } catch {
+    // ignore storage errors in restricted contexts
+  }
 }
 
 /**
@@ -56,11 +101,13 @@ interface Props {
 export default function MerchantCampaignPreviewClient({
   config,
   serverBacked,
+  previewEnvironment = config.campaign.isSyntheticPreview ? 'local' : 'production',
 }: Props) {
   const [phase, setPhase] = useState<BridgeExperiencePhase>('idle');
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [initializing, setInitializing] = useState(serverBacked);
+  const [campaignStatus, setCampaignStatus] = useState<string>(config.campaign.status);
   const [activeTicket, setActiveTicket] = useState<EnrichedTicket | null>(null);
   const [allTickets, setAllTickets] = useState<EnrichedTicket[]>([]);
   const [cooldown, setCooldown] = useState<EligibilityDecision | null>(null);
@@ -72,6 +119,11 @@ export default function MerchantCampaignPreviewClient({
   const [replayingAnimation, setReplayingAnimation] = useState(false);
 
   const claimInFlightRef = useRef(false);
+  const tabOwnerIdRef = useRef<string>(
+    `tab-${Math.random().toString(36).slice(2)}-${Date.now()}`
+  );
+  const lockKey = `bt_bridge_claim_lock:${config.merchant.slug}:${config.campaign.slug}`;
+  const syncEventKey = `bt_bridge_claim_sync:${config.merchant.slug}:${config.campaign.slug}`;
   const isDarkSurface = config.campaign.experienceTemplate === 'mystery-lantern';
 
   useEffect(() => {
@@ -92,6 +144,9 @@ export default function MerchantCampaignPreviewClient({
         if (!res.ok) return;
         const data = (await res.json()) as SessionApiResponse;
         setServerNowIso(data.serverNowIso);
+        if (data.campaign?.status) {
+          setCampaignStatus(data.campaign.status);
+        }
         setInventoryExhausted(Boolean(data.inventoryExhausted));
         setCooldown(data.cooldown);
         setAllTickets(data.existingRewards ?? []);
@@ -105,6 +160,10 @@ export default function MerchantCampaignPreviewClient({
             setPersistenceNotice('This reward has expired.');
           } else if (data.activeReward.effectiveStatus === 'cancelled') {
             setPersistenceNotice('This reward has been cancelled.');
+          } else if (data.activeReward.effectiveStatus === 'temporarily_unavailable') {
+            setPersistenceNotice(
+              'This campaign is temporarily paused. Your saved pass is preserved and will become redeemable again when the campaign resumes.'
+            );
           } else if (data.activeReward.effectiveStatus === 'available') {
             setPersistenceNotice('Your reward is still here!');
           } else if (data.cooldown?.friendlyMessage) {
@@ -127,6 +186,28 @@ export default function MerchantCampaignPreviewClient({
       fetchServerSession(true);
     }
   }, [fetchServerSession, serverBacked]);
+
+  // Synchronize reward state across tabs opened in the same browser (DEF-001)
+  useEffect(() => {
+    if (!serverBacked || typeof window === 'undefined') return;
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === syncEventKey) {
+        fetchServerSession(true);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel(syncEventKey);
+      channel.onmessage = () => {
+        fetchServerSession(true);
+      };
+    }
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      if (channel) channel.close();
+    };
+  }, [fetchServerSession, serverBacked, syncEventKey]);
 
   // Lightweight visible-tab status synchronization (no WebSockets!) while ticket is available
   useEffect(() => {
@@ -173,6 +254,34 @@ export default function MerchantCampaignPreviewClient({
 
       try {
         if (serverBacked) {
+          // Cross-tab lock prevents simultaneous tabs from issuing 2 rewards before cookies settle (DEF-001)
+          const acquired = tryAcquireCrossTabClaimLock(lockKey, tabOwnerIdRef.current);
+          if (!acquired) {
+            for (let waitStep = 0; waitStep < 20; waitStep += 1) {
+              await new Promise<void>((resolve) => window.setTimeout(resolve, 150));
+              if (tryAcquireCrossTabClaimLock(lockKey, tabOwnerIdRef.current)) {
+                break;
+              }
+            }
+            // Refresh session first — if sibling tab already issued the reward, display it cleanly
+            const sessionRes = await fetch(
+              `/api/bridge/play/${encodeURIComponent(config.merchant.slug)}/${encodeURIComponent(config.campaign.slug)}/session`,
+              { method: 'GET', cache: 'no-store' }
+            );
+            if (sessionRes.ok) {
+              const sData = (await sessionRes.json()) as SessionApiResponse;
+              if (sData.activeReward) {
+                setServerNowIso(sData.serverNowIso);
+                setActiveTicket(sData.activeReward);
+                setAllTickets(sData.existingRewards ?? [sData.activeReward]);
+                setCooldown(sData.cooldown ?? null);
+                setPersistenceNotice('Your reward is still here!');
+                setPhase('revealed');
+                return;
+              }
+            }
+          }
+
           const [res] = await Promise.all([
             fetch(
               `/api/bridge/play/${encodeURIComponent(config.merchant.slug)}/${encodeURIComponent(config.campaign.slug)}/claim`,
@@ -194,6 +303,11 @@ export default function MerchantCampaignPreviewClient({
             if (data.reason === 'inventory_exhausted' || data.reason === 'exposure_limit_reached') {
               setInventoryExhausted(true);
             }
+            if (data.reason === 'campaign_paused') {
+              setCampaignStatus('paused');
+            } else if (data.reason === 'campaign_inactive') {
+              setCampaignStatus('ended');
+            }
             setErrorMessage(
               data.error || 'We could not issue a reward right now. Please try again.'
             );
@@ -207,10 +321,22 @@ export default function MerchantCampaignPreviewClient({
           setPersistenceNotice(
             data.newlyIssued
               ? null
-              : data.cooldown?.friendlyMessage || 'Your reward is still here!'
+              : 'Your reward is still here!'
           );
           setPhase('revealed');
           playRewardRevealChime(audioEnabled);
+
+          // Notify any other open tabs in the same browser
+          try {
+            window.localStorage.setItem(syncEventKey, String(Date.now()));
+            if (typeof BroadcastChannel !== 'undefined') {
+              const ch = new BroadcastChannel(syncEventKey);
+              ch.postMessage({ type: 'claimed', issuedRewardId: data.reward.issuedRewardId });
+              ch.close();
+            }
+          } catch {
+            // ignore storage/channel errors
+          }
         } else {
           // Offline non-DB fallback preview
           await animationDelayPromise;
@@ -254,10 +380,11 @@ export default function MerchantCampaignPreviewClient({
           'Connection error while claiming your reward. Nothing was charged — please try again.'
         );
       } finally {
+        releaseCrossTabClaimLock(lockKey, tabOwnerIdRef.current);
         claimInFlightRef.current = false;
       }
     },
-    [audioEnabled, config, reducedMotion, serverBacked]
+    [audioEnabled, config, lockKey, reducedMotion, serverBacked, syncEventKey]
   );
 
   // Animation replay strictly separated from claiming — never hits POST /claim!
@@ -429,6 +556,31 @@ export default function MerchantCampaignPreviewClient({
                 </div>
               )}
             </div>
+          ) : campaignStatus === 'paused' ? (
+            <div
+              role="status"
+              data-testid="bridge-campaign-paused-notice"
+              className="rounded-3xl border border-amber-300 bg-white p-6 text-center text-slate-900 shadow-sm"
+            >
+              <p className="text-base font-bold text-slate-900">Campaign Temporarily Paused</p>
+              <p className="mt-1.5 text-sm text-slate-600">
+                New reward claims for {config.merchant.businessName} are temporarily paused. If you
+                already claimed a pass in this browser, it remains preserved and will be displayed
+                here automatically.
+              </p>
+            </div>
+          ) : campaignStatus === 'ended' ? (
+            <div
+              role="status"
+              data-testid="bridge-campaign-ended-notice"
+              className="rounded-3xl border border-slate-300 bg-white p-6 text-center text-slate-900 shadow-sm"
+            >
+              <p className="text-base font-bold text-slate-900">Promotional Window Ended</p>
+              <p className="mt-1.5 text-sm text-slate-600">
+                This promotional campaign has concluded for new participants. Previously issued
+                passes remain visible here according to their expiration timestamp.
+              </p>
+            </div>
           ) : inventoryExhausted ? (
             <div
               role="status"
@@ -464,18 +616,32 @@ export default function MerchantCampaignPreviewClient({
           )}
         </div>
 
-        {/* Discreet Non-Obtrusive Fictional Disclosure Footer */}
-        <footer
-          className="mt-6 rounded-2xl border px-4 py-3 text-[11px] leading-relaxed opacity-80"
-          style={{
-            borderColor: isDarkSurface ? 'rgba(248,250,252,0.14)' : 'rgba(15,23,42,0.12)',
-          }}
-        >
-          <strong>Fictional Local Test Campaign:</strong> {config.merchant.businessName} (
-          {config.location.name}, {config.location.cityState}) is a synthetic merchant running in
-          isolated local Phase 3C development mode. No real rewards, payments, or customer accounts
-          are involved.
-        </footer>
+        {/* Environment-Accurate Disclosure Footer (Strictly Gated on isSyntheticPreview, DEF-008) */}
+        {config.campaign.isSyntheticPreview && (
+          <footer
+            data-testid="bridge-preview-disclosure-footer"
+            className="mt-6 rounded-2xl border px-4 py-3 text-[11px] leading-relaxed opacity-80"
+            style={{
+              borderColor: isDarkSurface ? 'rgba(248,250,252,0.14)' : 'rgba(15,23,42,0.12)',
+            }}
+          >
+            {previewEnvironment === 'staging' ? (
+              <>
+                <strong>Protected Staging Pilot Preview:</strong> {config.merchant.businessName} (
+                {config.location.name}, {config.location.cityState}) is running in BaraTrust’s
+                isolated staging environment for acceptance testing. No real payments or customer
+                accounts are involved.
+              </>
+            ) : (
+              <>
+                <strong>Local Development Test Campaign:</strong> {config.merchant.businessName} (
+                {config.location.name}, {config.location.cityState}) is a synthetic merchant running
+                in isolated local testing mode. No real rewards, payments, or customer accounts are
+                involved.
+              </>
+            )}
+          </footer>
+        )}
       </main>
     </div>
   );

@@ -25,7 +25,29 @@ export async function GET(req: Request) {
     );
   }
 
-  const targetMerchantId = staffSession.activeMerchantId;
+  const url = new URL(req.url);
+  const requestedMerchantIdRaw = url.searchParams.get('merchantId')?.trim() || null;
+  const requestedMerchantId =
+    requestedMerchantIdRaw && /^[0-9a-f-]{36}$/i.test(requestedMerchantIdRaw)
+      ? requestedMerchantIdRaw
+      : null;
+
+  // Non-admins can NEVER override their assigned merchant; verified BaraTrust Operators
+  // can scope to a specific merchant via `?merchantId=` (DEF-002).
+  if (
+    requestedMerchantId &&
+    !staffSession.principal.isBaratrustAdmin &&
+    requestedMerchantId !== staffSession.activeMerchantId
+  ) {
+    return NextResponse.json(
+      { error: 'Cross-merchant access is forbidden.' },
+      { status: 403 }
+    );
+  }
+
+  const targetMerchantId =
+    (staffSession.principal.isBaratrustAdmin ? requestedMerchantId : null) ??
+    staffSession.activeMerchantId;
   if (!targetMerchantId) {
     return NextResponse.json(
       { error: 'No active merchant assignment found for this staff account.' },

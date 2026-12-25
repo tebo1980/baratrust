@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import {
   BRIDGE_GUEST_SESSION_COOKIE,
+  createSignedGuestSessionToken,
+  resolveGuestSessionCookieOptions,
   verifySignedGuestSessionToken,
 } from '@/lib/bridge/codes';
 import { generateLocalQrDataUrl } from '@/lib/bridge/qr';
@@ -34,6 +36,13 @@ export async function GET(
   const verified = verifySignedGuestSessionToken(rawCookie);
   const now = resolveBridgeServerClock(req);
 
+  // Pre-mint an anonymous signed httpOnly guest cookie on initial visit (without writing any DB row)
+  // so multiple tabs opened in the same browser share one guest session before clicking Claim (DEF-001).
+  let newCookieToSet: string | null = null;
+  if (!verified.valid) {
+    newCookieToSet = createSignedGuestSessionToken().cookieValue;
+  }
+
   try {
     const state = await getCustomerCampaignSessionState(adapter, {
       merchantSlug: context.params.merchant,
@@ -59,7 +68,7 @@ export async function GET(
         null
       : null;
 
-    return NextResponse.json(
+    const res = NextResponse.json(
       {
         serverNowIso: now.toISOString(),
         campaign: state.campaign,
@@ -73,6 +82,16 @@ export async function GET(
         headers: { 'Cache-Control': 'no-store, max-age=0' },
       }
     );
+
+    if (newCookieToSet) {
+      res.cookies.set(
+        BRIDGE_GUEST_SESSION_COOKIE,
+        newCookieToSet,
+        resolveGuestSessionCookieOptions()
+      );
+    }
+
+    return res;
   } catch (error) {
     console.error('[Bridge session GET] Error:', error);
     return NextResponse.json(

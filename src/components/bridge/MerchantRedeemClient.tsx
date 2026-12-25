@@ -38,9 +38,17 @@ interface LocalSandboxActorOption {
   label: string;
 }
 
+interface OperatorMerchantOption {
+  id: string;
+  name: string;
+  locationId: string | null;
+  locationName: string | null;
+}
+
 interface Props {
   staff: StaffProfile | null;
   targetMerchantId?: string | null;
+  operatorMerchantOptions?: readonly OperatorMerchantOption[];
   signedInUnmappedEmail?: string | null;
   localTestAuthEnabled: boolean;
   localActorOptions?: readonly LocalSandboxActorOption[];
@@ -76,12 +84,16 @@ const SANDBOX_CLOCK_PRESETS = [
 export default function MerchantRedeemClient({
   staff,
   targetMerchantId = null,
+  operatorMerchantOptions = [],
   signedInUnmappedEmail = null,
   localTestAuthEnabled,
   localActorOptions = [],
   currentLocalActorKey = null,
   currentSimulatedClockIso = null,
 }: Props) {
+  const [selectedMerchantId, setSelectedMerchantId] = useState<string | null>(
+    targetMerchantId ?? operatorMerchantOptions[0]?.id ?? null
+  );
   const [activeTab, setActiveTab] = useState<ActiveTab>('scan');
   const [manualInput, setManualInput] = useState('');
   const [lookingUp, setLookingUp] = useState(false);
@@ -106,12 +118,19 @@ export default function MerchantRedeemClient({
 
   const subtotalInputRef = useRef<HTMLInputElement | null>(null);
 
+  const selectedOperatorMerchant = operatorMerchantOptions.find(
+    (m) => m.id === selectedMerchantId
+  );
+
   const fetchRecent = useCallback(async () => {
     if (!staff) return;
     setLoadingRecent(true);
     setRecentError(null);
     try {
-      const res = await fetch('/api/bridge/merchant/recent', { cache: 'no-store' });
+      const qs = selectedMerchantId
+        ? `?merchantId=${encodeURIComponent(selectedMerchantId)}`
+        : '';
+      const res = await fetch(`/api/bridge/merchant/recent${qs}`, { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok) {
         setRecentError(data.error || 'Unable to load recent redemptions.');
@@ -123,7 +142,7 @@ export default function MerchantRedeemClient({
     } finally {
       setLoadingRecent(false);
     }
-  }, [staff]);
+  }, [selectedMerchantId, staff]);
 
   useEffect(() => {
     if (activeTab === 'recent' && staff) {
@@ -152,7 +171,7 @@ export default function MerchantRedeemClient({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           input: trimmed,
-          ...(targetMerchantId ? { merchantId: targetMerchantId } : {}),
+          ...(selectedMerchantId ? { merchantId: selectedMerchantId } : {}),
         }),
       });
       const data = await res.json();
@@ -178,7 +197,7 @@ export default function MerchantRedeemClient({
     } finally {
       setLookingUp(false);
     }
-  }, [targetMerchantId]);
+  }, [selectedMerchantId]);
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -214,7 +233,7 @@ export default function MerchantRedeemClient({
           issuedRewardId: lookupResult.reward.issuedRewardId,
           campaignId: lookupResult.reward.campaignId,
           locationId: lookupResult.reward.locationId,
-          ...(targetMerchantId ? { merchantId: targetMerchantId } : {}),
+          ...(selectedMerchantId ? { merchantId: selectedMerchantId } : {}),
           subtotalCents,
           idempotencyKey,
           partySize,
@@ -290,11 +309,15 @@ export default function MerchantRedeemClient({
               BaraTrust Bridge • Cashier Verification
             </p>
             <p className="truncate text-base font-bold text-white">
-              {staff?.merchantName || 'Merchant Redemption Console'}
+              {selectedOperatorMerchant?.name || staff?.merchantName || 'Merchant Redemption Console'}
             </p>
             {staff && (
               <p className="truncate text-xs text-emerald-100/85">
-                {staff.locationName ? `${staff.locationName} • ` : ''}
+                {selectedOperatorMerchant?.locationName
+                  ? `${selectedOperatorMerchant.locationName} • `
+                  : staff.locationName
+                    ? `${staff.locationName} • `
+                    : ''}
                 {staff.displayName} ({staff.roleLabel})
               </p>
             )}
@@ -311,7 +334,7 @@ export default function MerchantRedeemClient({
                 busyLabel="Signing Out..."
                 isLocalSyntheticSession={staff.authMode === 'local_synthetic_fixture'}
                 testId="bridge-sign-out-button"
-                className="min-h-[32px] rounded-lg border border-white/25 bg-white/10 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-white/20 disabled:opacity-60"
+                className="min-h-[40px] rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-60"
               />
             )}
           </div>
@@ -389,6 +412,34 @@ export default function MerchantRedeemClient({
           </section>
         ) : (
           <>
+            {/* Operator Merchant Scope Picker (visible exclusively to verified BaraTrust Operators, DEF-002) */}
+            {operatorMerchantOptions.length > 0 && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-950">
+                <label
+                  htmlFor="operator-redeem-merchant-select"
+                  className="font-bold text-emerald-900"
+                >
+                  Operator Merchant Scope:
+                </label>
+                <select
+                  id="operator-redeem-merchant-select"
+                  data-testid="operator-redeem-merchant-select"
+                  value={selectedMerchantId || ''}
+                  onChange={(e) => {
+                    setSelectedMerchantId(e.target.value || null);
+                    handleNextCustomer();
+                  }}
+                  className="min-h-[38px] rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-900"
+                >
+                  {operatorMerchantOptions.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {/* Three Primary Cashier Actions (div[role=tablist] avoids global marketing <nav> fixed-top CSS) */}
             <div
               role="tablist"
@@ -854,24 +905,43 @@ export default function MerchantRedeemClient({
                   </p>
                 ) : (
                   <ul className="mt-3 divide-y divide-slate-200">
-                    {recentItems.map((item) => (
-                      <li key={item.redemptionId} className="py-3 text-xs">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-bold text-slate-900">{item.rewardTitle}</span>
-                          <span className="rounded bg-slate-100 px-2 py-0.5 font-mono font-bold text-slate-700">
-                            {item.manualCode}
-                          </span>
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-slate-600">
-                          <span>
-                            Subtotal {formatCentsUsd(item.subtotalCents)} • Net{' '}
-                            <strong>{formatCentsUsd(item.netPaidCents)}</strong> •{' '}
-                            {item.redeemedByName}
-                          </span>
-                          <span>{new Date(item.redeemedAtIso).toLocaleTimeString()}</span>
-                        </div>
-                      </li>
-                    ))}
+                    {recentItems.map((item) => {
+                      const isVoided = item.transactionStatus === 'voided';
+                      const isRefunded = item.transactionStatus === 'refunded';
+                      const isReversed = isVoided || isRefunded;
+                      return (
+                        <li key={item.redemptionId} className="py-3 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-slate-900">{item.rewardTitle}</span>
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                data-testid={`recent-tx-status-${item.transactionStatus}`}
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${
+                                  isVoided
+                                    ? 'bg-amber-100 text-amber-900'
+                                    : isRefunded
+                                      ? 'bg-red-100 text-red-900'
+                                      : 'bg-emerald-100 text-emerald-900'
+                                }`}
+                              >
+                                {isVoided ? 'Voided' : isRefunded ? 'Refunded' : 'Completed'}
+                              </span>
+                              <span className="rounded bg-slate-100 px-2 py-0.5 font-mono font-bold text-slate-700">
+                                {item.manualCode}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-slate-600">
+                            <span className={isReversed ? 'line-through opacity-75' : ''}>
+                              Subtotal {formatCentsUsd(item.subtotalCents)} • Net{' '}
+                              <strong>{formatCentsUsd(item.netPaidCents)}</strong> •{' '}
+                              {item.redeemedByName}
+                            </span>
+                            <span>{new Date(item.redeemedAtIso).toLocaleTimeString()}</span>
+                          </div>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </section>
@@ -892,7 +962,7 @@ export default function MerchantRedeemClient({
                           key={opt.actorKey}
                           type="button"
                           onClick={() => handleSandboxActorSwitch(opt.actorKey)}
-                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                          className={`min-h-[36px] rounded-lg border px-2.5 py-1.5 text-[11px] font-bold ${
                             currentLocalActorKey === opt.actorKey
                               ? 'border-[#143B2E] bg-[#143B2E] text-white'
                               : 'border-amber-400 bg-white text-amber-950 hover:bg-amber-100'
@@ -911,7 +981,7 @@ export default function MerchantRedeemClient({
                           key={preset.label}
                           type="button"
                           onClick={() => handleSandboxClockSwitch(preset.iso)}
-                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                          className={`min-h-[36px] rounded-lg border px-2.5 py-1.5 text-[11px] font-bold ${
                             (currentSimulatedClockIso ?? '') === preset.iso
                               ? 'border-[#143B2E] bg-[#143B2E] text-white'
                               : 'border-amber-400 bg-white text-amber-950 hover:bg-amber-100'

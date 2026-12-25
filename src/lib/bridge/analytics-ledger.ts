@@ -50,6 +50,7 @@ export interface RewardInventoryExposureRow {
   maxInventory: number;
   issuedCount: number;
   redeemedCount: number;
+  reversedCount: number;
   expiredCount: number;
   cancelledCount: number;
   outstandingEligibleCount: number;
@@ -246,6 +247,7 @@ export interface MerchantDashboardAnalyticsPayload {
     uniqueParticipantsLimitationNote: string;
     rewardsIssued: number;
     rewardsRedeemed: number;
+    rewardsReversed: number;
     rewardsExpired: number;
     rewardsCancelled: number;
     outstandingEligibleRewards: number;
@@ -506,6 +508,7 @@ export async function loadMerchantDashboardAnalyticsTx(
           id: string;
           campaign_id: string;
           campaign_name: string;
+          issued_reward_id: string;
           reward_definition_id: string;
           manual_code: string;
           reward_title: string;
@@ -523,7 +526,7 @@ export async function loadMerchantDashboardAnalyticsTx(
           transaction_at: Date | string;
         }>(
           `SELECT t.id, t.campaign_id, c.name AS campaign_name,
-                  ir.reward_definition_id, ir.manual_code, ir.snapshot_title AS reward_title,
+                  r.issued_reward_id, ir.reward_definition_id, ir.manual_code, ir.snapshot_title AS reward_title,
                   t.subtotal_cents, t.discount_cents, t.net_paid_cents, t.physical_cogs_cents,
                   t.party_size, t.customer_type, t.linked_prior_visit_tx_id,
                   t.status, t.needs_review, t.review_note, t.is_historical_baseline,
@@ -632,11 +635,13 @@ export async function loadMerchantDashboardAnalyticsTx(
 
   // Inventory & Reward Breakdown
   const reversalByTxId = new Map(revRes.rows.map((r) => [r.transaction_id, r]));
+  const txStatusByIssuedRewardId = new Map(txRes.rows.map((t) => [t.issued_reward_id, t.status]));
   const rewardStatsMap = new Map<
     string,
     {
       issued: number;
       redeemed: number;
+      reversed: number;
       expired: number;
       cancelled: number;
       outstandingEligible: number;
@@ -651,6 +656,7 @@ export async function loadMerchantDashboardAnalyticsTx(
     rewardStatsMap.set(rd.id, {
       issued: 0,
       redeemed: 0,
+      reversed: 0,
       expired: 0,
       cancelled: 0,
       outstandingEligible: 0,
@@ -662,6 +668,7 @@ export async function loadMerchantDashboardAnalyticsTx(
   }
 
   let totalRedeemedRewards = 0;
+  let totalReversedRewards = 0;
   let totalExpiredRewards = 0;
   let totalCancelledRewards = 0;
   let totalOutstandingEligible = 0;
@@ -706,8 +713,15 @@ export async function loadMerchantDashboardAnalyticsTx(
     if (stat) stat.issued += 1;
 
     if (ir.status === 'redeemed') {
-      totalRedeemedRewards += 1;
-      if (stat) stat.redeemed += 1;
+      const linkedTxStatus = txStatusByIssuedRewardId.get(ir.id);
+      if (linkedTxStatus === 'voided' || linkedTxStatus === 'refunded') {
+        // Voided/refunded redemptions remain audited in rewardsReversed, NOT active redeemed counts (DEF-003)
+        totalReversedRewards += 1;
+        if (stat) stat.reversed += 1;
+      } else {
+        totalRedeemedRewards += 1;
+        if (stat) stat.redeemed += 1;
+      }
     } else if (ir.status === 'cancelled') {
       totalCancelledRewards += 1;
       if (stat) stat.cancelled += 1;
@@ -802,6 +816,7 @@ export async function loadMerchantDashboardAnalyticsTx(
       maxInventory: maxInv,
       issuedCount: stat.issued,
       redeemedCount: stat.redeemed,
+      reversedCount: stat.reversed,
       expiredCount: stat.expired,
       cancelledCount: stat.cancelled,
       outstandingEligibleCount: stat.outstandingEligible,
@@ -1011,6 +1026,7 @@ export async function loadMerchantDashboardAnalyticsTx(
         'Estimated from distinct anonymous browser sessions; clearing browser storage, private browsing, or switching devices may create additional sessions.',
       rewardsIssued: totalIssuedCount,
       rewardsRedeemed: totalRedeemedRewards,
+      rewardsReversed: totalReversedRewards,
       rewardsExpired: totalExpiredRewards,
       rewardsCancelled: totalCancelledRewards,
       outstandingEligibleRewards: totalOutstandingEligible,
@@ -1238,6 +1254,7 @@ export async function loadOperatorConsoleOverview(
       service_fee_cents: number | null;
       issued_count: string;
       redeemed_count: string;
+      reversed_count: string;
       net_paid_cents: string;
       review_count: string;
       total_minutes_logged: string;
@@ -1261,7 +1278,8 @@ export async function loadOperatorConsoleOverview(
               c.campaign_views_count, c.pulse_context_json,
               cfg.service_fee_cents,
               COALESCE((SELECT COUNT(*) FROM bridge_issued_rewards ir WHERE ir.campaign_id = c.id), 0) AS issued_count,
-              COALESCE((SELECT COUNT(*) FROM bridge_issued_rewards ir WHERE ir.campaign_id = c.id AND ir.status = 'redeemed'), 0) AS redeemed_count,
+              COALESCE((SELECT COUNT(*) FROM bridge_transactions t WHERE t.campaign_id = c.id AND t.status = 'completed'), 0) AS redeemed_count,
+              COALESCE((SELECT COUNT(*) FROM bridge_transactions t WHERE t.campaign_id = c.id AND t.status IN ('voided', 'refunded')), 0) AS reversed_count,
               COALESCE((SELECT SUM(t.net_paid_cents) FROM bridge_transactions t WHERE t.campaign_id = c.id AND t.status = 'completed'), 0) AS net_paid_cents,
               COALESCE((SELECT COUNT(*) FROM bridge_transactions t WHERE t.campaign_id = c.id AND t.needs_review = true), 0) AS review_count,
               COALESCE((SELECT SUM(dl.minutes_spent) FROM bridge_operator_delivery_logs dl WHERE dl.campaign_id = c.id), 0) AS total_minutes_logged,
@@ -1446,6 +1464,7 @@ export async function loadOperatorConsoleOverview(
         campaignViewsCount: Number(c.campaign_views_count),
         issuedCount: Number(c.issued_count),
         redeemedCount: Number(c.redeemed_count),
+        reversedCount: Number(c.reversed_count),
         associatedNetPaidCents: Number(c.net_paid_cents),
         redemptionsNeedingReviewCount: Number(c.review_count),
         pulseContext: (c.pulse_context_json as Record<string, string>) ?? {},

@@ -8,8 +8,10 @@ import { findSyntheticCampaignBySlugs } from '@/lib/bridge/synthetic-merchants';
 import {
   getBridgeActiveDbAdapter,
   isBridgeCustomerCampaignAccessEnabled,
+  isBridgeLocalTestAuthEnabled,
   isBridgeServerBackedDbAvailable,
 } from '@/lib/bridge/server-auth';
+import { isBridgeStagingOrPreviewDeployment } from '@/lib/bridge/staging-guard';
 import { withBridgeTransaction } from '@/db/bridge-pool';
 import MerchantCampaignPreviewClient from '@/components/bridge/MerchantCampaignPreviewClient';
 
@@ -81,7 +83,10 @@ async function loadCampaignConfigFromLocalDb(
          JOIN bridge_merchants m ON m.id = c.merchant_id
          JOIN bridge_locations l ON l.id = c.location_id AND l.merchant_id = c.merchant_id
          JOIN bridge_campaign_configs cfg ON cfg.campaign_id = c.id AND cfg.merchant_id = c.merchant_id
-        WHERE m.slug = $1 AND c.slug = $2 AND c.status = 'active' AND m.status = 'active'
+        WHERE m.slug = $1
+          AND c.slug = $2
+          AND c.status IN ('active', 'paused', 'ended')
+          AND m.status = 'active'
         LIMIT 1`,
       [merchantSlug, campaignSlug]
     );
@@ -124,6 +129,10 @@ async function loadCampaignConfigFromLocalDb(
     const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const daySummary = weekdays.map((d) => dayNames[d] || 'Day').join(', ');
 
+    const isStaging = isBridgeStagingOrPreviewDeployment(process.env);
+    const isLocalSandbox = isBridgeLocalTestAuthEnabled(process.env);
+    const isSyntheticPreview = isStaging || isLocalSandbox;
+
     return {
       merchant: {
         id: row.merchant_id,
@@ -154,7 +163,7 @@ async function loadCampaignConfigFromLocalDb(
         status: row.status,
         isPrimaryForMerchant: Boolean(row.is_primary_for_merchant),
         allowRandomizedLive: Boolean(row.allow_randomized_live),
-        isSyntheticPreview: true,
+        isSyntheticPreview,
         startsAtIso: new Date(row.starts_at).toISOString(),
         endsAtIso: new Date(row.ends_at).toISOString(),
         eligibleWeekdays: weekdays,
@@ -209,10 +218,18 @@ export default async function PlayMerchantCampaignPage({
     notFound();
   }
 
+  const previewEnvironment: 'production' | 'staging' | 'local' =
+    isBridgeStagingOrPreviewDeployment(process.env)
+      ? 'staging'
+      : isBridgeLocalTestAuthEnabled(process.env)
+        ? 'local'
+        : 'production';
+
   return (
     <MerchantCampaignPreviewClient
       config={config}
       serverBacked={serverBacked}
+      previewEnvironment={previewEnvironment}
     />
   );
 }

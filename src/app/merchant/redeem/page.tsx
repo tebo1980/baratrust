@@ -41,11 +41,13 @@ export default async function MerchantRedeemPage({
     name: string;
     locationId: string | null;
     locationName: string | null;
+    sampleCodePrefix: string | null;
   }> = [];
 
   let effectiveTargetMerchantId = requestedMerchantId;
   let resolvedMerchantName = staffSession?.activeMerchantName ?? null;
   let resolvedLocationName = staffSession?.activeLocationName ?? null;
+  let resolvedCodePrefix: string | null = null;
 
   if (adapter && staffSession?.principal.isBaratrustAdmin) {
     const merchantsRes = await withBridgeTransaction(adapter, async (tx) =>
@@ -54,11 +56,18 @@ export default async function MerchantRedeemPage({
         merchant_name: string;
         location_id: string | null;
         location_name: string | null;
+        sample_code_prefix: string | null;
       }>(
         `SELECT m.id,
                 m.business_name AS merchant_name,
                 (SELECT l.id FROM bridge_locations l WHERE l.merchant_id = m.id AND l.is_active = true ORDER BY l.created_at ASC LIMIT 1) AS location_id,
-                (SELECT l.name FROM bridge_locations l WHERE l.merchant_id = m.id AND l.is_active = true ORDER BY l.created_at ASC LIMIT 1) AS location_name
+                (SELECT l.name FROM bridge_locations l WHERE l.merchant_id = m.id AND l.is_active = true ORDER BY l.created_at ASC LIMIT 1) AS location_name,
+                (SELECT rd.code_prefix
+                   FROM bridge_reward_definitions rd
+                   JOIN bridge_campaigns c ON c.id = rd.campaign_id
+                  WHERE rd.merchant_id = m.id AND rd.is_active = true
+                  ORDER BY (c.status = 'active') DESC, rd.created_at ASC
+                  LIMIT 1) AS sample_code_prefix
          FROM bridge_merchants m
          WHERE m.status = 'active'
          ORDER BY m.created_at ASC`
@@ -69,6 +78,7 @@ export default async function MerchantRedeemPage({
       name: r.merchant_name,
       locationId: r.location_id,
       locationName: r.location_name,
+      sampleCodePrefix: r.sample_code_prefix,
     }));
 
     const matched =
@@ -81,7 +91,21 @@ export default async function MerchantRedeemPage({
       effectiveTargetMerchantId = matched.id;
       resolvedMerchantName = matched.name;
       resolvedLocationName = matched.locationName;
+      resolvedCodePrefix = matched.sampleCodePrefix;
     }
+  } else if (adapter && staffSession?.activeMerchantId) {
+    const prefixRes = await withBridgeTransaction(adapter, async (tx) =>
+      tx.query<{ sample_code_prefix: string | null }>(
+        `SELECT rd.code_prefix AS sample_code_prefix
+           FROM bridge_reward_definitions rd
+           JOIN bridge_campaigns c ON c.id = rd.campaign_id
+          WHERE rd.merchant_id = $1 AND rd.is_active = true
+          ORDER BY (c.status = 'active') DESC, rd.created_at ASC
+          LIMIT 1`,
+        [staffSession.activeMerchantId]
+      )
+    );
+    resolvedCodePrefix = prefixRes.rows[0]?.sample_code_prefix ?? null;
   }
 
   const cookieStore = cookies();
@@ -115,6 +139,7 @@ export default async function MerchantRedeemPage({
               email: staffSession.principal.email,
               merchantName: resolvedMerchantName,
               locationName: resolvedLocationName,
+              sampleCodePrefix: resolvedCodePrefix,
               roleLabel,
               authMode: staffSession.authMode,
             }

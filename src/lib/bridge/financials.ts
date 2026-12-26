@@ -99,28 +99,28 @@ export interface VolumeBreakEvenScenarioProjection {
 }
 
 export interface StructuralBreakEvenAnalysis {
-  /** True because break-even requires > 100% of recorded net-paid sales under current cost/margin assumptions. */
+  /** True because break-even requires > 100% of recorded pre-discount qualifying sales under current cost/margin assumptions. */
   cannotBreakEvenAtCurrentVolume: true;
-  /** Fixed campaign costs (campaign fee + fixed additional merchant expenses), separate from variable per-visit reward costs. */
+  /** Fixed campaign costs (campaign fee + fixed additional merchant expenses), separate from variable per-visit promotional costs. */
   fixedCampaignCostCents: number;
-  /** Observed variable reward fulfillment cost per visit (plus any additional variable per-visit expense). */
+  /** Observed variable promotional cost per visit (bill discounts + physical reward fulfillment + any additional variable per-visit expense). */
   variableCostPerVisitCents: number;
-  /** Modeled contribution if 100% of recorded sales were genuinely additional: associatedRevenue * margin. */
+  /** Modeled gross contribution if 100% of recorded pre-discount sales were genuinely additional: preDiscountSubtotalCents * margin. */
   modeledContributionAt100PctCents: number;
   /** Modeled profit/loss at 100% incrementality at CURRENT recorded volume: contributionAt100Pct - totalCampaignCost (always < 0). */
   modeledProfitAt100PctCents: number;
   /** Modeled ROI at 100% incrementality at CURRENT recorded volume (null if totalCampaignCost === 0). */
   modeledRoiAt100PctPercent: number | null;
   /**
-   * Fixed-volume revenue gap at 100% incrementality (holding recorded costs constant):
-   * breakEvenIncrementalRevenueCents - associatedRevenueCents.
+   * Fixed-volume pre-discount revenue gap at 100% incrementality (holding recorded costs constant):
+   * breakEvenIncrementalRevenueCents - preDiscountSubtotalCents.
    */
   additionalQualifyingRevenueNeededAt100PctCents: number;
-  /** Fixed-volume total qualifying revenue needed at 60% incrementality (holding recorded costs constant). */
+  /** Fixed-volume total pre-discount qualifying revenue needed at 60% incrementality (holding recorded costs constant). */
   requiredTotalRevenueAtBaseline60PctCents: number;
-  /** Fixed-volume additional revenue needed above current recorded revenue at 60% incrementality. */
+  /** Fixed-volume additional pre-discount revenue needed above current recorded pre-discount revenue at 60% incrementality. */
   additionalRevenueNeededAtBaseline60PctCents: number;
-  /** Average net-paid purchase required per visit at current visit volume (100% incrementality ceiling). */
+  /** Average pre-discount order required per visit at current visit volume (100% incrementality ceiling). */
   requiredAvgTransactionAt100PctCents: number | null;
   /**
    * Volume-dependent break-even visit projections separating fixed costs from variable per-visit reward costs:
@@ -430,7 +430,7 @@ export function computeVolumeDependentBreakEvenProjection(params: {
       cannotBreakEvenByVolumeAlone: true,
       projectedTotalRevenueAtBreakEvenCents: null,
       unprofitableVolumeReason:
-        `At ${incrementalityPercent}% assumed additional sales, projected gross contribution per visit (${formatMoneyCents(Math.round(avgTx * margin * inc))}) does not exceed the ${formatMoneyCents(Math.round(varCost))} variable reward cost per redemption. Increasing visit volume alone cannot produce break-even under these assumptions.`,
+        `At ${incrementalityPercent}% assumed additional sales, projected gross contribution per visit (${formatMoneyCents(Math.round(avgTx * margin * inc))}) does not exceed the ${formatMoneyCents(Math.round(varCost))} variable promotional cost per redemption (discounts + rewards). Increasing visit volume alone cannot produce break-even under these assumptions.`,
     };
   }
 
@@ -837,4 +837,35 @@ export function formatMoneyCents(cents: number | null | undefined): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+}
+
+/**
+ * Single authoritative plain-English 100%-incrementality ceiling explanation shared across
+ * Merchant Dashboard, Business Intelligence, and generated PDF/HTML reports (Phase 3F.5).
+ *
+ * Guarantees the displayed sales input ALWAYS matches the exact pre-discount subtotal used
+ * in `modeledContributionAt100PctCents = round(preDiscountSubtotalCents * margin)` so
+ * displayed inputs and calculated outputs can never diverge.
+ */
+export function buildBreakEvenCeilingExplanation(
+  recorded: RecordedFinancialLedgerTotals,
+  active: ModeledCampaignEconomics
+): string | null {
+  const structural = active.structuralBreakEvenAnalysis;
+  if (!structural) return null;
+
+  const preDiscountStr = formatMoneyCents(recorded.preDiscountSubtotalCents);
+  const netPaidStr = formatMoneyCents(recorded.actualNetPaidCents);
+  const discountsStr = formatMoneyCents(recorded.customerBillDiscountsCents);
+  const marginPct = active.assumptions.contributionMarginPercent;
+  const contribStr = formatMoneyCents(structural.modeledContributionAt100PctCents);
+  const totalCostStr = formatMoneyCents(active.totalCampaignCostCents);
+  const lossStr = formatMoneyCents(structural.modeledProfitAt100PctCents);
+
+  const salesClause =
+    recorded.customerBillDiscountsCents > 0
+      ? `${preDiscountStr} in pre-discount qualifying sales (${netPaidStr} net collected after ${discountsStr} in customer bill discounts)`
+      : `${preDiscountStr} in pre-discount qualifying sales`;
+
+  return `Even if 100% of the ${salesClause} were brand-new business, ${preDiscountStr} × ${marginPct}% pre-promo margin = ${contribStr} in gross profit contribution minus ${totalCostStr} in total promotional and campaign expenses — still a ${lossStr} modeled loss.`;
 }

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import BridgeAuthActionButton from '@/components/bridge/BridgeAuthActionButton';
 import QrCameraScanner from '@/components/bridge/QrCameraScanner';
 import { formatCentsUsd } from '@/lib/bridge/campaign-config';
+import { buildManualCodePlaceholder } from '@/lib/bridge/runtime-environment';
 import type {
   MerchantRewardLookupResult,
   RecentMerchantRedemptionItem,
@@ -29,6 +30,7 @@ interface StaffProfile {
   email: string;
   merchantName: string | null;
   locationName: string | null;
+  sampleCodePrefix?: string | null;
   roleLabel: string;
   authMode: 'clerk' | 'local_synthetic_fixture';
 }
@@ -43,6 +45,7 @@ interface OperatorMerchantOption {
   name: string;
   locationId: string | null;
   locationName: string | null;
+  sampleCodePrefix?: string | null;
 }
 
 interface Props {
@@ -324,24 +327,33 @@ export default function MerchantRedeemClient({
     lookupResult?.reward?.isPriceDiscount ? lookupResult.reward.discountCents : 0;
   const previewNetPaidCents =
     parsedSubtotalCents !== null ? Math.max(0, parsedSubtotalCents - derivedDiscountCents) : null;
+  const activeManualCodeHint = buildManualCodePlaceholder(
+    selectedOperatorMerchant?.sampleCodePrefix ?? staff?.sampleCodePrefix ?? null
+  );
 
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-[#F7F5EE] text-slate-900">
-      {/* Compact Cashier Top Banner (using div[role=banner] to avoid global dark <header> override) */}
+      {/* Compact Cashier Top Banner — wraps gracefully on narrow phones so full merchant & location names remain legible */}
       <div
         role="banner"
         className="border-b border-[#143B2E]/15 bg-[#143B2E] px-4 py-3 text-white shadow-xs"
       >
-        <div className="mx-auto flex max-w-xl items-center justify-between gap-3">
-          <div className="min-w-0">
+        <div className="mx-auto flex max-w-xl flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 flex-1">
             <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-200">
               BaraTrust Bridge • Cashier Verification
             </p>
-            <p className="truncate text-base font-bold text-white">
+            <p
+              data-testid="cashier-header-merchant-name"
+              className="break-words text-base font-bold leading-snug text-white"
+            >
               {selectedOperatorMerchant?.name || staff?.merchantName || 'Merchant Redemption Console'}
             </p>
             {staff && (
-              <p className="truncate text-xs text-emerald-100/85">
+              <p
+                data-testid="cashier-header-location-staff"
+                className="break-words text-xs leading-snug text-emerald-100/90"
+              >
                 {selectedOperatorMerchant?.locationName
                   ? `${selectedOperatorMerchant.locationName} • `
                   : staff.locationName
@@ -351,7 +363,7 @@ export default function MerchantRedeemClient({
               </p>
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             <span className="rounded-full border border-emerald-300/35 bg-emerald-400/15 px-2.5 py-1 text-[11px] font-bold text-emerald-100">
               Live Verify
             </span>
@@ -418,7 +430,7 @@ export default function MerchantRedeemClient({
             {localTestAuthEnabled && localActorOptions.length > 0 && (
               <div className="mt-6 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-left">
                 <p className="text-xs font-bold uppercase tracking-wider text-amber-950">
-                  Local Phase 3C Sandbox Sign-In (Non-Production Only)
+                  Local Development Test Sign-In (Non-Production Only)
                 </p>
                 <p className="mt-1 text-xs text-amber-900">
                   Select a synthetic merchant staff account to test local checkout verification:
@@ -596,9 +608,13 @@ export default function MerchantRedeemClient({
                     >
                       Enter Customer Reward Code
                     </label>
-                    <p className="mt-0.5 text-xs text-slate-600">
-                      Type the code shown below the customer’s QR ticket (e.g., FP-7K9M-4P2W).
-                      Looking up a code does NOT redeem it.
+                    <p
+                      data-testid="merchant-manual-code-hint"
+                      className="mt-0.5 text-xs text-slate-600"
+                    >
+                      Type the code shown below the customer’s QR ticket (e.g.,{' '}
+                      <span className="font-mono font-semibold">{activeManualCodeHint.example}</span>
+                      ). Looking up a code does NOT redeem it.
                     </p>
                     <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                       <input
@@ -607,7 +623,7 @@ export default function MerchantRedeemClient({
                         type="text"
                         value={manualInput}
                         onChange={(e) => setManualInput(e.target.value)}
-                        placeholder="FP-XXXX-XXXX"
+                        placeholder={activeManualCodeHint.placeholder}
                         autoCapitalize="characters"
                         autoCorrect="off"
                         spellCheck={false}
@@ -979,7 +995,7 @@ export default function MerchantRedeemClient({
             {localTestAuthEnabled && (
               <details className="mt-6 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
                 <summary className="cursor-pointer font-bold">
-                  Local Phase 3C Sandbox Controls (Staff Fixture &amp; Simulated Clock)
+                  Local Development Test Controls (Staff Fixture &amp; Simulated Clock)
                 </summary>
                 <div className="mt-3 space-y-3">
                   <div>

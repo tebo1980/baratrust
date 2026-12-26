@@ -11,6 +11,7 @@ import {
   isBridgeLocalTestAuthEnabled,
   resolveServerBridgeStaffSession,
 } from '@/lib/bridge/server-auth';
+import { resolveBridgeRuntimeEnvironment } from '@/lib/bridge/runtime-environment';
 import { LOCAL_TEST_STAFF_ACTORS } from '@/lib/bridge/local-seed';
 
 export const dynamic = 'force-dynamic';
@@ -147,6 +148,7 @@ export default async function MerchantDashboardPage({
 
   const resolvedMerchantId =
     targetMerchantId || merchantOptions[0]?.id || '';
+  const runtimeEnvironment = resolveBridgeRuntimeEnvironment(process.env);
 
   return (
     <MerchantDashboardClient
@@ -159,6 +161,7 @@ export default async function MerchantDashboardPage({
         isBaratrustAdmin: staffSession.principal.isBaratrustAdmin,
       }}
       merchantOptions={merchantOptions}
+      runtimeEnvironment={runtimeEnvironment}
       localTestAuthEnabled={localTestAuthEnabled}
       currentLocalActorKey={currentLocalActorKey}
       localActorOptions={

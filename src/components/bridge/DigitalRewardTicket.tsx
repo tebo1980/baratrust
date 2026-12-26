@@ -283,12 +283,12 @@ export default function DigitalRewardTicket({
       className="overflow-hidden rounded-3xl border bg-white text-slate-900 shadow-xl"
       style={{ borderColor: accentColor }}
     >
-      {/* Compact Brand Header */}
+      {/* Compact Brand Header — wraps gracefully on narrow phones so merchant & campaign names stay legible */}
       <div
-        className="flex items-center justify-between gap-3 px-5 py-3.5 text-white"
+        className="flex flex-wrap items-start justify-between gap-2.5 px-4 py-3.5 text-white sm:flex-nowrap sm:items-center sm:px-5"
         style={{ backgroundColor: primaryColor }}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
           <span
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-serif text-sm font-bold"
             style={{ backgroundColor: accentColor, color: '#111827' }}
@@ -296,9 +296,19 @@ export default function DigitalRewardTicket({
           >
             {merchantLogoText}
           </span>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-bold leading-tight text-white">{merchantName}</p>
-            <p className="truncate text-xs text-white/80">{campaignName}</p>
+          <div className="min-w-0 flex-1">
+            <p
+              data-testid="bridge-ticket-merchant-name"
+              className="break-words text-sm font-bold leading-snug text-white"
+            >
+              {merchantName}
+            </p>
+            <p
+              data-testid="bridge-ticket-campaign-name"
+              className="break-words text-xs leading-snug text-white/85"
+            >
+              {campaignName}
+            </p>
           </div>
         </div>
 

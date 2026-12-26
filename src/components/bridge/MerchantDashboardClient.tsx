@@ -3,8 +3,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import BridgeAuthActionButton from '@/components/bridge/BridgeAuthActionButton';
-import { formatMoneyCents } from '@/lib/bridge/financials';
+import {
+  buildBreakEvenCeilingExplanation,
+  formatMoneyCents,
+} from '@/lib/bridge/financials';
 import { formatLoyaltyModeLabel } from '@/lib/bridge/intelligence';
+import {
+  formatPluralCount,
+  resolveBridgeRuntimeEnvironment,
+  type BridgeRuntimeEnvironmentDescriptor,
+} from '@/lib/bridge/runtime-environment';
 import type { MerchantDashboardAnalyticsPayload } from '@/lib/bridge/analytics-ledger';
 
 interface Props {
@@ -17,6 +25,7 @@ interface Props {
     isBaratrustAdmin: boolean;
   };
   merchantOptions: Array<{ id: string; name: string }>;
+  runtimeEnvironment?: BridgeRuntimeEnvironmentDescriptor;
   localTestAuthEnabled: boolean;
   currentLocalActorKey: string | null;
   localActorOptions: Array<{ actorKey: string; label: string }>;
@@ -75,6 +84,7 @@ export default function MerchantDashboardClient({
   initialCampaignId,
   viewer,
   merchantOptions,
+  runtimeEnvironment = resolveBridgeRuntimeEnvironment({}),
   localTestAuthEnabled,
   currentLocalActorKey,
   localActorOptions,
@@ -368,15 +378,15 @@ export default function MerchantDashboardClient({
         }`}
       >
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <span className="grid h-9 w-9 place-items-center rounded-xl bg-[#7BE0B8] font-bold text-[#0E241B]">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#7BE0B8] font-bold text-[#0E241B]">
               B
             </span>
-            <div>
+            <div className="min-w-0">
               <p className="text-[11px] font-bold uppercase tracking-widest text-[#7BE0B8]">
                 BaraTrust Bridge · Merchant Performance Dashboard
               </p>
-              <p className="text-sm font-bold text-white">
+              <p className="break-words text-sm font-bold leading-snug text-white">
                 {dashboard?.merchant.businessName || 'Merchant Analytics'} ·{' '}
                 <span className="font-normal text-emerald-100/80">{viewer.displayName}</span>
               </p>
@@ -387,14 +397,14 @@ export default function MerchantDashboardClient({
             {viewer.isBaratrustAdmin && (
               <Link
                 href="/internal/bridge"
-                className="rounded-lg border border-emerald-300/40 bg-emerald-400/15 px-3 py-1.5 text-xs font-bold text-[#7BE0B8] hover:bg-emerald-400/25"
+                className="inline-flex min-h-[40px] items-center rounded-lg border border-emerald-300/40 bg-emerald-400/15 px-3 py-1.5 text-xs font-bold text-[#7BE0B8] hover:bg-emerald-400/25"
               >
                 Operator Console
               </Link>
             )}
             <Link
               href="/merchant/redeem"
-              className="rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20"
+              className="inline-flex min-h-[40px] items-center rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20"
             >
               Counter Redemption
             </Link>
@@ -402,7 +412,7 @@ export default function MerchantDashboardClient({
               type="button"
               id="bridge-theme-toggle"
               onClick={toggleTheme}
-              className="rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
+              className="min-h-[40px] rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
             >
               {isDark ? 'Day Mode' : 'Night Mode'}
             </button>
@@ -413,23 +423,34 @@ export default function MerchantDashboardClient({
               busyLabel="Signing Out..."
               isLocalSyntheticSession={localTestAuthEnabled && Boolean(currentLocalActorKey)}
               testId="dashboard-sign-out-button"
-              className="rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-60"
+              className="min-h-[40px] rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-60"
             />
           </div>
         </div>
       </div>
 
       <main className="mx-auto max-w-7xl px-4 pb-16 pt-5 sm:px-6 space-y-5">
-        {/* Local Fictional Test Data Disclosure + Actor Switcher */}
+        {/* Environment-Accurate Disclosure Banner + Local Actor Switcher */}
         <div
+          data-testid="bridge-dashboard-env-banner"
+          data-runtime-env={runtimeEnvironment.mode}
           className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-xs ${
-            isDark
-              ? 'border-amber-400/35 bg-amber-500/10 text-amber-200'
-              : 'border-amber-300 bg-amber-50 text-amber-950'
+            runtimeEnvironment.dashboardBannerTone === 'emerald'
+              ? isDark
+                ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200'
+                : 'border-emerald-300 bg-emerald-50 text-emerald-950'
+              : runtimeEnvironment.dashboardBannerTone === 'neutral'
+                ? isDark
+                  ? 'border-[#253B31] bg-[#13211B] text-[#C8D8CF]'
+                  : 'border-[#D6DFD9] bg-white text-[#10251C]'
+                : isDark
+                  ? 'border-amber-400/35 bg-amber-500/10 text-amber-200'
+                  : 'border-amber-300 bg-amber-50 text-amber-950'
           }`}
         >
           <span>
-            <strong>Local Isolated Mode · Fictional Merchant Data:</strong> All dashboard totals derive live from the local PostgreSQL ledger. Modeled profit and ROI estimates are clearly distinguished from verified records.
+            <strong>{runtimeEnvironment.dashboardBannerTitle}</strong>{' '}
+            {runtimeEnvironment.dashboardBannerBody}
           </span>
           {localTestAuthEnabled && localActorOptions.length > 0 && (
             <label className="flex items-center gap-2 font-semibold">
@@ -612,7 +633,7 @@ export default function MerchantDashboardClient({
 
         {loading || !dashboard || !rec || !active || !bi ? (
           <div className={`rounded-2xl border p-8 text-center text-sm ${cardBg}`}>
-            Loading verified PostgreSQL campaign ledger…
+            {runtimeEnvironment.dashboardLoadingLabel}
           </div>
         ) : (
           <>
@@ -652,11 +673,11 @@ export default function MerchantDashboardClient({
                     cardBg={cardBg}
                     mutedText={mutedText}
                     label="How many participated?"
-                    value={`${dashboard.funnel.uniqueParticipants} sessions`}
+                    value={formatPluralCount(dashboard.funnel.uniqueParticipants, 'session')}
                     sub={
                       dashboard.funnel.campaignViewsAvailable === false
                         ? 'Page views unavailable · anonymous session estimate'
-                        : `${dashboard.funnel.campaignViews} views · anonymous session estimate`
+                        : `${formatPluralCount(dashboard.funnel.campaignViews, 'view')} · anonymous session estimate`
                     }
                     badge="VERIFIED"
                   />
@@ -861,7 +882,7 @@ export default function MerchantDashboardClient({
                               <div className="flex justify-between text-xs font-semibold">
                                 <span>{b.label}</span>
                                 <span>
-                                  {b.redemptionCount} visits · {formatMoneyCents(b.netPaidCents)}
+                                  {formatPluralCount(b.redemptionCount, 'visit')} · {formatMoneyCents(b.netPaidCents)}
                                 </span>
                               </div>
                               <div className="mt-1 h-2.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
@@ -920,10 +941,10 @@ export default function MerchantDashboardClient({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h2 className="text-lg font-bold">
-                        Counterfactual Pre-Discount Accounting (Model B) &amp; Editable Assumptions
+                        Profit &amp; Break-Even Model (Counterfactual Model B)
                       </h2>
                       <p className={`text-xs ${mutedText}`}>
-                        Applies pre-promotion margin to incremental pre-discount sales and deducts 100% of customer bill discounts exactly once (explicitly accounting for displaced full-price revenue on non-incremental visits — never double-counted). Changing assumptions NEVER alters historical records.
+                        Applies your pre-promotion profit margin to estimated new full-price sales, then deducts 100% of customer discounts, reward item costs, and campaign fees once (never double-counted). Editing assumptions only updates estimates and never alters recorded transactions.
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -937,7 +958,7 @@ export default function MerchantDashboardClient({
                           type="button"
                           data-testid={`scenario-btn-${s.pct}`}
                           onClick={() => applyScenarioPreset(s.pct)}
-                          className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                          className={`min-h-[40px] rounded-lg px-3 py-1.5 text-xs font-bold ${
                             Math.round(incPct) === s.pct
                               ? 'bg-[#143B2E] text-white'
                               : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
@@ -952,7 +973,7 @@ export default function MerchantDashboardClient({
                   {/* Editable Assumption Inputs */}
                   <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
                     <label className="block text-xs font-semibold">
-                      <span className={mutedText}>Assumed Incrementality (%)</span>
+                      <span className={mutedText}>Est. New-Sales Share (%)</span>
                       <input
                         type="number"
                         min={0}
@@ -962,11 +983,14 @@ export default function MerchantDashboardClient({
                           setIncPct(Number(e.target.value));
                           setUseCustomAssumptions(true);
                         }}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                        className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                       />
+                      <span className={`mt-0.5 block text-[10px] font-normal ${mutedText}`}>
+                        Assumed incrementality
+                      </span>
                     </label>
                     <label className="block text-xs font-semibold">
-                      <span className={mutedText}>Contribution Margin (%)</span>
+                      <span className={mutedText}>Pre-Promo Profit Margin (%)</span>
                       <input
                         type="number"
                         min={0}
@@ -976,8 +1000,11 @@ export default function MerchantDashboardClient({
                           setMarginPct(Number(e.target.value));
                           setUseCustomAssumptions(true);
                         }}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                        className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                       />
+                      <span className={`mt-0.5 block text-[10px] font-normal ${mutedText}`}>
+                        Contribution margin before discounts
+                      </span>
                     </label>
                     <label className="block text-xs font-semibold">
                       <span className={mutedText}>BaraTrust Campaign Fee ($)</span>
@@ -990,8 +1017,16 @@ export default function MerchantDashboardClient({
                           setFeeDollars(e.target.value);
                           setUseCustomAssumptions(true);
                         }}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                        className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                       />
+                      <span
+                        data-testid="bridge-campaign-fee-scope-note"
+                        className={`mt-0.5 block text-[10px] font-normal ${mutedText}`}
+                      >
+                        {dashboard.scope.mode === 'merchant_wide' && dashboard.availableCampaigns.length > 1
+                          ? `Combined across ${formatPluralCount(dashboard.availableCampaigns.length, 'campaign')} — select 1 campaign above to isolate`
+                          : 'Single-campaign service fee'}
+                      </span>
                     </label>
                     <label className="block text-xs font-semibold">
                       <span className={mutedText}>Additional Merchant Expenses ($)</span>
@@ -1004,11 +1039,14 @@ export default function MerchantDashboardClient({
                           setExtraExpDollars(e.target.value);
                           setUseCustomAssumptions(true);
                         }}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                        className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                       />
+                      <span className={`mt-0.5 block text-[10px] font-normal ${mutedText}`}>
+                        Optional outside ads or signage
+                      </span>
                     </label>
                     <label className="block text-xs font-semibold">
-                      <span className={mutedText}>What-If Fulfillment Cost ($)</span>
+                      <span className={mutedText}>What-If Reward Item Cost ($)</span>
                       <input
                         type="number"
                         min={0}
@@ -1019,8 +1057,11 @@ export default function MerchantDashboardClient({
                           setOverrideCogsDollars(e.target.value);
                           setUseCustomAssumptions(true);
                         }}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                        className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                       />
+                      <span className={`mt-0.5 block text-[10px] font-normal ${mutedText}`}>
+                        Physical item cost override only
+                      </span>
                     </label>
                   </div>
 
@@ -1071,31 +1112,34 @@ export default function MerchantDashboardClient({
                   </div>
 
                   {active.structuralBreakEvenAnalysis && (
-                    <div className="mt-4 rounded-xl border border-red-300 bg-red-50/90 p-4 text-xs text-red-950">
+                    <div
+                      data-testid="bridge-breakeven-warning-card"
+                      className="mt-4 rounded-xl border border-red-300 bg-red-50/90 p-4 text-xs text-red-950"
+                    >
                       <p className="font-bold text-sm text-red-900">
                         Break-Even Exceeds 100% — Recorded Volume Cannot Break Even Under Current Costs
                       </p>
-                      <p className="mt-1 leading-relaxed">
-                        Even if <strong>100%</strong> of the {formatMoneyCents(rec.actualNetPaidCents)} in recorded sales were brand-new business, {formatMoneyCents(rec.actualNetPaidCents)} × {active.assumptions.contributionMarginPercent}% margin equals{' '}
-                        <strong>{formatMoneyCents(active.structuralBreakEvenAnalysis.modeledContributionAt100PctCents)}</strong> in contribution minus{' '}
-                        <strong>{formatMoneyCents(active.totalCampaignCostCents)}</strong> in expenses — still a{' '}
-                        <strong>{formatMoneyCents(Math.abs(active.structuralBreakEvenAnalysis.modeledProfitAt100PctCents))}</strong> modeled loss.
+                      <p
+                        data-testid="bridge-breakeven-ceiling-explanation"
+                        className="mt-1 leading-relaxed"
+                      >
+                        {buildBreakEvenCeilingExplanation(rec, active)}
                       </p>
-                      <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                      <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                         <div className="rounded-lg border border-red-200 bg-white p-2.5">
-                          <p className="text-[10px] font-bold uppercase text-red-800">Fixed-Vol. Sales Gap</p>
+                          <p className="text-[10px] font-bold uppercase text-red-800">Pre-Discount Sales Gap</p>
                           <p className="mt-0.5 font-extrabold text-slate-900">+{formatMoneyCents(active.structuralBreakEvenAnalysis.additionalQualifyingRevenueNeededAt100PctCents)}</p>
-                          <p className="text-[10px] text-slate-600">Holding reward cost fixed (+{formatMoneyCents(active.structuralBreakEvenAnalysis.additionalRevenueNeededAtBaseline60PctCents)} at 60%)</p>
+                          <p className="text-[10px] text-slate-600">Holding recorded costs fixed (+{formatMoneyCents(active.structuralBreakEvenAnalysis.additionalRevenueNeededAtBaseline60PctCents)} at 60%)</p>
                         </div>
                         <div className="rounded-lg border border-red-200 bg-white p-2.5">
-                          <p className="text-[10px] font-bold uppercase text-red-800">Visits Needed (Var. Cost)</p>
-                          <p className="mt-0.5 font-extrabold text-slate-900">{active.structuralBreakEvenAnalysis.estimatedVisitsRequiredAt100Pct !== null ? `${active.structuralBreakEvenAnalysis.estimatedVisitsRequiredAt100Pct} visits` : 'Unreachable'}</p>
+                          <p className="text-[10px] font-bold uppercase text-red-800">Visits Needed to Break Even</p>
+                          <p className="mt-0.5 font-extrabold text-slate-900">{active.structuralBreakEvenAnalysis.estimatedVisitsRequiredAt100Pct !== null ? formatPluralCount(active.structuralBreakEvenAnalysis.estimatedVisitsRequiredAt100Pct, 'visit') : 'Unreachable'}</p>
                           <p className="text-[10px] text-slate-600">100%: {active.structuralBreakEvenAnalysis.estimatedVisitsRequiredAt100Pct ?? 'N/A'} · 60%: {active.structuralBreakEvenAnalysis.estimatedVisitsRequiredAtBaseline60Pct ?? 'N/A'} · 30%: {active.structuralBreakEvenAnalysis.estimatedVisitsRequiredAtConservative30Pct ?? 'N/A'}</p>
                         </div>
                         <div className="rounded-lg border border-red-200 bg-white p-2.5">
-                          <p className="text-[10px] font-bold uppercase text-red-800">Avg. Order Needed</p>
+                          <p className="text-[10px] font-bold uppercase text-red-800">Avg. Pre-Discount Order</p>
                           <p className="mt-0.5 font-extrabold text-slate-900">{formatMoneyCents(active.structuralBreakEvenAnalysis.requiredAvgTransactionAt100PctCents)}</p>
-                          <p className="text-[10px] text-slate-600">At current {rec.completedTransactionCount} visits (100%)</p>
+                          <p className="text-[10px] text-slate-600">At current {formatPluralCount(rec.completedTransactionCount, 'visit')} (100%)</p>
                         </div>
                         <div className="rounded-lg border border-red-200 bg-white p-2.5">
                           <p className="text-[10px] font-bold uppercase text-red-800">Max Sustainable Cost</p>

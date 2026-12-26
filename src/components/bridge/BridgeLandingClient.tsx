@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { formatPluralCount } from '@/lib/bridge/runtime-environment';
 import { BookingLink } from '@/components/ContactLinks';
 import { MysteryLanternPreviewCard } from '@/components/bridge/LanternArtwork';
 import { RECONCILED_PHASE_21_DEMO_METRICS } from '@/lib/bridge/public-demo-config';
@@ -497,13 +498,13 @@ export default function BridgeLandingClient() {
                   <span className="bridge-kpi-label">Campaign Participation</span>
                   <span className="bridge-kpi-value">{m.rewardsIssued}</span>
                   <span className="bridge-kpi-sub">
-                    rewards issued ({m.campaignViews} views · {m.uniqueParticipants} participants)
+                    rewards issued ({formatPluralCount(m.campaignViews, 'view')} · {formatPluralCount(m.uniqueParticipants, 'participant')})
                   </span>
                 </div>
 
                 <div className="bridge-kpi-card">
                   <span className="bridge-kpi-label">Verified Redemptions</span>
-                  <span className="bridge-kpi-value">{m.qualifyingVisits} visits</span>
+                  <span className="bridge-kpi-value">{formatPluralCount(m.qualifyingVisits, 'visit')}</span>
                   <span className="bridge-kpi-sub">
                     {m.redemptionRatePercent}% redemption rate (40 of 200 issued)
                   </span>
@@ -535,7 +536,7 @@ export default function BridgeLandingClient() {
                   <ul className="bridge-ledger-list">
                     <li>
                       <span>Rewards issued / qualifying visits</span>
-                      <strong>{m.rewardsIssued} issued · {m.qualifyingVisits} visits ({m.redemptionRatePercent}%)</strong>
+                      <strong>{m.rewardsIssued} issued · {formatPluralCount(m.qualifyingVisits, 'visit')} ({m.redemptionRatePercent}%)</strong>
                     </li>
                     <li>
                       <span>Pre-discount transaction value</span>

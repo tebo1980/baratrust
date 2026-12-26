@@ -6,9 +6,14 @@ import BridgeAuthActionButton from '@/components/bridge/BridgeAuthActionButton';
 import { formatMoneyCents } from '@/lib/bridge/financials';
 import type { OperatorInternalEconomicsSummary } from '@/lib/bridge/financials';
 import { generateLocalQrDataUrl } from '@/lib/bridge/qr';
+import {
+  resolveBridgeRuntimeEnvironment,
+  type BridgeRuntimeEnvironmentDescriptor,
+} from '@/lib/bridge/runtime-environment';
 
 interface Props {
   operator: { displayName: string; email: string };
+  runtimeEnvironment?: BridgeRuntimeEnvironmentDescriptor;
   localTestAuthEnabled: boolean;
   currentLocalActorKey: string | null;
   localActorOptions: Array<{ actorKey: string; label: string }>;
@@ -148,6 +153,7 @@ const OBJECTIVES = [
 
 export default function OperatorConsoleClient({
   operator,
+  runtimeEnvironment = resolveBridgeRuntimeEnvironment({}),
   localTestAuthEnabled,
   currentLocalActorKey,
   localActorOptions,
@@ -589,20 +595,20 @@ export default function OperatorConsoleClient({
           <div className="flex flex-wrap items-center gap-2">
             <Link
               href="/merchant/dashboard"
-              className="rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20"
+              className="inline-flex min-h-[40px] items-center rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20"
             >
               Merchant Dashboard
             </Link>
             <Link
               href="/merchant/redeem"
-              className="rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20"
+              className="inline-flex min-h-[40px] items-center rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20"
             >
               Counter Redeem
             </Link>
             <button
               type="button"
               onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-              className="rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
+              className="min-h-[40px] rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
             >
               {isDark ? 'Day Mode' : 'Night Mode'}
             </button>
@@ -613,23 +619,34 @@ export default function OperatorConsoleClient({
               busyLabel="Signing Out..."
               isLocalSyntheticSession={localTestAuthEnabled && Boolean(currentLocalActorKey)}
               testId="operator-sign-out-button"
-              className="rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-60"
+              className="min-h-[40px] rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-60"
             />
           </div>
         </div>
       </div>
 
       <main className="mx-auto max-w-7xl px-4 pb-16 pt-5 sm:px-6 space-y-5">
-        {/* Local Test Banner */}
+        {/* Environment-Accurate Operator Banner */}
         <div
+          data-testid="bridge-operator-env-banner"
+          data-runtime-env={runtimeEnvironment.mode}
           className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-xs ${
-            isDark
-              ? 'border-amber-400/35 bg-amber-500/10 text-amber-200'
-              : 'border-amber-300 bg-amber-50 text-amber-950'
+            runtimeEnvironment.operatorBannerTone === 'emerald'
+              ? isDark
+                ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200'
+                : 'border-emerald-300 bg-emerald-50 text-emerald-950'
+              : runtimeEnvironment.operatorBannerTone === 'neutral'
+                ? isDark
+                  ? 'border-[#253B31] bg-[#13211B] text-[#C8D8CF]'
+                  : 'border-[#D6DFD9] bg-white text-[#10251C]'
+                : isDark
+                  ? 'border-amber-400/35 bg-amber-500/10 text-amber-200'
+                  : 'border-amber-300 bg-amber-50 text-amber-950'
           }`}
         >
           <span>
-            <strong>Protected Operator Environment (Local Disposable PostgreSQL):</strong> Internal BaraTrust profitability and delivery time tracking are strictly isolated from merchant dashboards.
+            <strong>{runtimeEnvironment.operatorBannerTitle}</strong>{' '}
+            {runtimeEnvironment.operatorBannerBody}
           </span>
           {localTestAuthEnabled && localActorOptions.length > 0 && (
             <label className="flex items-center gap-2 font-semibold">

@@ -11,6 +11,7 @@ import {
   isBridgeLocalTestAuthEnabled,
   resolveServerBridgeStaffSession,
 } from '@/lib/bridge/server-auth';
+import { resolveBridgeRuntimeEnvironment } from '@/lib/bridge/runtime-environment';
 import { isBridgeStagingOrPreviewDeployment } from '@/lib/bridge/staging-guard';
 import { LOCAL_TEST_STAFF_ACTORS } from '@/lib/bridge/local-seed';
 
@@ -80,12 +81,15 @@ export default async function InternalBridgeOperatorPage() {
     );
   }
 
+  const runtimeEnvironment = resolveBridgeRuntimeEnvironment(process.env);
+
   return (
     <OperatorConsoleClient
       operator={{
         displayName: staffSession.principal.displayName,
         email: staffSession.principal.email,
       }}
+      runtimeEnvironment={runtimeEnvironment}
       localTestAuthEnabled={localTestAuthEnabled}
       currentLocalActorKey={currentLocalActorKey}
       localActorOptions={

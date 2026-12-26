@@ -1,7 +1,9 @@
 import {
+  buildBreakEvenCeilingExplanation,
   formatMoneyCents,
   type FullCampaignFinancialSummary,
 } from '@/lib/bridge/financials';
+import { formatPluralCount } from '@/lib/bridge/runtime-environment';
 
 /**
  * BaraTrust Bridge — Deterministic Business Intelligence Engine (Phase 3D.1)
@@ -214,12 +216,12 @@ export function generateDeterministicCampaignAssessment(
   const viewsPhrase =
     input.viewsCount === null
       ? 'Campaign page view tracking was unavailable for this period; recorded'
-      : `Recorded ${input.viewsCount} campaign views across`;
+      : `Recorded ${formatPluralCount(input.viewsCount, 'campaign view')} across`;
   const completedRatePct =
     input.rewardsIssued > 0 ? round1((completedCount / input.rewardsIssued) * 100) : null;
   const reversalSuffix =
     input.rewardsRedeemed !== completedCount
-      ? ` (${input.rewardsRedeemed} total passes scanned including ${rec.voidedTransactionCount} voided and ${rec.refundedTransactionCount} refunded)`
+      ? ` (${formatPluralCount(input.rewardsRedeemed, 'total pass', 'total passes')} scanned including ${rec.voidedTransactionCount} voided and ${rec.refundedTransactionCount} refunded)`
       : '';
 
   verifiedObservations.push({
@@ -229,8 +231,8 @@ export function generateDeterministicCampaignAssessment(
       input.rewardsIssued === 0
         ? input.viewsCount === null
           ? 'Campaign page view tracking was unavailable and 0 claimed rewards were recorded during this reporting period.'
-          : `Recorded ${input.viewsCount} campaign page views and 0 claimed rewards during this reporting period.`
-        : `${viewsPhrase} ${input.uniqueParticipants} estimated browser sessions, resulting in ${input.rewardsIssued} rewards claimed and ${completedCount} verified completed visits (${completedRatePct ?? 0}% of claimed rewards completed${reversalSuffix}).`,
+          : `Recorded ${formatPluralCount(input.viewsCount, 'campaign page view')} and 0 claimed rewards during this reporting period.`
+        : `${viewsPhrase} ${formatPluralCount(input.uniqueParticipants, 'estimated browser session')}, resulting in ${formatPluralCount(input.rewardsIssued, 'reward')} claimed and ${formatPluralCount(completedCount, 'verified completed visit')} (${completedRatePct ?? 0}% of claimed rewards completed${reversalSuffix}).`,
     supportingData: `views=${input.viewsCount ?? 'unavailable'}; sessions=${input.uniqueParticipants}; issued=${input.rewardsIssued}; redeemedPasses=${input.rewardsRedeemed}; completedVisits=${completedCount}`,
     evidenceStatus: 'verified_observation',
   });
@@ -291,7 +293,7 @@ export function generateDeterministicCampaignAssessment(
     verifiedObservations.push({
       id: 'obs_timing',
       title: 'Busiest redemption time window',
-      detail: `The highest redemption concentration occurred during ${peakBucket.label}, accounting for ${peakBucket.redemptionCount} of ${completedCount} verified visits (${peakSharePct}% of visits and ${formatMoneyCents(peakBucket.netPaidCents)} in net sales)${quietestBucket ? `, compared with ${quietestBucket.redemptionCount} visits during ${quietestBucket.label}` : ''}.`,
+      detail: `The highest redemption concentration occurred during ${peakBucket.label}, accounting for ${peakBucket.redemptionCount} of ${formatPluralCount(completedCount, 'verified visit')} (${peakSharePct}% of visits and ${formatMoneyCents(peakBucket.netPaidCents)} in net sales)${quietestBucket ? `, compared with ${formatPluralCount(quietestBucket.redemptionCount, 'visit')} during ${quietestBucket.label}` : ''}.`,
       supportingData: `peakWindow=${peakBucket.label}; count=${peakBucket.redemptionCount}; sharePct=${peakSharePct}`,
       evidenceStatus: 'verified_observation',
     });
@@ -301,17 +303,17 @@ export function generateDeterministicCampaignAssessment(
   if (loyalty.loyaltyMode !== 'none' && loyalty.invitations > 0) {
     const eligibleSummary =
       loyalty.eligibleNonMembers > 0 && loyalty.eligibleEnrollmentRatePercent !== null
-        ? `${loyalty.accepted} of ${loyalty.eligibleNonMembers} eligible non-members enrolled (${loyalty.eligibleEnrollmentRatePercent}%)`
+        ? `${loyalty.accepted} of ${formatPluralCount(loyalty.eligibleNonMembers, 'eligible non-member')} enrolled (${loyalty.eligibleEnrollmentRatePercent}%)`
         : '0 eligible non-members were available to enroll (all invited guests were already existing members)';
     const overallSummary =
       loyalty.overallInvitationConversionPercent !== null
-        ? `${loyalty.accepted} of ${loyalty.invitations} total invitations resulted in enrollment (${loyalty.overallInvitationConversionPercent}%)`
+        ? `${loyalty.accepted} of ${formatPluralCount(loyalty.invitations, 'total invitation')} resulted in enrollment (${loyalty.overallInvitationConversionPercent}%)`
         : 'overall invitation conversion is N/A';
 
     verifiedObservations.push({
       id: 'obs_loyalty',
       title: 'Optional loyalty invitation results',
-      detail: `Presented ${loyalty.invitations} optional loyalty invitations (${formatLoyaltyModeLabel(loyalty.loyaltyMode)}): ${eligibleSummary}, and ${overallSummary}. ${loyalty.declined} guests declined while keeping their earned reward, and ${loyalty.existingMembers} were already existing members. First-time sign-ups are never counted as returning visits.`,
+      detail: `Presented ${formatPluralCount(loyalty.invitations, 'optional loyalty invitation')} (${formatLoyaltyModeLabel(loyalty.loyaltyMode)}): ${eligibleSummary}, and ${overallSummary}. ${formatPluralCount(loyalty.declined, 'guest')} declined while keeping their earned reward, and ${loyalty.existingMembers} ${loyalty.existingMembers === 1 ? 'was' : 'were'} already existing ${loyalty.existingMembers === 1 ? 'member' : 'members'}. First-time sign-ups are never counted as returning visits.`,
       supportingData: `mode=${loyalty.loyaltyMode}; invitations=${loyalty.invitations}; eligibleNonMembers=${loyalty.eligibleNonMembers}; accepted=${loyalty.accepted}; declined=${loyalty.declined}; existing=${loyalty.existingMembers}`,
       evidenceStatus: 'verified_observation',
     });
@@ -364,13 +366,16 @@ export function generateDeterministicCampaignAssessment(
     const v30 = structural.volumeDependentBreakEven.at30Pct;
     const volumeProjectionSentence = v60.cannotBreakEvenByVolumeAlone
       ? v60.unprofitableVolumeReason ||
-        'Increasing visit volume alone cannot produce break-even because variable reward costs equal or exceed projected contribution per visit.'
-      : `Accounting for both fixed campaign expenses (${formatMoneyCents(structural.fixedCampaignCostCents)}) and variable promotional cost per redemption (${formatMoneyCents(structural.variableCostPerVisitCents)}/visit), volume-dependent break-even requires ${v100.requiredTotalVisits ?? 'unreachable'} visits at 100% additional sales, ${v60.requiredTotalVisits ?? 'unreachable'} visits at 60%, or ${v30.requiredTotalVisits !== null ? `${v30.requiredTotalVisits} visits` : 'cannot break even by volume alone'} at 30%.`;
+        'Increasing visit volume alone cannot produce break-even because variable promotional costs equal or exceed projected contribution per visit.'
+      : `Accounting for both fixed campaign expenses (${formatMoneyCents(structural.fixedCampaignCostCents)}) and variable promotional cost per redemption (${formatMoneyCents(structural.variableCostPerVisitCents)}/visit), volume-dependent break-even requires ${v100.requiredTotalVisits !== null ? formatPluralCount(v100.requiredTotalVisits, 'visit') : 'unreachable visits'} at 100% additional sales, ${v60.requiredTotalVisits !== null ? formatPluralCount(v60.requiredTotalVisits, 'visit') : 'unreachable visits'} at 60%, or ${v30.requiredTotalVisits !== null ? formatPluralCount(v30.requiredTotalVisits, 'visit') : 'cannot break even by volume alone'} at 30%.`;
+    const ceilingSentence =
+      buildBreakEvenCeilingExplanation(rec, active) ??
+      `Even if 100% of the ${formatMoneyCents(rec.preDiscountSubtotalCents)} in pre-discount qualifying sales were brand-new business, ${formatMoneyCents(rec.preDiscountSubtotalCents)} × ${active.assumptions.contributionMarginPercent}% pre-promo margin = ${formatMoneyCents(structural.modeledContributionAt100PctCents)} in gross profit contribution minus ${formatMoneyCents(active.totalCampaignCostCents)} in total promotional and campaign expenses — still a ${formatMoneyCents(structural.modeledProfitAt100PctCents)} modeled loss.`;
 
     commercialAssumptionsAndEstimates.push({
       id: 'est_structural_break_even',
       title: 'Why current sales volume cannot break even under current costs',
-      detail: `Holding recorded promotional costs constant, fixed-volume break-even requires ${formatMoneyCents(active.breakEvenIncrementalRevenueCents)} in genuinely additional pre-discount sales (${active.breakEvenIncrementalityPercent}% of recorded volume), which exceeds 100% of recorded sales. Even if every dollar of the ${formatMoneyCents(rec.preDiscountSubtotalCents)} in pre-discount qualifying sales were brand-new business (100% additional), ${formatMoneyCents(rec.preDiscountSubtotalCents)} × ${active.assumptions.contributionMarginPercent}% margin equals ${formatMoneyCents(structural.modeledContributionAt100PctCents)} in contribution minus ${formatMoneyCents(active.totalCampaignCostCents)} in total promotional and campaign expenses — still a ${formatMoneyCents(Math.abs(structural.modeledProfitAt100PctCents))} modeled loss. ${volumeProjectionSentence} Alternatively, keeping total promotional and campaign costs at or below ${formatMoneyCents(structural.maxSustainableCampaignCostAt100PctCents)} (at 100%) or ${formatMoneyCents(structural.maxSustainableCampaignCostAtBaseline60PctCents)} (at 60%) would be required at current volume.`,
+      detail: `Holding recorded promotional costs constant, fixed-volume break-even requires ${formatMoneyCents(active.breakEvenIncrementalRevenueCents)} in genuinely additional pre-discount sales (${active.breakEvenIncrementalityPercent}% of recorded pre-discount volume), which exceeds 100% of recorded sales. ${ceilingSentence} ${volumeProjectionSentence} Alternatively, keeping total promotional and campaign costs at or below ${formatMoneyCents(structural.maxSustainableCampaignCostAt100PctCents)} (at 100%) or ${formatMoneyCents(structural.maxSustainableCampaignCostAtBaseline60PctCents)} (at 60%) would be required at current volume.`,
       supportingData: `breakEvenPct=${active.breakEvenIncrementalityPercent}; profitAt100PctCents=${structural.modeledProfitAt100PctCents}; fixedCostCents=${structural.fixedCampaignCostCents}; varCostPerVisitCents=${structural.variableCostPerVisitCents}; reqVisits100=${v100.requiredTotalVisits}; reqVisits60=${v60.requiredTotalVisits}; reqVisits30=${v30.requiredTotalVisits}`,
       evidenceStatus: 'modeled_estimate',
     });
@@ -409,14 +414,14 @@ export function generateDeterministicCampaignAssessment(
     verdictSummary = `Only ${completedCount} verified redemption${completedCount === 1 ? '' : 's'} have been recorded so far, which is below BaraTrust's internal review guideline of ${minGuideline} verified redemptions (a practical directional checkpoint, not a guarantee of statistical certainty). Modeled financial outcomes remain illustrative only until more customer activity is observed.`;
     mostImportantFinding =
       input.rewardsIssued > 0
-        ? `${input.rewardsIssued} customers claimed a reward, but only ${completedCount} have redeemed in store so far (${formatMoneyCents(rec.actualNetPaidCents)} in recorded sales). The immediate bottleneck appears to be distribution reach or in-store redemption follow-through, not proven offer economics.`
-        : `No rewards have been redeemed yet (${input.viewsCount === null ? 'campaign view tracking unavailable' : `${input.viewsCount} campaign views`}). Distribution visibility needs to be verified before evaluating commercial results.`;
+        ? `${formatPluralCount(input.rewardsIssued, 'customer')} claimed a reward, and ${completedCount} ${completedCount === 1 ? 'has' : 'have'} redeemed in store so far (${formatMoneyCents(rec.actualNetPaidCents)} net collected on ${formatMoneyCents(rec.preDiscountSubtotalCents)} pre-discount sales). The immediate bottleneck appears to be distribution reach or in-store redemption follow-through, not proven offer economics.`
+        : `No rewards have been redeemed yet (${input.viewsCount === null ? 'campaign view tracking unavailable' : formatPluralCount(input.viewsCount, 'campaign view')}). Distribution visibility needs to be verified before evaluating commercial results.`;
     primaryRecommendation = `Do not spend additional budget or redesign reward values yet. Verify signage visibility, staff reminders, and customer awareness, then reassess once the campaign reaches at least ${minGuideline} verified redemptions or completes 2–4 weeks of active promotion.`;
 
     potentialOpportunities.push({
       id: 'opp_distribution_reach',
       title: 'Check campaign visibility, signage, and redemption friction before spending more',
-      detail: `With ${input.viewsCount === null ? 'unavailable view tracking' : `${input.viewsCount} views`}, ${input.rewardsIssued} passes claimed, and ${completedCount} redemptions, low volume may reflect limited QR signage placement, infrequent social sharing, or hesitation at checkout rather than weak customer interest. Confirming awareness and front-counter familiarity is a zero-cost diagnostic first step.`,
+      detail: `With ${input.viewsCount === null ? 'unavailable view tracking' : formatPluralCount(input.viewsCount, 'view')}, ${formatPluralCount(input.rewardsIssued, 'pass', 'passes')} claimed, and ${formatPluralCount(completedCount, 'redemption')}, low volume may reflect limited QR signage placement, infrequent social sharing, or hesitation at checkout rather than weak customer interest. Confirming awareness and front-counter familiarity is a zero-cost diagnostic first step.`,
       supportingData: `views=${input.viewsCount ?? 'unavailable'}; issued=${input.rewardsIssued}; redeemed=${completedCount}`,
       evidenceStatus: 'testable_hypothesis',
     });
@@ -468,7 +473,7 @@ export function generateDeterministicCampaignAssessment(
       potentialOpportunities.push({
         id: 'opp_timing_shift',
         title: `Redemptions clustered during ${peakBucket.label} rather than ${quietestBucket.label}`,
-        detail: `${peakSharePct}% of verified visits (${peakBucket.redemptionCount} of ${completedCount}) occurred during ${peakBucket.label}, while ${quietestBucket.label} recorded only ${quietestBucket.redemptionCount} redemptions. Lower redemption volume establishes only lower recorded promotional activity — it does not prove available seating, staffing, or profitable spare capacity. Hypothesis to test with the owner: if ${quietestBucket.label} genuinely has unutilized capacity, targeted reminders or adjusted eligible hours could test shifting demand into that period.`,
+        detail: `${peakSharePct}% of verified visits (${peakBucket.redemptionCount} of ${completedCount}) occurred during ${peakBucket.label}, while ${quietestBucket.label} recorded only ${formatPluralCount(quietestBucket.redemptionCount, 'redemption')}. Lower redemption volume establishes only lower recorded promotional activity — it does not prove available seating, staffing, or profitable spare capacity. Hypothesis to test with the owner: if ${quietestBucket.label} genuinely has unutilized capacity, targeted reminders or adjusted eligible hours could test shifting demand into that period.`,
         supportingData: `peak=${peakBucket.label}:${peakBucket.redemptionCount}; quiet=${quietestBucket.label}:${quietestBucket.redemptionCount}`,
         evidenceStatus: 'testable_hypothesis',
       });
@@ -502,7 +507,7 @@ export function generateDeterministicCampaignAssessment(
         potentialOpportunities.push({
           id: `opp_cost_conc_${r.rewardDefinitionId}`,
           title: `Promotional cost concentrated in "${r.title}"`,
-          detail: `"${r.title}" accounted for ${round1((rewardCost / totalActualRewardCost) * 100)}% of combined reward fulfillment and bill-discount value (${formatMoneyCents(rewardCost)} across ${r.redeemedCount} redemptions). Testing a lower-cost complimentary item or slightly higher minimum spend on this reward could improve margins without eliminating customer appeal.`,
+          detail: `"${r.title}" accounted for ${round1((rewardCost / totalActualRewardCost) * 100)}% of combined reward fulfillment and bill-discount value (${formatMoneyCents(rewardCost)} across ${formatPluralCount(r.redeemedCount, 'redemption')}). Testing a lower-cost complimentary item or slightly higher minimum spend on this reward could improve margins without eliminating customer appeal.`,
           supportingData: `rewardCostCents=${rewardCost}; totalRewardCostCents=${totalActualRewardCost}; redeemed=${r.redeemedCount}`,
           evidenceStatus: 'testable_hypothesis',
         });
@@ -580,12 +585,12 @@ export function generateDeterministicCampaignAssessment(
         const v60 = structural.volumeDependentBreakEven.at60Pct;
         const v30 = structural.volumeDependentBreakEven.at30Pct;
         const visitTargetPhrase = v60.cannotBreakEvenByVolumeAlone
-          ? 'a redesigned offer (at 60% additional sales, variable reward cost exceeds projected contribution per visit so increasing volume alone cannot break even)'
-          : `materially higher volume (${v100.requiredTotalVisits ?? 'more'} visits at 100% additional sales, ${v60.requiredTotalVisits} visits at 60%, or ${v30.requiredTotalVisits !== null ? `${v30.requiredTotalVisits} visits` : 'unreachable by volume alone'} at 30%, factoring in ${formatMoneyCents(structural.variableCostPerVisitCents)}/visit variable reward cost)`;
+          ? 'a redesigned offer (at 60% additional sales, variable promotional cost exceeds projected contribution per visit so increasing volume alone cannot break even)'
+          : `materially higher volume (${v100.requiredTotalVisits !== null ? formatPluralCount(v100.requiredTotalVisits, 'visit') : 'more visits'} at 100% additional sales, ${v60.requiredTotalVisits !== null ? formatPluralCount(v60.requiredTotalVisits, 'visit') : 'unreachable'} at 60%, or ${v30.requiredTotalVisits !== null ? formatPluralCount(v30.requiredTotalVisits, 'visit') : 'unreachable by volume alone'} at 30%, factoring in ${formatMoneyCents(structural.variableCostPerVisitCents)}/visit variable promotional cost)`;
 
-        verdictSummary = `Recorded sales (${formatMoneyCents(rec.actualNetPaidCents)}) cannot cover total campaign expenses (${formatMoneyCents(active.totalCampaignCostCents)}) under a ${active.assumptions.contributionMarginPercent}% margin — even if 100% of visits were brand-new, the campaign still produces a modeled loss of ${formatMoneyCents(Math.abs(structural.modeledProfitAt100PctCents))} (${formatMoneyCents(structural.modeledContributionAt100PctCents)} contribution minus ${formatMoneyCents(active.totalCampaignCostCents)} cost).`;
-        mostImportantFinding = `Even at 100% genuinely additional sales, ${formatMoneyCents(rec.actualNetPaidCents)} in recorded revenue generates ${formatMoneyCents(structural.modeledContributionAt100PctCents)} in gross contribution against ${formatMoneyCents(active.totalCampaignCostCents)} in total campaign expenses — a ${formatMoneyCents(Math.abs(structural.modeledProfitAt100PctCents))} modeled shortfall${returningSharePct >= 55 ? `, compounded by ${round1(returningSharePct)}% returning-customer usage` : ''}.`;
-        primaryRecommendation = `Pause and do not repeat this campaign structure. To become financially viable, the promotion would need ${visitTargetPhrase}, a higher average purchase size, or total costs reduced below ${formatMoneyCents(structural.maxSustainableCampaignCostAt100PctCents)}.`;
+        verdictSummary = `Recorded pre-discount qualifying sales (${formatMoneyCents(rec.preDiscountSubtotalCents)}; ${formatMoneyCents(rec.actualNetPaidCents)} net paid) cannot cover total promotional and campaign expenses (${formatMoneyCents(active.totalCampaignCostCents)}) under a ${active.assumptions.contributionMarginPercent}% pre-promo margin — even if 100% of visits were brand-new, the campaign still produces a modeled loss of ${formatMoneyCents(Math.abs(structural.modeledProfitAt100PctCents))} (${formatMoneyCents(rec.preDiscountSubtotalCents)} × ${active.assumptions.contributionMarginPercent}% = ${formatMoneyCents(structural.modeledContributionAt100PctCents)} contribution minus ${formatMoneyCents(active.totalCampaignCostCents)} cost).`;
+        mostImportantFinding = `${buildBreakEvenCeilingExplanation(rec, active) || ''}${returningSharePct >= 55 ? ` This shortfall is compounded by ${round1(returningSharePct)}% returning-customer usage.` : ''}`;
+        primaryRecommendation = `Pause and do not repeat this campaign structure. To become financially viable, the promotion would need ${visitTargetPhrase}, a higher average pre-discount purchase size, or total costs reduced below ${formatMoneyCents(structural.maxSustainableCampaignCostAt100PctCents)}.`;
       } else {
         verdictSummary = `Even under an optimistic 80% additional-sales assumption, modeled profit is ${formatMoneyCents(scenC.estimatedCampaignProfitCents)} against ${formatMoneyCents(scenB.totalCampaignCostCents)} in campaign expenses. Do not repeat this structure without material changes.`;
         mostImportantFinding = `Total campaign expenses (${formatMoneyCents(scenB.totalCampaignCostCents)}) exceed modeled gross contribution across all three scenarios (30%, 60%, and 80% additional sales).`;
@@ -606,8 +611,8 @@ export function generateDeterministicCampaignAssessment(
           : []),
         structural
           ? structural.volumeDependentBreakEven.at60Pct.cannotBreakEvenByVolumeAlone
-            ? `Redesign reward economics before repeating: at 60% additional sales, projected contribution per visit does not exceed the ${formatMoneyCents(structural.variableCostPerVisitCents)}/visit variable reward cost, so higher volume alone cannot reach break-even.`
-            : `Only consider a redesigned test if a realistic path exists to reach ${structural.volumeDependentBreakEven.at60Pct.requiredTotalVisits} visits at 60% additional sales (${structural.volumeDependentBreakEven.at100Pct.requiredTotalVisits} visits at 100%; ${structural.volumeDependentBreakEven.at30Pct.requiredTotalVisits ?? 'unreachable'} at 30%) or reduce total campaign expenses below ${formatMoneyCents(structural.maxSustainableCampaignCostAtBaseline60PctCents)}.`
+            ? `Redesign reward economics before repeating: at 60% additional sales, projected contribution per visit does not exceed the ${formatMoneyCents(structural.variableCostPerVisitCents)}/visit variable promotional cost, so higher volume alone cannot reach break-even.`
+            : `Only consider a redesigned test if a realistic path exists to reach ${formatPluralCount(structural.volumeDependentBreakEven.at60Pct.requiredTotalVisits ?? 0, 'visit')} at 60% additional sales (${formatPluralCount(structural.volumeDependentBreakEven.at100Pct.requiredTotalVisits ?? 0, 'visit')} at 100%; ${structural.volumeDependentBreakEven.at30Pct.requiredTotalVisits !== null ? formatPluralCount(structural.volumeDependentBreakEven.at30Pct.requiredTotalVisits, 'visit') : 'unreachable'} at 30%) or reduce total campaign expenses below ${formatMoneyCents(structural.maxSustainableCampaignCostAtBaseline60PctCents)}.`
           : 'Rework offer economics (higher minimum spend, lower-cost reward, or tighter new-customer targeting) or discontinue the campaign.'
       );
     } else if (

@@ -25,6 +25,8 @@ export const maxDuration = 60;
  * prevents merchants from viewing unapproved drafts, and NEVER silently falls back to
  * an abbreviated PDF when rendering fails.
  */
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function GET(
   req: Request,
   context: { params: { reportId: string } }
@@ -39,13 +41,30 @@ export async function GET(
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
-  const reportId = context.params.reportId;
+  const reportId = context.params.reportId?.trim() ?? '';
+  if (!UUID_REGEX.test(reportId)) {
+    return NextResponse.json({ error: 'Report not found or access denied.' }, { status: 404 });
+  }
+
   const isAdmin = session.principal.isBaratrustAdmin;
-  const report = await loadStoredCampaignReport(
-    adapter,
-    reportId,
-    isAdmin ? null : session.activeMerchantId
-  );
+  if (!isAdmin && !session.activeMerchantId) {
+    return NextResponse.json(
+      { error: 'Financial report access denied.', reason: 'no_active_membership' },
+      { status: 403 }
+    );
+  }
+
+  let report;
+  try {
+    report = await loadStoredCampaignReport(
+      adapter,
+      reportId,
+      isAdmin ? null : session.activeMerchantId
+    );
+  } catch (err) {
+    console.error('[Bridge PDF report load error]', err);
+    return NextResponse.json({ error: 'Failed to load campaign report.' }, { status: 500 });
+  }
 
   if (!report) {
     return NextResponse.json({ error: 'Report not found or access denied.' }, { status: 404 });

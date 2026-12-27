@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import BridgeAuthActionButton from '@/components/bridge/BridgeAuthActionButton';
 import {
@@ -114,6 +114,8 @@ export default function MerchantDashboardClient({
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [pulseJsonPreview, setPulseJsonPreview] = useState<string | null>(null);
   const [pdfExportError, setPdfExportError] = useState<{ reportId: string; message: string; guidance?: string } | null>(null);
+  const fetchVersionRef = useRef(0);
+  const fetchAbortRef = useRef<AbortController | null>(null);
 
   const handleDownloadPdf = async (reportId: string, campaignName: string, versionNumber: number) => {
     setPdfExportError(null);
@@ -170,6 +172,20 @@ export default function MerchantDashboardClient({
 
   const fetchDashboard = useCallback(async () => {
     if (!merchantId) return;
+    const requestVersion = ++fetchVersionRef.current;
+    fetchAbortRef.current?.abort();
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    fetchAbortRef.current = controller;
+    const signal = controller?.signal;
+
+    const cancelResponseBody = (res: Response) => {
+      try {
+        void res.body?.cancel();
+      } catch {
+        // ignore body cancellation errors
+      }
+    };
+
     setLoading(true);
     setErrorMsg(null);
     try {
@@ -203,21 +219,33 @@ export default function MerchantDashboardClient({
       }
 
       const [dashRes, repRes] = await Promise.all([
-        fetch(`/api/bridge/merchant/dashboard?${qs.toString()}`, { cache: 'no-store' }),
+        fetch(`/api/bridge/merchant/dashboard?${qs.toString()}`, { cache: 'no-store', signal }),
         fetch(
           `/api/bridge/merchant/reports?merchantId=${encodeURIComponent(merchantId)}${campaignId ? `&campaignId=${encodeURIComponent(campaignId)}` : ''}`,
-          { cache: 'no-store' }
+          { cache: 'no-store', signal }
         ),
       ]);
 
+      if (requestVersion !== fetchVersionRef.current) {
+        cancelResponseBody(dashRes);
+        cancelResponseBody(repRes);
+        return;
+      }
+
       if (!dashRes.ok) {
         const err = await dashRes.json().catch(() => ({}));
+        cancelResponseBody(repRes);
+        if (requestVersion !== fetchVersionRef.current) return;
         setErrorMsg(err.error || `Dashboard request failed (${dashRes.status}).`);
         setDashboard(null);
         return;
       }
 
       const dashData = await dashRes.json();
+      if (requestVersion !== fetchVersionRef.current) {
+        cancelResponseBody(repRes);
+        return;
+      }
       setDashboard(dashData.dashboard);
       setCanManageStaff(Boolean(dashData.viewer?.canManageStaff));
       if (!useCustomAssumptions && dashData.dashboard?.financials?.activeModel?.assumptions) {
@@ -230,26 +258,45 @@ export default function MerchantDashboardClient({
 
       if (repRes.ok) {
         const repData = await repRes.json();
-        setReports(repData.reports || []);
+        if (requestVersion === fetchVersionRef.current) {
+          setReports(repData.reports || []);
+        }
+      } else {
+        cancelResponseBody(repRes);
       }
 
-      if (dashData.viewer?.canManageStaff) {
+      if (dashData.viewer?.canManageStaff && requestVersion === fetchVersionRef.current) {
         const sRes = await fetch(
           `/api/bridge/merchant/staff?merchantId=${encodeURIComponent(merchantId)}`,
-          { cache: 'no-store' }
+          { cache: 'no-store', signal }
         );
+        if (requestVersion !== fetchVersionRef.current) {
+          cancelResponseBody(sRes);
+          return;
+        }
         if (sRes.ok) {
           const sJson = (await sRes.json()) as StaffListResponse;
-          setStaffData(sJson);
-          if (!newStaffLocId && sJson.locations[0]) {
-            setNewStaffLocId(sJson.locations[0].id);
+          if (requestVersion === fetchVersionRef.current) {
+            setStaffData(sJson);
+            setNewStaffLocId((prev) =>
+              prev && sJson.locations.some((l) => l.id === prev)
+                ? prev
+                : sJson.locations[0]?.id ?? ''
+            );
           }
+        } else {
+          cancelResponseBody(sRes);
         }
       }
-    } catch {
-      setErrorMsg('Unable to load merchant performance dashboard.');
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      if (requestVersion === fetchVersionRef.current) {
+        setErrorMsg('Unable to load merchant performance dashboard.');
+      }
     } finally {
-      setLoading(false);
+      if (requestVersion === fetchVersionRef.current) {
+        setLoading(false);
+      }
     }
   }, [
     merchantId,
@@ -263,11 +310,13 @@ export default function MerchantDashboardClient({
     feeDollars,
     extraExpDollars,
     overrideCogsDollars,
-    newStaffLocId,
   ]);
 
   useEffect(() => {
     void fetchDashboard();
+    return () => {
+      fetchAbortRef.current?.abort();
+    };
   }, [fetchDashboard]);
 
   const applyScenarioPreset = (pct: number) => {
@@ -324,28 +373,46 @@ export default function MerchantDashboardClient({
   };
 
   const handleStaffToggleActive = async (membershipId: string, currentlyActive: boolean) => {
-    const res = await fetch('/api/bridge/merchant/staff', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        merchantId,
-        action: currentlyActive ? 'revoke_member' : 'reactivate_member',
-        membershipId,
-      }),
-    });
-    if (res.ok) {
+    setActionNotice(null);
+    setErrorMsg(null);
+    try {
+      const res = await fetch('/api/bridge/merchant/staff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          merchantId,
+          action: currentlyActive ? 'revoke_member' : 'reactivate_member',
+          membershipId,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Failed to update staff status.');
+        return;
+      }
       setActionNotice(currentlyActive ? 'Staff access revoked.' : 'Staff access reactivated.');
       await fetchDashboard();
+    } catch {
+      setErrorMsg('Connection error while updating staff status.');
     }
   };
 
   const handleLoadPulseExport = async () => {
-    const qs = new URLSearchParams({ merchantId });
-    if (campaignId) qs.set('campaignId', campaignId);
-    const res = await fetch(`/api/bridge/merchant/pulse-export?${qs.toString()}`);
-    if (res.ok) {
-      const json = await res.json();
+    setErrorMsg(null);
+    try {
+      const qs = new URLSearchParams({ merchantId });
+      if (campaignId) qs.set('campaignId', campaignId);
+      const res = await fetch(`/api/bridge/merchant/pulse-export?${qs.toString()}`, {
+        cache: 'no-store',
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(json.error || 'Failed to generate Business Pulse handoff export.');
+        return;
+      }
       setPulseJsonPreview(JSON.stringify(json, null, 2));
+    } catch {
+      setErrorMsg('Connection error while loading Business Pulse handoff export.');
     }
   };
 
@@ -484,6 +551,9 @@ export default function MerchantDashboardClient({
                     setMerchantId(e.target.value);
                     setCampaignId('');
                     setUseCustomAssumptions(false);
+                    setNewStaffLocId('');
+                    setPulseJsonPreview(null);
+                    setPdfExportError(null);
                   }}
                   className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                 >
@@ -749,7 +819,7 @@ export default function MerchantDashboardClient({
                     value={formatMoneyCents(rec.averageQualifyingTransactionCents)}
                     sub={
                       rec.averagePartySize !== null
-                        ? `Avg party ${rec.averagePartySize} · ${rec.voidedTransactionCount} voids · ${rec.refundedTransactionCount} refunds`
+                        ? `Avg party ${rec.averagePartySize} · ${formatPluralCount(rec.voidedTransactionCount, 'void')} · ${formatPluralCount(rec.refundedTransactionCount, 'refund')}`
                         : 'No completed visits yet'
                     }
                     badge="VERIFIED"
@@ -759,7 +829,7 @@ export default function MerchantDashboardClient({
                     mutedText={mutedText}
                     label="Customer mix & repeats"
                     value={`${rec.newCustomerCount} new · ${rec.returningCustomerCount} ret.`}
-                    sub={`${rec.confirmedSubsequentVisitCount} linked repeat visits (${formatMoneyCents(rec.confirmedSubsequentVisitRevenueCents)})`}
+                    sub={`${formatPluralCount(rec.confirmedSubsequentVisitCount, 'linked repeat visit')} (${formatMoneyCents(rec.confirmedSubsequentVisitRevenueCents)})`}
                     badge="VERIFIED"
                   />
                 </div>

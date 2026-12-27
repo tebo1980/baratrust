@@ -1,4 +1,9 @@
 import { NextResponse } from 'next/server';
+import {
+  parseJsonRequestBody,
+  sanitizeBridgeApiError,
+  validateRequiredUuid,
+} from '@/lib/bridge/api-validation';
 import { authorizeBridgeOperation } from '@/lib/bridge/auth';
 import {
   getBridgeActiveDbAdapter,
@@ -30,17 +35,38 @@ export async function POST(req: Request) {
     );
   }
 
+  const parsedBody = await parseJsonRequestBody(req);
+  if (!parsedBody.ok) {
+    return NextResponse.json({ error: parsedBody.error }, { status: parsedBody.status });
+  }
+  const body = parsedBody.body;
+
   try {
-    const body = await req.json();
-    if (body?.action === 'add_location') {
-      const loc = await createMerchantLocation(adapter, session.bridgeUserId, body);
+    if (body.action === 'add_location') {
+      const merchCheck = validateRequiredUuid(body.merchantId, 'merchantId');
+      if (!merchCheck.ok) {
+        return NextResponse.json({ error: merchCheck.error }, { status: 400 });
+      }
+      const loc = await createMerchantLocation(
+        adapter,
+        session.bridgeUserId,
+        body as Parameters<typeof createMerchantLocation>[2]
+      );
       return NextResponse.json({ ok: true, location: loc }, { status: 201 });
     }
-    const created = await createMerchantWithLocation(adapter, session.bridgeUserId, body);
+    const created = await createMerchantWithLocation(
+      adapter,
+      session.bridgeUserId,
+      body as Parameters<typeof createMerchantWithLocation>[2]
+    );
     return NextResponse.json({ ok: true, merchant: created }, { status: 201 });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Invalid merchant payload.';
-    return NextResponse.json({ error: message }, { status: 400 });
+    const safe = sanitizeBridgeApiError(
+      err,
+      'Invalid merchant payload.',
+      'BRIDGE_OPERATOR_MERCHANTS_POST'
+    );
+    return NextResponse.json({ error: safe.error }, { status: safe.status });
   }
 }
 
@@ -62,12 +88,29 @@ export async function PATCH(req: Request) {
     );
   }
 
+  const parsedBody = await parseJsonRequestBody(req);
+  if (!parsedBody.ok) {
+    return NextResponse.json({ error: parsedBody.error }, { status: parsedBody.status });
+  }
+  const body = parsedBody.body;
+  const merchCheck = validateRequiredUuid(body.merchantId, 'merchantId');
+  if (!merchCheck.ok) {
+    return NextResponse.json({ error: merchCheck.error }, { status: 400 });
+  }
+
   try {
-    const body = await req.json();
-    const updated = await updateMerchantRecord(adapter, session.bridgeUserId, body);
+    const updated = await updateMerchantRecord(
+      adapter,
+      session.bridgeUserId,
+      body as Parameters<typeof updateMerchantRecord>[2]
+    );
     return NextResponse.json({ ok: true, merchant: updated });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to update merchant.';
-    return NextResponse.json({ error: message }, { status: 400 });
+    const safe = sanitizeBridgeApiError(
+      err,
+      'Failed to update merchant.',
+      'BRIDGE_OPERATOR_MERCHANTS_PATCH'
+    );
+    return NextResponse.json({ error: safe.error }, { status: safe.status });
   }
 }

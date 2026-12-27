@@ -91,13 +91,13 @@ function esc(val: unknown): string {
     .replace(/"/g, '&quot;');
 }
 
-function fmtDateShort(iso: string): string {
+function fmtDateShort(iso: string, timeZone = 'America/Kentucky/Louisville'): string {
   try {
     return new Date(iso).toLocaleDateString('en-US', {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
-      timeZone: 'America/Kentucky/Louisville',
+      timeZone: timeZone || 'America/Kentucky/Louisville',
     });
   } catch {
     return iso;
@@ -141,6 +141,7 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
   const objectiveLabel = formatBusinessObjectiveLabel(snap.scope.businessObjective);
   const statusLabel = formatCampaignStatusLabel(snap.scope.campaignStatus);
   const loyaltyModeLabel = formatLoyaltyModeLabel(snap.loyalty.loyaltyMode);
+  const reportTimezone = snap.scope.businessTimezone || 'America/Kentucky/Louisville';
 
   const statusBadge =
     report.status === 'approved'
@@ -481,14 +482,14 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
         <h1>${esc(snap.merchant.businessName)}</h1>
         <div class="meta">
           Campaign: <strong>${esc(snap.scope.campaignName)}</strong> · ${esc(statusLabel)}<br/>
-          Reporting Period: <strong>${esc(fmtDateShort(report.reportingPeriodStartIso))} – ${esc(fmtDateShort(report.reportingPeriodEndIso))}</strong> · Report Version v${report.versionNumber}
+          Reporting Period: <strong>${esc(fmtDateShort(report.reportingPeriodStartIso, reportTimezone))} – ${esc(fmtDateShort(report.reportingPeriodEndIso, reportTimezone))}</strong> · Report Version v${report.versionNumber}
         </div>
       </div>
       <div style="text-align:right">
         ${statusBadge}
         <div class="meta" style="margin-top:6px">
-          Data Snapshot: ${esc(fmtDateShort(snap.generatedAtIso))}<br/>
-          ${report.approvedAtIso ? `Reviewed: ${esc(fmtDateShort(report.approvedAtIso))}` : 'Pending Review'}
+          Data Snapshot: ${esc(fmtDateShort(snap.generatedAtIso, reportTimezone))}<br/>
+          ${report.approvedAtIso ? `Reviewed: ${esc(fmtDateShort(report.approvedAtIso, reportTimezone))}` : 'Pending Review'}
         </div>
       </div>
     </div>
@@ -615,7 +616,7 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
     isInsufficient
       ? `<div class="insufficient-alert">
           <h3>Why These Financial Scenarios Are Illustrative Only</h3>
-          <div>Only <strong>${rec.completedTransactionCount} verified visit${rec.completedTransactionCount === 1 ? '' : 's'}</strong> have occurred so far — below BaraTrust's internal review guideline of <strong>${bi.minimumRedemptionsForActionableReview} verified redemptions</strong> (a practical directional checkpoint, not a claim of statistical certainty). The scenarios below are provided for transparency, not as a final profit or return judgment. <strong>Practical Reassessment Point:</strong> Review again after confirming signage/social reach and reaching at least ${bi.minimumRedemptionsForActionableReview} verified redemptions or 2–4 active weeks.</div>
+          <div>Only <strong>${rec.completedTransactionCount} verified visit${rec.completedTransactionCount === 1 ? '' : 's'}</strong> ${rec.completedTransactionCount === 1 ? 'has' : 'have'} occurred so far — below BaraTrust's internal review guideline of <strong>${bi.minimumRedemptionsForActionableReview} verified redemptions</strong> (a practical directional checkpoint, not a claim of statistical certainty). The scenarios below are provided for transparency, not as a final profit or return judgment. <strong>Practical Reassessment Point:</strong> Review again after confirming signage/social reach and reaching at least ${bi.minimumRedemptionsForActionableReview} verified redemptions or 2–4 active weeks.</div>
         </div>`
       : ''
   }
@@ -764,11 +765,11 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
     <div><strong>Prepared By:</strong> ${esc(report.createdByName)}</div>
     <div><strong>Human Review Status:</strong> ${
       report.approvedByName
-        ? `Approved by ${esc(report.approvedByName)} on ${esc(fmtDateShort(report.approvedAtIso || report.updatedAtIso))}`
+        ? `Approved by ${esc(report.approvedByName)} on ${esc(fmtDateShort(report.approvedAtIso || report.updatedAtIso, reportTimezone))}`
         : 'Draft — Pending BaraTrust Review Approval'
     }</div>
     <div><strong>Locked Modeling Assumptions:</strong> ${active.assumptions.incrementalityPercent}% assumed additional sales · ${active.assumptions.contributionMarginPercent}% profit margin · ${esc(formatMoneyCents(active.assumptions.campaignFeeCents))} campaign fee</div>
-    <div><strong>Traceability:</strong> Report v${report.versionNumber} · Period ${esc(fmtDateShort(report.reportingPeriodStartIso))} – ${esc(fmtDateShort(report.reportingPeriodEndIso))}</div>
+    <div><strong>Traceability:</strong> Report v${report.versionNumber} · Period ${esc(fmtDateShort(report.reportingPeriodStartIso, reportTimezone))} – ${esc(fmtDateShort(report.reportingPeriodEndIso, reportTimezone))}</div>
   </div>
 </body>
 </html>`;

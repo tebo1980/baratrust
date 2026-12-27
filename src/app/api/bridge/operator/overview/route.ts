@@ -38,13 +38,16 @@ export async function GET(req: Request) {
 
   try {
     const overview = await loadOperatorConsoleOverview(adapter, resolveBridgeServerClock(req));
-    return NextResponse.json({
-      operator: {
-        displayName: session.principal.displayName,
-        email: session.principal.email,
+    return NextResponse.json(
+      {
+        operator: {
+          displayName: session.principal.displayName,
+          email: session.principal.email,
+        },
+        ...overview,
       },
-      ...overview,
-    });
+      { headers: { 'Cache-Control': 'no-store, max-age=0' } }
+    );
   } catch (err) {
     console.error('[BRIDGE_OPERATOR_OVERVIEW_ERROR]', err);
     return NextResponse.json(

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { sanitizeBridgeApiError } from '@/lib/bridge/api-validation';
 import { authorizeBridgeOperation } from '@/lib/bridge/auth';
 import {
   getBridgeActiveDbAdapter,
@@ -101,9 +102,11 @@ export async function POST(req: Request) {
         { status: 409 }
       );
     }
-    return NextResponse.json(
-      { ok: false, error: error instanceof Error ? error.message : 'Unable to reverse transaction.' },
-      { status: 400 }
+    const safe = sanitizeBridgeApiError(
+      error,
+      'Unable to reverse transaction.',
+      'BRIDGE_MERCHANT_REVERSE_POST'
     );
+    return NextResponse.json({ ok: false, error: safe.error }, { status: safe.status });
   }
 }

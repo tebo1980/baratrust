@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import BridgeAuthActionButton from '@/components/bridge/BridgeAuthActionButton';
+import { resolveLocalDateBoundaryToUtcIso } from '@/lib/bridge/calendar';
 import { formatMoneyCents } from '@/lib/bridge/financials';
 import type { OperatorInternalEconomicsSummary } from '@/lib/bridge/financials';
 import { generateLocalQrDataUrl } from '@/lib/bridge/qr';
@@ -229,22 +230,27 @@ export default function OperatorConsoleClient({
       }
       const json = (await res.json()) as OperatorOverviewData;
       setData(json);
-      if (!wMerchantId && json.merchants[0]) {
-        setWMerchantId(json.merchants[0].id);
-        setWLocationId(json.merchants[0].locations[0]?.id || '');
+      if (json.merchants[0]) {
+        setWMerchantId((prev) => {
+          if (prev && json.merchants.some((m) => m.id === prev)) return prev;
+          setWLocationId(json.merchants[0].locations[0]?.id || '');
+          return json.merchants[0].id;
+        });
       }
-      if (!repCampaignId && json.campaigns[0]) {
-        setRepCampaignId(json.campaigns[0].id);
-      }
-      if (!logCampaignId && json.campaigns[0]) {
-        setLogCampaignId(json.campaigns[0].id);
+      if (json.campaigns[0]) {
+        setRepCampaignId((prev) =>
+          prev && json.campaigns.some((c) => c.id === prev) ? prev : json.campaigns[0].id
+        );
+        setLogCampaignId((prev) =>
+          prev && json.campaigns.some((c) => c.id === prev) ? prev : json.campaigns[0].id
+        );
       }
     } catch {
       setErrorMsg('Unable to load operator console.');
     } finally {
       setLoading(false);
     }
-  }, [wMerchantId, repCampaignId, logCampaignId]);
+  }, []);
 
   useEffect(() => {
     void loadOverview();
@@ -296,16 +302,21 @@ export default function OperatorConsoleClient({
   };
 
   const handleArchiveMerchant = async (merchantId: string, currentStatus: string) => {
+    setErrorMsg(null);
+    setNotice(null);
     const nextStatus = currentStatus === 'archived' ? 'active' : 'archived';
     const res = await fetch('/api/bridge/operator/merchants', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ merchantId, status: nextStatus }),
     });
-    if (res.ok) {
-      setNotice(`Merchant status updated to ${nextStatus}.`);
-      await loadOverview();
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setErrorMsg(json.error || 'Could not update merchant status.');
+      return;
     }
+    setNotice(`Merchant status updated to ${nextStatus}.`);
+    await loadOverview();
   };
 
   const handleCampaignAction = async (
@@ -366,6 +377,25 @@ export default function OperatorConsoleClient({
       (wRewardIsDiscount ? discountCents : cogsCents) * maxInv
     );
 
+    const selectedLocation = data?.merchants
+      .find((m) => m.id === wMerchantId)
+      ?.locations.find((l) => l.id === wLocationId);
+    const resolvedTimezone = selectedLocation?.businessTimezone || 'America/Kentucky/Louisville';
+
+    let startsAtIso: string;
+    let endsAtIso: string;
+    try {
+      startsAtIso = resolveLocalDateBoundaryToUtcIso(wStartDate, 'start_of_day', resolvedTimezone);
+      endsAtIso = resolveLocalDateBoundaryToUtcIso(wEndDate, 'end_of_day', resolvedTimezone);
+    } catch (tzErr) {
+      setErrorMsg(
+        tzErr instanceof Error
+          ? tzErr.message
+          : 'Invalid campaign start/end date or business timezone.'
+      );
+      return;
+    }
+
     const res = await fetch('/api/bridge/operator/campaigns', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -379,9 +409,9 @@ export default function OperatorConsoleClient({
         experienceTemplate: wTemplate,
         allowRandomizedLive: false,
         loyaltyMode: wLoyaltyMode,
-        businessTimezone: 'America/Kentucky/Louisville',
-        startsAtIso: `${wStartDate}T00:00:00-04:00`,
-        endsAtIso: `${wEndDate}T23:59:59-04:00`,
+        businessTimezone: resolvedTimezone,
+        startsAtIso,
+        endsAtIso,
         eligibleWeekdays: [2, 3, 4],
         windowStartMinute: 11 * 60,
         windowEndMinute: 20 * 60,
@@ -457,7 +487,7 @@ export default function OperatorConsoleClient({
           customRecommendationsNote: repRecNote,
           merchantQuestionsNote: repQuestionsNote,
         },
-        isFictionalTestData: true,
+        isFictionalTestData: runtimeEnvironment.mode !== 'production',
       }),
     });
     const json = await res.json().catch(() => ({}));
@@ -528,6 +558,8 @@ export default function OperatorConsoleClient({
     e.preventDefault();
     const camp = data?.campaigns.find((c) => c.id === logCampaignId);
     if (!camp) return;
+    setErrorMsg(null);
+    setNotice(null);
     const res = await fetch('/api/bridge/operator/campaigns', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -540,14 +572,19 @@ export default function OperatorConsoleClient({
         note: logNote,
       }),
     });
-    if (res.ok) {
-      setNotice('Internal delivery time logged.');
-      setLogNote('');
-      await loadOverview();
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setErrorMsg(json.error || 'Could not log delivery time.');
+      return;
     }
+    setNotice('Internal delivery time logged.');
+    setLogNote('');
+    await loadOverview();
   };
 
   const handleResolveReview = async (transactionId: string) => {
+    setErrorMsg(null);
+    setNotice(null);
     const res = await fetch('/api/bridge/operator/campaigns', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -557,10 +594,13 @@ export default function OperatorConsoleClient({
         resolutionNote: `Verified and cleared by ${operator.displayName}.`,
       }),
     });
-    if (res.ok) {
-      setNotice('Flagged redemption cleared.');
-      await loadOverview();
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setErrorMsg(json.error || 'Could not clear review flag.');
+      return;
     }
+    setNotice('Flagged redemption cleared.');
+    await loadOverview();
   };
 
   const isDark = theme === 'dark';
@@ -714,7 +754,7 @@ export default function OperatorConsoleClient({
 
         {loading || !data ? (
           <div className={`rounded-2xl border p-8 text-center text-sm ${cardBg}`}>
-            Loading multi-merchant operations overview…
+            {runtimeEnvironment.operatorLoadingLabel}
           </div>
         ) : (
           <>

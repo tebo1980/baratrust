@@ -302,7 +302,11 @@ export async function updateMerchantRecord(
     if (!updated) throw new Error('Merchant not found.');
 
     let revokedStaffCount = 0;
-    if (input.status === 'archived' || input.status === 'suspended') {
+    if (
+      input.status === 'archived' ||
+      input.status === 'suspended' ||
+      input.status === 'offboarded'
+    ) {
       const revRes = await tx.query<{ id: string }>(
         `UPDATE bridge_staff_memberships
             SET is_active = false,
@@ -314,7 +318,7 @@ export async function updateMerchantRecord(
       );
       revokedStaffCount = revRes.rows.length;
 
-      if (input.status === 'archived') {
+      if (input.status === 'archived' || input.status === 'offboarded') {
         await tx.query(
           `UPDATE bridge_campaigns
               SET status = 'paused',
@@ -332,9 +336,11 @@ export async function updateMerchantRecord(
       eventType:
         input.status === 'archived'
           ? 'merchant_archived'
-          : input.status === 'suspended'
-            ? 'merchant_suspended'
-            : 'merchant_updated',
+          : input.status === 'offboarded'
+            ? 'merchant_offboarded'
+            : input.status === 'suspended'
+              ? 'merchant_suspended'
+              : 'merchant_updated',
       entityType: 'bridge_merchant',
       entityId: updated.id,
       metadata: { status: updated.status, revokedStaffCount },
@@ -773,10 +779,42 @@ export async function updateRewardInventoryCap(
     );
     const rd = rdRes.rows[0];
     if (!rd) throw new Error('Reward definition not found.');
+    if (!Number.isInteger(params.maxInventory) || params.maxInventory < 0) {
+      throw new Error('Max inventory must be a non-negative integer.');
+    }
     if (params.maxInventory < Number(rd.issued_count)) {
       throw new Error(
         `Cannot reduce max inventory (${params.maxInventory}) below already issued count (${rd.issued_count}).`
       );
+    }
+
+    let previousMaxExposureCents: number | null = null;
+    if (params.maxPromotionalExposureCents !== undefined) {
+      if (
+        !Number.isInteger(params.maxPromotionalExposureCents) ||
+        params.maxPromotionalExposureCents < 0
+      ) {
+        throw new Error('Max promotional exposure must be a non-negative integer (cents).');
+      }
+      const campRes = await tx.query<{
+        id: string;
+        max_promotional_exposure_cents: number;
+        committed_exposure_cents: number;
+      }>(
+        `SELECT id, max_promotional_exposure_cents, committed_exposure_cents
+           FROM bridge_campaigns
+          WHERE id = $1
+          FOR UPDATE`,
+        [rd.campaign_id]
+      );
+      const camp = campRes.rows[0];
+      if (!camp) throw new Error('Campaign not found.');
+      if (params.maxPromotionalExposureCents < Number(camp.committed_exposure_cents)) {
+        throw new Error(
+          `Cannot reduce max promotional exposure (${params.maxPromotionalExposureCents} cents) below already committed exposure (${camp.committed_exposure_cents} cents).`
+        );
+      }
+      previousMaxExposureCents = Number(camp.max_promotional_exposure_cents);
     }
 
     await tx.query(
@@ -800,6 +838,12 @@ export async function updateRewardInventoryCap(
       metadata: {
         previousMaxInventory: rd.max_inventory,
         newMaxInventory: params.maxInventory,
+        ...(params.maxPromotionalExposureCents !== undefined
+          ? {
+              previousMaxPromotionalExposureCents: previousMaxExposureCents,
+              newMaxPromotionalExposureCents: params.maxPromotionalExposureCents,
+            }
+          : {}),
       },
     });
 
@@ -894,16 +938,51 @@ export async function manageMerchantStaffAccess(
       throw new Error('email, displayName, and role are required.');
     }
     const cleanEmail = params.email.trim().toLowerCase();
-    const clerkUserId = `clerk_local_${cleanEmail.replace(/[^a-z0-9]/g, '_')}`;
+    const cleanDisplayName = params.displayName.trim();
 
-    const uRes = await tx.query<{ id: string }>(
-      `INSERT INTO bridge_users (clerk_user_id, email, display_name, is_baratrust_admin)
-       VALUES ($1, $2, $3, false)
-       ON CONFLICT (clerk_user_id) DO UPDATE SET display_name = EXCLUDED.display_name, updated_at = NOW()
-       RETURNING id`,
-      [clerkUserId, cleanEmail, params.displayName.trim()]
+    if (params.locationId) {
+      const locCheck = await tx.query<{ id: string }>(
+        `SELECT id FROM bridge_locations WHERE id = $1 AND merchant_id = $2`,
+        [params.locationId, params.merchantId]
+      );
+      if (!locCheck.rows[0]) {
+        throw new Error('Selected location does not belong to this merchant.');
+      }
+    }
+
+    // Prefer an existing bridge_users record matching this email (especially a real Clerk user ID)
+    // so adding or updating staff via email never creates a duplicate phantom `clerk_local_*` row.
+    const existingByEmail = await tx.query<{ id: string }>(
+      `SELECT id
+         FROM bridge_users
+        WHERE LOWER(email) = $1
+        ORDER BY (clerk_user_id NOT LIKE 'clerk_local_%') DESC, updated_at DESC
+        LIMIT 1`,
+      [cleanEmail]
     );
-    const userId = uRes.rows[0].id;
+
+    let userId: string;
+    if (existingByEmail.rows[0]) {
+      const updatedUser = await tx.query<{ id: string }>(
+        `UPDATE bridge_users
+            SET display_name = $2,
+                updated_at = NOW()
+          WHERE id = $1
+          RETURNING id`,
+        [existingByEmail.rows[0].id, cleanDisplayName]
+      );
+      userId = updatedUser.rows[0].id;
+    } else {
+      const clerkUserId = `clerk_local_${cleanEmail.replace(/[^a-z0-9]/g, '_')}`;
+      const uRes = await tx.query<{ id: string }>(
+        `INSERT INTO bridge_users (clerk_user_id, email, display_name, is_baratrust_admin)
+         VALUES ($1, $2, $3, false)
+         ON CONFLICT (clerk_user_id) DO UPDATE SET display_name = EXCLUDED.display_name, updated_at = NOW()
+         RETURNING id`,
+        [clerkUserId, cleanEmail, cleanDisplayName]
+      );
+      userId = uRes.rows[0].id;
+    }
 
     const mRes = await tx.query<{ id: string; role: string }>(
       `INSERT INTO bridge_staff_memberships (merchant_id, location_id, user_id, role, is_active, revoked_at)
@@ -1419,6 +1498,7 @@ export async function listCampaignReportsForMerchant(
       reporting_period_start: Date | string;
       reporting_period_end: Date | string;
       is_fictional_test_data: boolean;
+      operator_commentary_json: OperatorReportCommentary | null;
       created_by_name: string;
       approved_by_name: string | null;
       approved_at: Date | string | null;
@@ -1428,6 +1508,7 @@ export async function listCampaignReportsForMerchant(
               rp.version_number, rp.status,
               rp.reporting_period_start, rp.reporting_period_end,
               rp.is_fictional_test_data,
+              rp.operator_commentary_json,
               cu.display_name AS created_by_name,
               au.display_name AS approved_by_name,
               rp.approved_at, rp.created_at
@@ -1443,6 +1524,7 @@ export async function listCampaignReportsForMerchant(
     );
     return res.rows.map((r) => {
       const isFictional = Boolean(r.is_fictional_test_data);
+      const commentary = r.operator_commentary_json ?? null;
       return {
         id: r.id,
         campaignId: r.campaign_id,
@@ -1453,10 +1535,13 @@ export async function listCampaignReportsForMerchant(
         reportingPeriodEndIso: new Date(r.reporting_period_end).toISOString(),
         isFictionalTestData: isFictional,
         createdByName:
-          resolveCustomerFacingReviewerName(r.created_by_name, { isFictionalTestData: isFictional }) ??
-          'BaraTrust Operations Team',
+          resolveCustomerFacingReviewerName(r.created_by_name, {
+            isFictionalTestData: isFictional,
+            configuredDisplayName: commentary?.preparedByDisplayName,
+          }) ?? 'BaraTrust Operations Team',
         approvedByName: resolveCustomerFacingReviewerName(r.approved_by_name, {
           isFictionalTestData: isFictional,
+          configuredDisplayName: commentary?.reviewerDisplayName,
         }),
         approvedAtIso: r.approved_at ? new Date(r.approved_at).toISOString() : null,
         createdAtIso: new Date(r.created_at).toISOString(),

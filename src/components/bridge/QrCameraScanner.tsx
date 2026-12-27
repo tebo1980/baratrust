@@ -42,8 +42,10 @@ export default function QrCameraScanner({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
+  const attachTimerRef = useRef<number | null>(null);
   const unreadableTimerRef = useRef<number | null>(null);
   const activeRef = useRef(false);
+  const requestingRef = useRef(false);
   const mountedRef = useRef(true);
 
   const stopCamera = useCallback(() => {
@@ -51,6 +53,10 @@ export default function QrCameraScanner({
     if (rafRef.current !== null) {
       window.cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
+    }
+    if (attachTimerRef.current !== null) {
+      window.clearTimeout(attachTimerRef.current);
+      attachTimerRef.current = null;
     }
     if (unreadableTimerRef.current !== null) {
       window.clearTimeout(unreadableTimerRef.current);
@@ -110,6 +116,8 @@ export default function QrCameraScanner({
   }, [onDecoded, stopCamera]);
 
   const startCamera = useCallback(async () => {
+    if (requestingRef.current) return;
+    stopCamera();
     setErrorMessage(null);
     setScanHint('Point the camera at the customer’s QR reward ticket.');
 
@@ -125,6 +133,7 @@ export default function QrCameraScanner({
       return;
     }
 
+    requestingRef.current = true;
     setCameraState('requesting');
 
     try {
@@ -147,14 +156,16 @@ export default function QrCameraScanner({
       setCameraState('scanning');
 
       // Attach stream after render ticks
-      window.setTimeout(async () => {
-        if (!videoRef.current || !activeRef.current) return;
+      attachTimerRef.current = window.setTimeout(async () => {
+        attachTimerRef.current = null;
+        if (!videoRef.current || !activeRef.current || !mountedRef.current) return;
         videoRef.current.srcObject = stream;
         try {
           await videoRef.current.play();
         } catch {
           // Some browsers require explicit play; frames still arrive if autoplay allowed
         }
+        if (!activeRef.current || !mountedRef.current) return;
         rafRef.current = window.requestAnimationFrame(scanFrame);
       }, 30);
 
@@ -185,8 +196,10 @@ export default function QrCameraScanner({
           'Unable to start the camera scanner right now. Retry or enter the manual code instead.'
         );
       }
+    } finally {
+      requestingRef.current = false;
     }
-  }, [scanFrame]);
+  }, [scanFrame, stopCamera]);
 
   useEffect(() => {
     if (autoStart) {

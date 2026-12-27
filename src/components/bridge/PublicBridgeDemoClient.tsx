@@ -20,6 +20,7 @@ import {
   type PersistedPublicDemoTicket,
   type PublicDemoSimulatedLoyalty,
 } from '@/lib/bridge/public-demo-storage';
+import { copyTextToClipboard } from '@/lib/bridge/client-safety';
 import { formatCountdownMmSs } from '@/lib/bridge/cooldown';
 import { buildPublicDemoVerifyUrl, generateLocalQrDataUrl } from '@/lib/bridge/qr';
 import {
@@ -339,13 +340,15 @@ export default function PublicBridgeDemoClient() {
 
   const handleCopyCode = async () => {
     if (!result) return;
-    try {
-      await navigator.clipboard.writeText(result.code);
+    const copyRes = await copyTextToClipboard(
+      typeof navigator !== 'undefined' ? navigator.clipboard : null,
+      result.code
+    );
+    if (copyRes === 'copied') {
       setCopiedCode(true);
       window.setTimeout(() => setCopiedCode(false), 2400);
-    } catch {
-      setCopiedCode(true);
-      window.setTimeout(() => setCopiedCode(false), 2400);
+    } else {
+      setCopiedCode(false);
     }
   };
 

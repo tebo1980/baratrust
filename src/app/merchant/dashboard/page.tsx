@@ -21,6 +21,8 @@ export const metadata: Metadata = {
   robots: 'noindex, nofollow',
 };
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export default async function MerchantDashboardPage({
   searchParams,
 }: {
@@ -34,8 +36,17 @@ export default async function MerchantDashboardPage({
     ? cookieStore.get(BRIDGE_LOCAL_STAFF_ACTOR_COOKIE)?.value ?? null
     : null;
 
+  const validatedMerchantParam =
+    searchParams?.merchantId && UUID_REGEX.test(searchParams.merchantId.trim())
+      ? searchParams.merchantId.trim()
+      : null;
+  const validatedCampaignParam =
+    searchParams?.campaignId && UUID_REGEX.test(searchParams.campaignId.trim())
+      ? searchParams.campaignId.trim()
+      : '';
+
   const targetMerchantId =
-    (staffSession?.principal.isBaratrustAdmin && searchParams?.merchantId) ||
+    (staffSession?.principal.isBaratrustAdmin && validatedMerchantParam) ||
     staffSession?.activeMerchantId ||
     undefined;
 
@@ -153,7 +164,7 @@ export default async function MerchantDashboardPage({
   return (
     <MerchantDashboardClient
       initialMerchantId={resolvedMerchantId}
-      initialCampaignId={searchParams?.campaignId ?? ''}
+      initialCampaignId={validatedCampaignParam}
       viewer={{
         displayName: staffSession.principal.displayName,
         email: staffSession.principal.email,

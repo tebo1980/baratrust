@@ -24,3 +24,5 @@ import './bridge-phase3f1-signin.test';
 import './bridge-phase3f3-remediation.test';
 import './bridge-phase3f32-session-integrity.test';
 import './bridge-phase3f5-financial-ui-accuracy.test';
+import './bridge-code-scan-fixes.test';
+import './bridge-phase3f71-reliability.test';

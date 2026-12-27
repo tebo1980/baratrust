@@ -12,6 +12,8 @@ import {
 
 export const dynamic = 'force-dynamic';
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * GET /api/bridge/merchant/pulse-export
  * Returns read-only structured JSON suitable for eventual Business Pulse / Hunter review.
@@ -34,6 +36,12 @@ export async function GET(req: Request) {
 
   if (!merchantId) {
     return NextResponse.json({ error: 'merchantId is required.' }, { status: 400 });
+  }
+  if (!UUID_REGEX.test(merchantId)) {
+    return NextResponse.json({ error: 'Invalid merchantId format.' }, { status: 400 });
+  }
+  if (campaignId && !UUID_REGEX.test(campaignId)) {
+    return NextResponse.json({ error: 'Invalid campaignId format.' }, { status: 400 });
   }
 
   const authz = authorizeBridgeOperation({

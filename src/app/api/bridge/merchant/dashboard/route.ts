@@ -1,4 +1,10 @@
 import { NextResponse } from 'next/server';
+import {
+  BRIDGE_UUID_REGEX,
+  parseJsonRequestBody,
+  sanitizeBridgeApiError,
+  validateRequiredUuid,
+} from '@/lib/bridge/api-validation';
 import { authorizeBridgeOperation } from '@/lib/bridge/auth';
 import {
   getBridgeActiveDbAdapter,
@@ -10,6 +16,8 @@ import { transitionCampaignLifecycle } from '@/lib/bridge/operator-service';
 import type { FinancialModelingAssumptions } from '@/lib/bridge/financials';
 
 export const dynamic = 'force-dynamic';
+
+const UUID_REGEX = BRIDGE_UUID_REGEX;
 
 function parseOptionalInt(val: string | null): number | undefined {
   if (val === null || val.trim() === '') return undefined;
@@ -41,6 +49,9 @@ export async function GET(req: Request) {
   if (!requestedMerchantId) {
     return NextResponse.json({ error: 'merchantId is required.' }, { status: 400 });
   }
+  if (!UUID_REGEX.test(requestedMerchantId)) {
+    return NextResponse.json({ error: 'Invalid merchantId format.' }, { status: 400 });
+  }
 
   const authz = authorizeBridgeOperation({
     principal: session.principal,
@@ -56,6 +67,9 @@ export async function GET(req: Request) {
   }
 
   const campaignId = url.searchParams.get('campaignId')?.trim() || null;
+  if (campaignId && !UUID_REGEX.test(campaignId)) {
+    return NextResponse.json({ error: 'Invalid campaignId format.' }, { status: 400 });
+  }
   const dateFromIso = url.searchParams.get('dateFrom')?.trim() || null;
   const dateToIso = url.searchParams.get('dateTo')?.trim() || null;
   const datasetScope =
@@ -99,15 +113,18 @@ export async function GET(req: Request) {
       targetMerchantId: requestedMerchantId,
     }).allowed;
 
-    return NextResponse.json({
-      viewer: {
-        displayName: session.principal.displayName,
-        effectiveRole: authz.effectiveRole,
-        canManageStaff,
-        canApproveReports: authz.effectiveRole === 'baratrust_admin',
+    return NextResponse.json(
+      {
+        viewer: {
+          displayName: session.principal.displayName,
+          effectiveRole: authz.effectiveRole,
+          canManageStaff,
+          canApproveReports: authz.effectiveRole === 'baratrust_admin',
+        },
+        dashboard,
       },
-      dashboard,
-    });
+      { headers: { 'Cache-Control': 'no-store, max-age=0' } }
+    );
   } catch (err) {
     console.error('[BRIDGE_MERCHANT_DASHBOARD_ERROR]', err);
     return NextResponse.json({ error: 'Failed to load merchant dashboard.' }, { status: 500 });
@@ -129,32 +146,60 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
-  try {
-    const body = await req.json();
-    const merchantId = String(body.merchantId || session.activeMerchantId || '');
-    const authz = authorizeBridgeOperation({
-      principal: session.principal,
-      permission: 'campaign:pause_own',
-      targetMerchantId: merchantId,
-      targetLocationId: session.activeLocationId ?? undefined,
-    });
-    if (!authz.allowed) {
-      return NextResponse.json(
-        { error: 'Permission denied.', reason: authz.reason },
-        { status: authz.httpStatus }
-      );
-    }
+  const parsedBody = await parseJsonRequestBody(req);
+  if (!parsedBody.ok) {
+    return NextResponse.json({ error: parsedBody.error }, { status: parsedBody.status });
+  }
+  const body = parsedBody.body;
 
-    const action = body.action === 'resume' ? 'resume' : 'pause';
+  const merchantCheck = validateRequiredUuid(
+    body.merchantId ?? session.activeMerchantId,
+    'merchantId'
+  );
+  if (!merchantCheck.ok) {
+    return NextResponse.json({ error: merchantCheck.error }, { status: 400 });
+  }
+  const merchantId = merchantCheck.value;
+
+  const campaignCheck = validateRequiredUuid(body.campaignId, 'campaignId');
+  if (!campaignCheck.ok) {
+    return NextResponse.json({ error: campaignCheck.error }, { status: 400 });
+  }
+
+  const authz = authorizeBridgeOperation({
+    principal: session.principal,
+    permission: 'campaign:pause_own',
+    targetMerchantId: merchantId,
+    targetLocationId: session.activeLocationId ?? undefined,
+  });
+  if (!authz.allowed) {
+    return NextResponse.json(
+      { error: 'Permission denied.', reason: authz.reason },
+      { status: authz.httpStatus }
+    );
+  }
+
+  if (body.action !== 'pause' && body.action !== 'resume') {
+    return NextResponse.json(
+      { error: "Invalid campaign action. Expected 'pause' or 'resume'." },
+      { status: 400 }
+    );
+  }
+
+  try {
     const res = await transitionCampaignLifecycle(adapter, session.bridgeUserId, {
-      campaignId: String(body.campaignId || ''),
+      campaignId: campaignCheck.value,
       merchantId,
-      action,
+      action: body.action,
       reason: typeof body.reason === 'string' ? body.reason : undefined,
     });
     return NextResponse.json({ ok: true, result: res });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to update campaign status.';
-    return NextResponse.json({ error: message }, { status: 400 });
+    const safe = sanitizeBridgeApiError(
+      err,
+      'Failed to update campaign status.',
+      'BRIDGE_MERCHANT_DASHBOARD_POST'
+    );
+    return NextResponse.json({ error: safe.error }, { status: safe.status });
   }
 }

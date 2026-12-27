@@ -8,6 +8,8 @@ import { listCampaignReportsForMerchant } from '@/lib/bridge/operator-service';
 
 export const dynamic = 'force-dynamic';
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * GET /api/bridge/merchant/reports
  * Returns historical approved/superseded reports for the authorized merchant
@@ -30,6 +32,9 @@ export async function GET(req: Request) {
   if (!merchantId) {
     return NextResponse.json({ error: 'merchantId is required.' }, { status: 400 });
   }
+  if (!UUID_REGEX.test(merchantId)) {
+    return NextResponse.json({ error: 'Invalid merchantId format.' }, { status: 400 });
+  }
 
   const authz = authorizeBridgeOperation({
     principal: session.principal,
@@ -45,11 +50,22 @@ export async function GET(req: Request) {
   }
 
   const campaignId = url.searchParams.get('campaignId')?.trim() || null;
+  if (campaignId && !UUID_REGEX.test(campaignId)) {
+    return NextResponse.json({ error: 'Invalid campaignId format.' }, { status: 400 });
+  }
   const includeDrafts = authz.effectiveRole === 'baratrust_admin';
 
-  const reports = await listCampaignReportsForMerchant(adapter, merchantId, {
-    campaignId,
-    includeDrafts,
-  });
-  return NextResponse.json({ reports });
+  try {
+    const reports = await listCampaignReportsForMerchant(adapter, merchantId, {
+      campaignId,
+      includeDrafts,
+    });
+    return NextResponse.json(
+      { reports },
+      { headers: { 'Cache-Control': 'no-store, max-age=0' } }
+    );
+  } catch (err) {
+    console.error('[BRIDGE_MERCHANT_REPORTS_ERROR]', err);
+    return NextResponse.json({ error: 'Failed to load campaign reports.' }, { status: 500 });
+  }
 }

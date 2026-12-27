@@ -70,8 +70,77 @@ export async function withBridgeTransaction<T>(
   throw lastError;
 }
 
-let cachedNeonPool: NeonPool | null = null;
+const cachedNeonPools = new Map<string, NeonPool>();
 const cachedLocalPgPools = new Map<string, PgPool>();
+
+const CONNECTION_FATAL_PG_CODES = new Set([
+  '08000', // connection_exception
+  '08003', // connection_does_not_exist
+  '08006', // connection_failure
+  '57P01', // admin_shutdown
+  '57P02', // crash_shutdown
+  '57P03', // cannot_connect_now
+]);
+
+function isConnectionFatalError(error: unknown): boolean {
+  const code = extractPgErrorCode(error);
+  if (code && CONNECTION_FATAL_PG_CODES.has(code)) return true;
+  if (error instanceof Error) {
+    return /terminat|connection closed|socket|ECONNRESET|EPIPE|ETIMEDOUT|Connection terminated/i.test(
+      error.message
+    );
+  }
+  return false;
+}
+
+/**
+ * Redacts connection strings, credentials, hostnames, and query parameters from
+ * pool error messages before emitting server-side diagnostic logs.
+ */
+export function sanitizePoolErrorForLog(error: unknown): {
+  code: string | null;
+  summary: string;
+} {
+  const code = extractPgErrorCode(error);
+  const raw = error instanceof Error ? error.message : String(error ?? 'Unknown pool error');
+  const redacted = raw
+    .replace(/\b(?:postgres(?:ql)?|wss?|https?):\/\/[^\s"'`]+/gi, '[REDACTED_URL]')
+    .replace(/\b(?:password|passwd|pwd|secret|token|apikey)=[^\s&;"']+/gi, '[REDACTED_PARAM]')
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g, '[REDACTED_HOST]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 180);
+
+  return {
+    code,
+    summary: redacted || 'Pool connection error',
+  };
+}
+
+/**
+ * Attaches a non-fatal `'error'` listener to a PostgreSQL/Neon pool so idle backend
+ * disconnects (e.g. Neon Serverless auto-suspend) never crash the Node process with
+ * an unhandled EventEmitter error, while keeping logs free of credentials or URLs.
+ */
+export function attachSafePoolErrorHandler(
+  pool: { on: (event: 'error', listener: (err: unknown) => void) => unknown },
+  poolLabel: 'local_pg' | 'neon',
+  logger: (line: string) => void = (line) => console.error(line)
+): void {
+  pool.on('error', (err: unknown) => {
+    const safe = sanitizePoolErrorForLog(err);
+    logger(
+      `[BridgePool:${poolLabel}] Idle connection error (code=${safe.code ?? 'none'}): ${safe.summary}`
+    );
+  });
+}
+
+export function getCachedBridgePoolCounts(): { localPg: number; neon: number } {
+  return {
+    localPg: cachedLocalPgPools.size,
+    neon: cachedNeonPools.size,
+  };
+}
 
 export function isLocalPostgresUrl(url: string): boolean {
   try {
@@ -101,6 +170,7 @@ export function createPgBridgeTransactionAdapter(
       max: options?.max ?? 20,
       idleTimeoutMillis: 15_000,
     });
+    attachSafePoolErrorHandler(pool, 'local_pg');
     cachedLocalPgPools.set(connectionString, pool);
   }
 
@@ -113,6 +183,15 @@ export function createPgBridgeTransactionAdapter(
   return {
     async executeInTransaction<T>(fn: (tx: BridgeSqlRunner) => Promise<T>): Promise<T> {
       const client: PgPoolClient = await activePool.connect();
+      let destroyClient = false;
+      const onClientError = (err: unknown) => {
+        destroyClient = true;
+        const safe = sanitizePoolErrorForLog(err);
+        console.error(
+          `[BridgePool:local_pg] Active connection interrupted (code=${safe.code ?? 'none'}): ${safe.summary}`
+        );
+      };
+      client.on('error', onClientError);
       try {
         await client.query(beginSql);
         const result = await fn({
@@ -124,14 +203,18 @@ export function createPgBridgeTransactionAdapter(
         await client.query('COMMIT');
         return result;
       } catch (error) {
+        if (isConnectionFatalError(error)) {
+          destroyClient = true;
+        }
         try {
           await client.query('ROLLBACK');
         } catch {
-          // Preserve original error
+          destroyClient = true;
         }
         throw error;
       } finally {
-        client.release();
+        client.removeListener('error', onClientError);
+        client.release(destroyClient);
       }
     },
   };
@@ -141,6 +224,16 @@ export async function closeAllLocalBridgePgPools(): Promise<void> {
   const pools = Array.from(cachedLocalPgPools.values());
   cachedLocalPgPools.clear();
   await Promise.all(pools.map((p) => p.end().catch(() => undefined)));
+}
+
+export async function closeAllBridgeNeonPools(): Promise<void> {
+  const pools = Array.from(cachedNeonPools.values());
+  cachedNeonPools.clear();
+  await Promise.all(pools.map((p) => p.end().catch(() => undefined)));
+}
+
+export async function closeAllBridgePools(): Promise<void> {
+  await Promise.all([closeAllLocalBridgePgPools(), closeAllBridgeNeonPools()]);
 }
 
 /**
@@ -162,15 +255,18 @@ export function createNeonBridgeTransactionAdapter(
         throw new Error('Bridge transaction pool requires DATABASE_URL or POSTGRES_DATABASE_URL.');
       }
 
-      if (!cachedNeonPool || connectionString) {
-        const pool = new NeonPool({ connectionString: url, max: 5 });
-        if (!connectionString) {
-          cachedNeonPool = pool;
-        }
-        return runOnNeonPoolClient(pool, fn, Boolean(connectionString));
+      let pool = cachedNeonPools.get(url);
+      if (!pool) {
+        pool = new NeonPool({
+          connectionString: url,
+          max: 5,
+          idleTimeoutMillis: 15_000,
+        });
+        attachSafePoolErrorHandler(pool, 'neon');
+        cachedNeonPools.set(url, pool);
       }
 
-      return runOnNeonPoolClient(cachedNeonPool, fn, false);
+      return runOnNeonPoolClient(pool, fn);
     },
   };
 }
@@ -261,10 +357,18 @@ export function resolveBridgeTransactionAdapter(): BridgeTransactionAdapter {
 
 async function runOnNeonPoolClient<T>(
   pool: NeonPool,
-  fn: (tx: BridgeSqlRunner) => Promise<T>,
-  closePoolAfter: boolean
+  fn: (tx: BridgeSqlRunner) => Promise<T>
 ): Promise<T> {
   const client: NeonPoolClient = await pool.connect();
+  let destroyClient = false;
+  const onClientError = (err: unknown) => {
+    destroyClient = true;
+    const safe = sanitizePoolErrorForLog(err);
+    console.error(
+      `[BridgePool:neon] Active connection interrupted (code=${safe.code ?? 'none'}): ${safe.summary}`
+    );
+  };
+  client.on('error', onClientError);
   try {
     await client.query('BEGIN');
     const result = await fn({
@@ -276,16 +380,17 @@ async function runOnNeonPoolClient<T>(
     await client.query('COMMIT');
     return result;
   } catch (error) {
+    if (isConnectionFatalError(error)) {
+      destroyClient = true;
+    }
     try {
       await client.query('ROLLBACK');
     } catch {
-      // Preserve original transaction failure
+      destroyClient = true;
     }
     throw error;
   } finally {
-    client.release();
-    if (closePoolAfter) {
-      await pool.end();
-    }
+    client.removeListener('error', onClientError);
+    client.release(destroyClient);
   }
 }

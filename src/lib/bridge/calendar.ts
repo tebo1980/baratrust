@@ -168,3 +168,77 @@ export function aggregateDailyToWeeklyPerformance(
     a.weekStartIso.localeCompare(b.weekStartIso)
   );
 }
+
+/**
+ * Resolves a calendar date (`YYYY-MM-DD`) at local start-of-day (`00:00:00`) or
+ * end-of-day (`23:59:59`) in the merchant's IANA `businessTimezone` into an exact
+ * UTC ISO-8601 timestamp (`...Z`).
+ *
+ * Uses iterative `Intl.DateTimeFormat` wall-clock convergence so standard time,
+ * Daylight Saving Time, spring-forward (23h), fall-back (25h), and non-Eastern
+ * locations (e.g. `America/Chicago`, `America/Los_Angeles`, `America/Phoenix`)
+ * are resolved accurately with zero hardcoded UTC offsets.
+ */
+export function resolveLocalDateBoundaryToUtcIso(
+  dateYmd: string,
+  boundary: 'start_of_day' | 'end_of_day',
+  timeZone: string
+): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateYmd.trim());
+  if (!match) {
+    throw new Error(`Invalid calendar date "${dateYmd}". Expected YYYY-MM-DD.`);
+  }
+
+  const year = Number.parseInt(match[1], 10);
+  const month = Number.parseInt(match[2], 10);
+  const day = Number.parseInt(match[3], 10);
+  const checkCivil = new Date(Date.UTC(year, month - 1, day));
+  if (
+    checkCivil.getUTCFullYear() !== year ||
+    checkCivil.getUTCMonth() + 1 !== month ||
+    checkCivil.getUTCDate() !== day
+  ) {
+    throw new Error(`Invalid calendar date "${dateYmd}".`);
+  }
+
+  const safeTz = timeZone?.trim() || 'America/Kentucky/Louisville';
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: safeTz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+  } catch {
+    throw new Error(`Unsupported IANA business timezone "${safeTz}".`);
+  }
+
+  const targetHour = boundary === 'start_of_day' ? 0 : 23;
+  const targetMinute = boundary === 'start_of_day' ? 0 : 59;
+  const targetSecond = boundary === 'start_of_day' ? 0 : 59;
+  const desiredWallMs = Date.UTC(year, month - 1, day, targetHour, targetMinute, targetSecond);
+
+  let guessUtcMs = desiredWallMs;
+  for (let i = 0; i < 4; i += 1) {
+    const parts = formatter.formatToParts(new Date(guessUtcMs));
+    const py = Number.parseInt(parts.find((p) => p.type === 'year')?.value ?? '0', 10);
+    const pm = Number.parseInt(parts.find((p) => p.type === 'month')?.value ?? '1', 10);
+    const pd = Number.parseInt(parts.find((p) => p.type === 'day')?.value ?? '1', 10);
+    const rawH = Number.parseInt(parts.find((p) => p.type === 'hour')?.value ?? '0', 10);
+    const ph = rawH === 24 ? 0 : rawH;
+    const pmin = Number.parseInt(parts.find((p) => p.type === 'minute')?.value ?? '0', 10);
+    const psec = Number.parseInt(parts.find((p) => p.type === 'second')?.value ?? '0', 10);
+
+    const renderedWallMs = Date.UTC(py, pm - 1, pd, ph, pmin, psec);
+    const diffMs = desiredWallMs - renderedWallMs;
+    if (diffMs === 0) break;
+    guessUtcMs += diffMs;
+  }
+
+  return new Date(guessUtcMs).toISOString();
+}

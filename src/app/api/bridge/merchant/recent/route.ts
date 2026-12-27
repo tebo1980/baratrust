@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { withBridgeTransaction } from '@/db/bridge-pool';
 import { authorizeBridgeOperation } from '@/lib/bridge/auth';
 import { resolveMerchantRecentScope } from '@/lib/bridge/client-safety';
 import {
@@ -52,16 +53,36 @@ export async function GET(req: Request) {
   }
 
   try {
-    const items = await listRecentMerchantRedemptions(adapter, {
-      merchantId: targetMerchantId,
-      locationId: authz.scopedLocationId,
-      limit: 15,
-    });
+    const [items, merchantMeta] = await Promise.all([
+      listRecentMerchantRedemptions(adapter, {
+        merchantId: targetMerchantId,
+        locationId: authz.scopedLocationId,
+        limit: 15,
+      }),
+      targetMerchantId === staffSession.activeMerchantId && staffSession.activeMerchantName
+        ? Promise.resolve({
+            merchantName: staffSession.activeMerchantName,
+            locationName: staffSession.activeLocationName,
+          })
+        : withBridgeTransaction(adapter, async (tx) => {
+            const mRes = await tx.query<{ business_name: string }>(
+              `SELECT business_name FROM bridge_merchants WHERE id = $1 LIMIT 1`,
+              [targetMerchantId]
+            );
+            return {
+              merchantName: mRes.rows[0]?.business_name ?? staffSession.activeMerchantName,
+              locationName:
+                targetMerchantId === staffSession.activeMerchantId
+                  ? staffSession.activeLocationName
+                  : null,
+            };
+          }),
+    ]);
 
     return NextResponse.json(
       {
-        merchantName: staffSession.activeMerchantName,
-        locationName: staffSession.activeLocationName,
+        merchantName: merchantMeta.merchantName,
+        locationName: merchantMeta.locationName,
         effectiveRole: authz.effectiveRole,
         items,
       },

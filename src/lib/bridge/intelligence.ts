@@ -249,7 +249,7 @@ export function generateDeterministicCampaignAssessment(
     verifiedObservations.push({
       id: 'obs_revenue_and_discounts',
       title: 'Sales recorded during reward redemptions',
-      detail: `${completedCount} completed visits generated ${formatMoneyCents(rec.preDiscountSubtotalCents)} in pre-discount order totals, ${formatMoneyCents(rec.customerBillDiscountsCents)} in customer bill discounts, and ${formatMoneyCents(rec.actualNetPaidCents)} in net sales paid by customers (average net purchase of ${formatMoneyCents(rec.averageQualifyingTransactionCents)} per visit).`,
+      detail: `${formatPluralCount(completedCount, 'completed visit')} generated ${formatMoneyCents(rec.preDiscountSubtotalCents)} in pre-discount order totals, ${formatMoneyCents(rec.customerBillDiscountsCents)} in customer bill discounts, and ${formatMoneyCents(rec.actualNetPaidCents)} in net sales paid by customers (average net purchase of ${formatMoneyCents(rec.averageQualifyingTransactionCents)} per visit).`,
       supportingData: `completedTx=${completedCount}; preDiscountCents=${rec.preDiscountSubtotalCents}; discountCents=${rec.customerBillDiscountsCents}; netPaidCents=${rec.actualNetPaidCents}`,
       evidenceStatus: 'verified_observation',
     });
@@ -274,7 +274,7 @@ export function generateDeterministicCampaignAssessment(
     verifiedObservations.push({
       id: 'obs_customer_mix',
       title: 'New versus returning visitors and repeat visits',
-      detail: `Staff-recorded checkouts included ${rec.newCustomerCount} new visitors, ${rec.returningCustomerCount} returning customers (${formatMoneyCents(rec.returningCustomerRevenueCents)} in net sales), and ${rec.unknownCustomerCount} unclassified visits.${returningSharePct !== null ? ` Returning customers represented ${returningSharePct}% of classified visits.` : ''} ${rec.confirmedSubsequentVisitCount} visit${rec.confirmedSubsequentVisitCount === 1 ? '' : 's'} were directly linked to an earlier campaign visit (${formatMoneyCents(rec.confirmedSubsequentVisitRevenueCents)} in net sales).`,
+      detail: `Staff-recorded checkouts included ${formatPluralCount(rec.newCustomerCount, 'new visitor')}, ${formatPluralCount(rec.returningCustomerCount, 'returning customer')} (${formatMoneyCents(rec.returningCustomerRevenueCents)} in net sales), and ${formatPluralCount(rec.unknownCustomerCount, 'unclassified visit')}.${returningSharePct !== null ? ` Returning customers represented ${returningSharePct}% of classified visits.` : ''} ${formatPluralCount(rec.confirmedSubsequentVisitCount, 'visit')} ${rec.confirmedSubsequentVisitCount === 1 ? 'was' : 'were'} directly linked to an earlier campaign visit (${formatMoneyCents(rec.confirmedSubsequentVisitRevenueCents)} in net sales).`,
       supportingData: `new=${rec.newCustomerCount}; returning=${rec.returningCustomerCount}; unknown=${rec.unknownCustomerCount}; linkedSubsequent=${rec.confirmedSubsequentVisitCount}`,
       evidenceStatus: 'verified_observation',
     });
@@ -411,7 +411,7 @@ export function generateDeterministicCampaignAssessment(
   if (!sufficientEvidence) {
     verdict = 'insufficient_evidence';
     verdictLabel = 'Too Early to Judge — Gather More Activity First';
-    verdictSummary = `Only ${completedCount} verified redemption${completedCount === 1 ? '' : 's'} have been recorded so far, which is below BaraTrust's internal review guideline of ${minGuideline} verified redemptions (a practical directional checkpoint, not a guarantee of statistical certainty). Modeled financial outcomes remain illustrative only until more customer activity is observed.`;
+    verdictSummary = `Only ${formatPluralCount(completedCount, 'verified redemption')} ${completedCount === 1 ? 'has' : 'have'} been recorded so far, which is below BaraTrust's internal review guideline of ${minGuideline} verified redemptions (a practical directional checkpoint, not a guarantee of statistical certainty). Modeled financial outcomes remain illustrative only until more customer activity is observed.`;
     mostImportantFinding =
       input.rewardsIssued > 0
         ? `${formatPluralCount(input.rewardsIssued, 'customer')} claimed a reward, and ${completedCount} ${completedCount === 1 ? 'has' : 'have'} redeemed in store so far (${formatMoneyCents(rec.actualNetPaidCents)} net collected on ${formatMoneyCents(rec.preDiscountSubtotalCents)} pre-discount sales). The immediate bottleneck appears to be distribution reach or in-store redemption follow-through, not proven offer economics.`
@@ -540,7 +540,7 @@ export function generateDeterministicCampaignAssessment(
       potentialOpportunities.push({
         id: 'opp_reversals',
         title: 'Higher-than-normal void or refund activity on promotional checkouts',
-        detail: `${rec.voidedTransactionCount} voids and ${rec.refundedTransactionCount} refunds occurred (${round1(((rec.voidedTransactionCount + rec.refundedTransactionCount) / totalAttempts) * 100)}% of checkout attempts), leaving ${formatMoneyCents(rec.refundedIncurredFulfillmentCostCents)} in unrecoverable reward fulfillment cost.`,
+        detail: `${formatPluralCount(rec.voidedTransactionCount, 'void')} and ${formatPluralCount(rec.refundedTransactionCount, 'refund')} occurred (${round1(((rec.voidedTransactionCount + rec.refundedTransactionCount) / totalAttempts) * 100)}% of checkout attempts), leaving ${formatMoneyCents(rec.refundedIncurredFulfillmentCostCents)} in unrecoverable reward fulfillment cost.`,
         supportingData: `voids=${rec.voidedTransactionCount}; refunds=${rec.refundedTransactionCount}; incurredRefundCents=${rec.refundedIncurredFulfillmentCostCents}`,
         evidenceStatus: 'verified_observation',
       });

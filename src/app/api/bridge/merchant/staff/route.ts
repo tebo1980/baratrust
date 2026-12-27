@@ -1,4 +1,11 @@
 import { NextResponse } from 'next/server';
+import {
+  BRIDGE_UUID_REGEX,
+  parseJsonRequestBody,
+  sanitizeBridgeApiError,
+  validateOptionalUuid,
+  validateRequiredUuid,
+} from '@/lib/bridge/api-validation';
 import { authorizeBridgeOperation } from '@/lib/bridge/auth';
 import { withBridgeTransaction } from '@/db/bridge-pool';
 import {
@@ -8,6 +15,8 @@ import {
 import { manageMerchantStaffAccess } from '@/lib/bridge/operator-service';
 
 export const dynamic = 'force-dynamic';
+
+const UUID_REGEX = BRIDGE_UUID_REGEX;
 
 /**
  * GET / POST /api/bridge/merchant/staff
@@ -29,6 +38,9 @@ export async function GET(req: Request) {
   const merchantId = url.searchParams.get('merchantId')?.trim() || session.activeMerchantId;
   if (!merchantId) {
     return NextResponse.json({ error: 'merchantId is required.' }, { status: 400 });
+  }
+  if (!UUID_REGEX.test(merchantId)) {
+    return NextResponse.json({ error: 'Invalid merchantId format.' }, { status: 400 });
   }
 
   const authz = authorizeBridgeOperation({
@@ -84,7 +96,7 @@ export async function GET(req: Request) {
     };
   });
 
-  return NextResponse.json(rows);
+  return NextResponse.json(rows, { headers: { 'Cache-Control': 'no-store, max-age=0' } });
 }
 
 export async function POST(req: Request) {
@@ -98,33 +110,89 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
 
-  try {
-    const body = await req.json();
-    const merchantId = String(body.merchantId || session.activeMerchantId || '');
-    const authz = authorizeBridgeOperation({
-      principal: session.principal,
-      permission: 'staff:manage_own',
-      targetMerchantId: merchantId,
-    });
-    if (!authz.allowed) {
-      return NextResponse.json(
-        { error: 'Staff management denied.', reason: authz.reason },
-        { status: authz.httpStatus }
-      );
-    }
+  const parsedBody = await parseJsonRequestBody(req);
+  if (!parsedBody.ok) {
+    return NextResponse.json({ error: parsedBody.error }, { status: parsedBody.status });
+  }
+  const body = parsedBody.body;
 
+  const merchantCheck = validateRequiredUuid(
+    body.merchantId ?? session.activeMerchantId,
+    'merchantId'
+  );
+  if (!merchantCheck.ok) {
+    return NextResponse.json({ error: merchantCheck.error }, { status: 400 });
+  }
+  const merchantId = merchantCheck.value;
+
+  const authz = authorizeBridgeOperation({
+    principal: session.principal,
+    permission: 'staff:manage_own',
+    targetMerchantId: merchantId,
+  });
+  if (!authz.allowed) {
+    return NextResponse.json(
+      { error: 'Staff management denied.', reason: authz.reason },
+      { status: authz.httpStatus }
+    );
+  }
+
+  const action = body.action;
+  if (
+    action !== 'upsert_member' &&
+    action !== 'revoke_member' &&
+    action !== 'reactivate_member'
+  ) {
+    return NextResponse.json(
+      { error: 'Invalid staff action.' },
+      { status: 400 }
+    );
+  }
+
+  let validatedMembershipId: string | undefined;
+  if (action === 'revoke_member' || action === 'reactivate_member') {
+    const memCheck = validateRequiredUuid(body.membershipId, 'membershipId');
+    if (!memCheck.ok) {
+      return NextResponse.json({ error: memCheck.error }, { status: 400 });
+    }
+    validatedMembershipId = memCheck.value;
+  }
+
+  const locCheck = validateOptionalUuid(body.locationId, 'locationId');
+  if (!locCheck.ok) {
+    return NextResponse.json({ error: locCheck.error }, { status: 400 });
+  }
+
+  if (
+    action === 'upsert_member' &&
+    body.role !== 'merchant_owner' &&
+    body.role !== 'merchant_manager' &&
+    body.role !== 'merchant_employee'
+  ) {
+    return NextResponse.json(
+      { error: 'Invalid staff role.' },
+      { status: 400 }
+    );
+  }
+
+  try {
     const res = await manageMerchantStaffAccess(adapter, session.bridgeUserId, {
       merchantId,
-      action: body.action,
-      membershipId: body.membershipId,
-      email: body.email,
-      displayName: body.displayName,
-      role: body.role,
-      locationId: body.locationId ?? null,
+      action,
+      membershipId: validatedMembershipId,
+      email: typeof body.email === 'string' ? body.email : undefined,
+      displayName: typeof body.displayName === 'string' ? body.displayName : undefined,
+      role:
+        body.role === 'merchant_owner' ||
+        body.role === 'merchant_manager' ||
+        body.role === 'merchant_employee'
+          ? body.role
+          : undefined,
+      locationId: locCheck.value,
     });
     return NextResponse.json({ ok: true, result: res });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Staff update failed.';
-    return NextResponse.json({ error: message }, { status: 400 });
+    const safe = sanitizeBridgeApiError(err, 'Staff update failed.', 'BRIDGE_MERCHANT_STAFF_POST');
+    return NextResponse.json({ error: safe.error }, { status: safe.status });
   }
 }

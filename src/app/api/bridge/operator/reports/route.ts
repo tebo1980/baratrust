@@ -1,4 +1,10 @@
 import { NextResponse } from 'next/server';
+import {
+  BRIDGE_UUID_REGEX,
+  parseJsonRequestBody,
+  sanitizeBridgeApiError,
+  validateRequiredUuid,
+} from '@/lib/bridge/api-validation';
 import { authorizeBridgeOperation } from '@/lib/bridge/auth';
 import {
   getBridgeActiveDbAdapter,
@@ -11,8 +17,11 @@ import {
   loadStoredCampaignReport,
   updateDraftReportCommentary,
 } from '@/lib/bridge/operator-service';
+import { resolveBridgeRuntimeEnvironmentMode } from '@/lib/bridge/runtime-environment';
 
 export const dynamic = 'force-dynamic';
+
+const UUID_REGEX = BRIDGE_UUID_REGEX;
 
 /**
  * POST /api/bridge/operator/reports
@@ -37,37 +46,73 @@ export async function POST(req: Request) {
     );
   }
 
-  try {
-    const body = await req.json();
-    const action = String(body?.action || 'create_draft');
+  const parsedBody = await parseJsonRequestBody(req);
+  if (!parsedBody.ok) {
+    return NextResponse.json({ error: parsedBody.error }, { status: parsedBody.status });
+  }
+  const body = parsedBody.body;
+  const action = String(body.action || 'create_draft');
 
+  try {
     if (action === 'create_draft') {
+      const merchantCheck = validateRequiredUuid(body.merchantId, 'merchantId');
+      if (!merchantCheck.ok) {
+        return NextResponse.json({ error: merchantCheck.error }, { status: 400 });
+      }
+      const campaignCheck = validateRequiredUuid(body.campaignId, 'campaignId');
+      if (!campaignCheck.ok) {
+        return NextResponse.json({ error: campaignCheck.error }, { status: 400 });
+      }
+      const defaultIsFictional = resolveBridgeRuntimeEnvironmentMode() !== 'production';
       const draft = await createCampaignReportDraft(adapter, session.bridgeUserId, {
-        merchantId: String(body.merchantId || ''),
-        campaignId: String(body.campaignId || ''),
-        reportingPeriodStartIso: body.reportingPeriodStartIso,
-        reportingPeriodEndIso: body.reportingPeriodEndIso,
-        assumptionsOverride: body.assumptionsOverride,
-        operatorCommentary: body.operatorCommentary,
-        isFictionalTestData: body.isFictionalTestData ?? true,
+        merchantId: merchantCheck.value,
+        campaignId: campaignCheck.value,
+        reportingPeriodStartIso:
+          typeof body.reportingPeriodStartIso === 'string'
+            ? body.reportingPeriodStartIso
+            : undefined,
+        reportingPeriodEndIso:
+          typeof body.reportingPeriodEndIso === 'string'
+            ? body.reportingPeriodEndIso
+            : undefined,
+        assumptionsOverride: body.assumptionsOverride as
+          | Parameters<typeof createCampaignReportDraft>[2]['assumptionsOverride']
+          | undefined,
+        operatorCommentary: body.operatorCommentary as
+          | Parameters<typeof createCampaignReportDraft>[2]['operatorCommentary']
+          | undefined,
+        isFictionalTestData:
+          typeof body.isFictionalTestData === 'boolean'
+            ? body.isFictionalTestData
+            : defaultIsFictional,
         now: resolveBridgeServerClock(req),
       });
       return NextResponse.json({ ok: true, report: draft }, { status: 201 });
     }
 
     if (action === 'edit_draft') {
+      const reportCheck = validateRequiredUuid(body.reportId, 'reportId');
+      if (!reportCheck.ok) {
+        return NextResponse.json({ error: reportCheck.error }, { status: 400 });
+      }
       const updated = await updateDraftReportCommentary(adapter, session.bridgeUserId, {
-        reportId: String(body.reportId || ''),
-        operatorCommentary: body.operatorCommentary ?? {},
+        reportId: reportCheck.value,
+        operatorCommentary: (body.operatorCommentary ?? {}) as Parameters<
+          typeof updateDraftReportCommentary
+        >[2]['operatorCommentary'],
       });
       return NextResponse.json({ ok: true, ...updated });
     }
 
     if (action === 'approve') {
+      const reportCheck = validateRequiredUuid(body.reportId, 'reportId');
+      if (!reportCheck.ok) {
+        return NextResponse.json({ error: reportCheck.error }, { status: 400 });
+      }
       const approved = await approveCampaignReport(
         adapter,
         session.bridgeUserId,
-        String(body.reportId || ''),
+        reportCheck.value,
         {
           approvedAt: resolveBridgeServerClock(req),
           reviewerDisplayName:
@@ -79,8 +124,8 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ error: `Unsupported report action: ${action}` }, { status: 400 });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Report action failed.';
-    return NextResponse.json({ error: message }, { status: 400 });
+    const safe = sanitizeBridgeApiError(err, 'Report action failed.', 'BRIDGE_OPERATOR_REPORTS_POST');
+    return NextResponse.json({ error: safe.error }, { status: safe.status });
   }
 }
 
@@ -103,14 +148,22 @@ export async function GET(req: Request) {
   }
 
   const url = new URL(req.url);
-  const reportId = url.searchParams.get('reportId');
+  const reportId = url.searchParams.get('reportId')?.trim() ?? '';
   if (!reportId) {
     return NextResponse.json({ error: 'reportId query parameter required.' }, { status: 400 });
   }
-
-  const report = await loadStoredCampaignReport(adapter, reportId, null);
-  if (!report) {
-    return NextResponse.json({ error: 'Report not found.' }, { status: 404 });
+  if (!UUID_REGEX.test(reportId)) {
+    return NextResponse.json({ error: 'Invalid reportId format.' }, { status: 400 });
   }
-  return NextResponse.json({ report });
+
+  try {
+    const report = await loadStoredCampaignReport(adapter, reportId, null);
+    if (!report) {
+      return NextResponse.json({ error: 'Report not found.' }, { status: 404 });
+    }
+    return NextResponse.json({ report }, { headers: { 'Cache-Control': 'no-store, max-age=0' } });
+  } catch (err) {
+    console.error('[BRIDGE_OPERATOR_REPORT_GET_ERROR]', err);
+    return NextResponse.json({ error: 'Failed to load campaign report.' }, { status: 500 });
+  }
 }

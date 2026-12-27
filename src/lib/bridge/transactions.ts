@@ -649,6 +649,7 @@ async function loadCampaignRowBySlugsTx(
     participation_policy: BridgeParticipationPolicy;
     cooldown_seconds: number;
     allow_multiple_outstanding: boolean;
+    reward_expiry_days: number;
   }>(
     `SELECT m.id AS merchant_id, m.slug AS merchant_slug, m.business_name, m.tagline,
             m.logo_url, m.primary_color, m.accent_color, m.surface_color, m.status AS merchant_status,
@@ -661,7 +662,8 @@ async function loadCampaignRowBySlugsTx(
             COALESCE(to_jsonb(c)->>'existing_reward_policy_on_stop', 'honor_issued_valid') AS existing_reward_policy_on_stop,
             cfg.eligible_weekdays, cfg.window_start_minute, cfg.window_end_minute,
             cfg.headline, cfg.subheadline, cfg.cta_label,
-            cfg.participation_policy, cfg.cooldown_seconds, cfg.allow_multiple_outstanding
+            cfg.participation_policy, cfg.cooldown_seconds, cfg.allow_multiple_outstanding,
+            COALESCE((to_jsonb(cfg)->>'reward_expiry_days')::int, 14) AS reward_expiry_days
        FROM bridge_campaigns c
        JOIN bridge_merchants m ON m.id = c.merchant_id
        JOIN bridge_locations l ON l.id = c.location_id AND l.merchant_id = c.merchant_id
@@ -1150,10 +1152,11 @@ export async function issueServerReward(
       throw new Error('Concurrent inventory depletion detected; rolling back transaction.');
     }
 
-    // Compute authoritative expiration (min of campaign ends_at and now + 14 days)
-    const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
+    // Compute authoritative expiration (min of campaign ends_at and now + configured reward_expiry_days)
+    const expiryDays = Math.max(1, Math.min(365, Number(camp.reward_expiry_days) || 14));
+    const expiryDurationMs = expiryDays * 24 * 60 * 60 * 1000;
     const campaignEndMs = new Date(camp.ends_at).getTime();
-    const expiresAt = new Date(Math.min(campaignEndMs, nowMs + fourteenDaysMs));
+    const expiresAt = new Date(Math.min(campaignEndMs, nowMs + expiryDurationMs));
 
     const nextEligibleAt = computeNextEligibleAt(now, policyConfig);
 

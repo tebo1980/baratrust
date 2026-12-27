@@ -100,7 +100,7 @@ export function getBridgeActiveDbAdapter(): BridgeTransactionAdapter | null {
     }
     return resolveBridgeTransactionAdapter();
   }
-  if (!isBridgeLocalDbConfigured() && !process.env.BRIDGE_PRODUCTION_DB_ENABLED) {
+  if (!isBridgeLocalDbConfigured() && process.env.BRIDGE_PRODUCTION_DB_ENABLED !== 'true') {
     return null;
   }
   return resolveBridgeTransactionAdapter();

@@ -741,24 +741,19 @@ export function computeCampaignFinancialSummary(params: {
     'Scenario C — Strong Lift (80% Assumed Incrementality)'
   );
 
+  const hasFulfillmentOverride =
+    baseAssumptions.overridePhysicalFulfillmentCostCents !== undefined &&
+    baseAssumptions.overridePhysicalFulfillmentCostCents !== null;
+
   let activeKey: ModeledCampaignEconomics['scenarioKey'] = 'CUSTOM';
   let activeLabel = `Custom (${round2(clampInt(baseAssumptions.incrementalityBps, 0, 10000) / 100)}% Assumed Incrementality)`;
-  if (
-    !baseAssumptions.overridePhysicalFulfillmentCostCents &&
-    baseAssumptions.incrementalityBps === 3000
-  ) {
+  if (!hasFulfillmentOverride && baseAssumptions.incrementalityBps === 3000) {
     activeKey = 'A_30';
     activeLabel = scenarioA.scenarioLabel;
-  } else if (
-    !baseAssumptions.overridePhysicalFulfillmentCostCents &&
-    baseAssumptions.incrementalityBps === 6000
-  ) {
+  } else if (!hasFulfillmentOverride && baseAssumptions.incrementalityBps === 6000) {
     activeKey = 'B_60';
     activeLabel = scenarioB.scenarioLabel;
-  } else if (
-    !baseAssumptions.overridePhysicalFulfillmentCostCents &&
-    baseAssumptions.incrementalityBps === 8000
-  ) {
+  } else if (!hasFulfillmentOverride && baseAssumptions.incrementalityBps === 8000) {
     activeKey = 'C_80';
     activeLabel = scenarioC.scenarioLabel;
   }

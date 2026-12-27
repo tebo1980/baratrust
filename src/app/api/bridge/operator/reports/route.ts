@@ -118,6 +118,16 @@ export async function POST(req: Request) {
           { status: 400 }
         );
       }
+      const confirmedIdCheck = validateRequiredUuid(body.confirmedReportId, 'confirmedReportId');
+      if (!confirmedIdCheck.ok || confirmedIdCheck.value !== reportCheck.value) {
+        return NextResponse.json(
+          {
+            error:
+              'Human review confirmation must explicitly match the target reportId (confirmedReportId).',
+          },
+          { status: 400 }
+        );
+      }
       const approved = await approveCampaignReport(
         adapter,
         session.bridgeUserId,
@@ -125,6 +135,7 @@ export async function POST(req: Request) {
         {
           approvedAt: resolveBridgeServerClock(req),
           confirmHumanReview: true,
+          confirmedReportId: confirmedIdCheck.value,
           reviewerDisplayName:
             typeof body.reviewerDisplayName === 'string' ? body.reviewerDisplayName : undefined,
         }

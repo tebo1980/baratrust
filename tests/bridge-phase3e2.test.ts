@@ -341,6 +341,7 @@ test('Phase 3E.2 (Section 4) — Unavailable Campaign View Tracking Displays "Un
     });
     await approveCampaignReport(adapter, adminId, draft.id, {
       confirmHumanReview: true,
+      confirmedReportId: draft.id,
       reviewerDisplayName: 'Todd, BaraTrust',
     });
     const stored = await loadStoredCampaignReport(adapter, draft.id, merch.merchantId);

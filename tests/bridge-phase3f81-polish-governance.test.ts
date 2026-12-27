@@ -282,13 +282,43 @@ test('Phase 3F.8.1 Refinement 3A: approveCampaignReport enforces explicit confir
 
     // confirmHumanReview: false -> rejected
     await assert.rejects(
-      () => approveCampaignReport(adapter, todd.id, draft.id, { confirmHumanReview: false }),
+      () =>
+        approveCampaignReport(adapter, todd.id, draft.id, {
+          confirmHumanReview: false,
+          confirmedReportId: draft.id,
+        }),
       /Explicit human review confirmation is required/i
     );
 
-    // Non-admin user even with confirmHumanReview: true -> rejected
+    // confirmHumanReview: true WITHOUT confirmedReportId -> rejected
     await assert.rejects(
-      () => approveCampaignReport(adapter, nonAdmin.id, draft.id, { confirmHumanReview: true }),
+      () => approveCampaignReport(adapter, todd.id, draft.id, { confirmHumanReview: true }),
+      /explicitly bound to the exact target reportId/i
+    );
+
+    // confirmHumanReview: true WITH MISMATCHED confirmedReportId (different draft ID) -> rejected
+    const otherDraft = await createCampaignReportDraft(adapter, todd.id, {
+      merchantId: merch.id,
+      campaignId: camp.id,
+      isFictionalTestData: false,
+      now: new Date('2026-06-15T12:05:00Z'),
+    });
+    await assert.rejects(
+      () =>
+        approveCampaignReport(adapter, todd.id, draft.id, {
+          confirmHumanReview: true,
+          confirmedReportId: otherDraft.id,
+        }),
+      /explicitly bound to the exact target reportId/i
+    );
+
+    // Non-admin user even with matching confirmation -> rejected
+    await assert.rejects(
+      () =>
+        approveCampaignReport(adapter, nonAdmin.id, draft.id, {
+          confirmHumanReview: true,
+          confirmedReportId: draft.id,
+        }),
       /Only an authenticated BaraTrust operator account may approve reports/i
     );
 
@@ -329,6 +359,7 @@ test('Phase 3F.8.1 Refinement 3B: real merchant reports lock attribution to auth
       () =>
         approveCampaignReport(adapter, noelah.id, draft.id, {
           confirmHumanReview: true,
+          confirmedReportId: draft.id,
           reviewerDisplayName: 'Todd, BaraTrust',
         }),
       /reviewer attribution is locked to the authenticated operator account/i
@@ -337,6 +368,7 @@ test('Phase 3F.8.1 Refinement 3B: real merchant reports lock attribution to auth
     // Intentional approval by authenticated Noelah succeeds
     const approved = await approveCampaignReport(adapter, noelah.id, draft.id, {
       confirmHumanReview: true,
+      confirmedReportId: draft.id,
       approvedAt: new Date('2026-06-15T15:00:00Z'),
     });
 
@@ -377,6 +409,7 @@ test('Phase 3F.8.1 Refinement 3C: synthetic approvals are distinctly labeled (ne
 
     const synApproved = await approveCampaignReport(adapter, todd.id, synDraft.id, {
       confirmHumanReview: true,
+      confirmedReportId: synDraft.id,
       reviewerDisplayName: 'Todd, BaraTrust',
       approvedAt: new Date('2026-06-15T13:00:00Z'),
     });

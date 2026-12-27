@@ -212,7 +212,7 @@ export default function OperatorConsoleClient({
   const [repExecNote, setRepExecNote] = useState('');
   const [repRecNote, setRepRecNote] = useState('');
   const [repQuestionsNote, setRepQuestionsNote] = useState('');
-  const [repConfirmHumanReview, setRepConfirmHumanReview] = useState(false);
+  const [confirmedReportId, setConfirmedReportId] = useState<string | null>(null);
   const [pdfExportErr, setPdfExportErr] = useState<{ reportId: string; message: string; guidance?: string } | null>(null);
 
   // Internal Delivery Time Log Form
@@ -499,7 +499,7 @@ export default function OperatorConsoleClient({
       return;
     }
     setEditingReportId(json.report.id);
-    setRepConfirmHumanReview(false);
+    setConfirmedReportId(null);
     setNotice(`Created report draft v${json.report.versionNumber} from live PostgreSQL ledger.`);
     await loadOverview();
   };
@@ -507,9 +507,9 @@ export default function OperatorConsoleClient({
   const handleApproveReport = async (reportId: string) => {
     setErrorMsg(null);
     setNotice(null);
-    if (!repConfirmHumanReview) {
+    if (confirmedReportId !== reportId) {
       setErrorMsg(
-        'Check the human review confirmation box first to confirm you have reviewed this draft before approving.'
+        'Check the confirmation box for this specific draft report first before approving it.'
       );
       return;
     }
@@ -520,6 +520,7 @@ export default function OperatorConsoleClient({
         action: 'approve',
         reportId,
         confirmHumanReview: true,
+        confirmedReportId: reportId,
       }),
     });
     const json = await res.json().catch(() => ({}));
@@ -533,7 +534,7 @@ export default function OperatorConsoleClient({
         : 'Human-reviewed & approved';
     setNotice(`${kindLabel} for immutable report snapshot v${json.report.versionNumber}.`);
     setEditingReportId(null);
-    setRepConfirmHumanReview(false);
+    setConfirmedReportId(null);
     await loadOverview();
   };
 
@@ -1507,22 +1508,27 @@ export default function OperatorConsoleClient({
                       </p>
                       <p className={`mt-1 ${muted}`}>
                         {runtimeEnvironment.mode === 'production'
-                          ? 'Real merchant reports lock reviewer attribution to your signed-in operator account and require explicit human-review confirmation below.'
+                          ? 'Real merchant reports lock reviewer attribution to your signed-in operator account and require explicit per-report confirmation on the exact draft before approval.'
                           : 'Non-production environment: newly created snapshots are marked as synthetic test data and labeled "Synthetic Test Approval — Non-Commercial QA" rather than a paying-merchant human sign-off.'}
                       </p>
-                      <label className="mt-2.5 flex items-start gap-2 font-semibold cursor-pointer">
-                        <input
-                          type="checkbox"
-                          data-testid="operator-confirm-human-review-checkbox"
-                          checked={repConfirmHumanReview}
-                          onChange={(e) => setRepConfirmHumanReview(e.target.checked)}
-                          className="mt-0.5 h-4 w-4 rounded border-slate-300"
-                        />
-                        <span>
-                          I have personally reviewed the verified numbers, modeling assumptions, and
-                          commentary in this draft and confirm intentional approval.
-                        </span>
-                      </label>
+                      {editingReportId && (
+                        <label className="mt-2.5 flex items-start gap-2 font-semibold cursor-pointer">
+                          <input
+                            type="checkbox"
+                            data-testid="operator-confirm-human-review-checkbox"
+                            checked={confirmedReportId === editingReportId}
+                            onChange={(e) =>
+                              setConfirmedReportId(e.target.checked ? editingReportId : null)
+                            }
+                            className="mt-0.5 h-4 w-4 rounded border-slate-300"
+                          />
+                          <span>
+                            I have personally reviewed the latest draft snapshot (ID{' '}
+                            <code>{editingReportId.slice(0, 8)}</code>) and confirm intentional
+                            approval of this specific report only.
+                          </span>
+                        </label>
+                      )}
                     </div>
                   </div>
 
@@ -1539,7 +1545,7 @@ export default function OperatorConsoleClient({
                       <button
                         type="button"
                         data-testid="operator-approve-latest-draft-btn"
-                        disabled={!repConfirmHumanReview}
+                        disabled={confirmedReportId !== editingReportId}
                         onClick={() => handleApproveReport(editingReportId)}
                         className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
                       >
@@ -1562,42 +1568,61 @@ export default function OperatorConsoleClient({
                       const isSyntheticApproved =
                         rp.status === 'approved' &&
                         (rp.isFictionalTestData || rp.approvalKind === 'synthetic_test');
+                      const isThisDraftConfirmed = confirmedReportId === rp.id;
                       return (
                         <div
                           key={rp.id}
                           className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 text-xs ${subBg}`}
                         >
-                          <div>
-                            <strong>
-                              {rp.merchantName} · {rp.campaignName} (v{rp.versionNumber})
-                            </strong>
-                            <span
-                              className={`ml-2 rounded-full px-2 py-0.5 font-bold uppercase ${
-                                isSyntheticApproved
-                                  ? 'bg-amber-500/20 text-amber-800 dark:text-amber-200'
-                                  : 'bg-emerald-600/15'
-                              }`}
-                            >
-                              {isSyntheticApproved
-                                ? 'SYNTHETIC TEST APPROVAL'
-                                : rp.status === 'approved'
-                                  ? 'HUMAN-REVIEWED & APPROVED'
-                                  : rp.status}
-                            </span>
-                            <p className={`mt-0.5 ${muted}`}>
+                          <div className="space-y-1">
+                            <div>
+                              <strong>
+                                {rp.merchantName} · {rp.campaignName} (v{rp.versionNumber})
+                              </strong>
+                              <span
+                                className={`ml-2 rounded-full px-2 py-0.5 font-bold uppercase ${
+                                  isSyntheticApproved
+                                    ? 'bg-amber-500/20 text-amber-800 dark:text-amber-200'
+                                    : 'bg-emerald-600/15'
+                                }`}
+                              >
+                                {isSyntheticApproved
+                                  ? 'SYNTHETIC TEST APPROVAL'
+                                  : rp.status === 'approved'
+                                    ? 'HUMAN-REVIEWED & APPROVED'
+                                    : rp.status}
+                              </span>
+                            </div>
+                            <p className={muted}>
                               {rp.approvedByName
                                 ? isSyntheticApproved
                                   ? `Synthetic test approval by ${rp.approvedByName}`
                                   : `Human-reviewed & approved by ${rp.approvedByName}`
-                                : 'Unapproved Draft — Confirmation required to approve'}
+                                : 'Unapproved Draft — Per-report confirmation required to approve'}
                             </p>
+                            {rp.status === 'draft' && (
+                              <label className="flex items-center gap-2 pt-1 font-semibold cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  data-testid={`confirm-report-checkbox-${rp.id}`}
+                                  checked={isThisDraftConfirmed}
+                                  onChange={(e) =>
+                                    setConfirmedReportId(e.target.checked ? rp.id : null)
+                                  }
+                                  className="h-3.5 w-3.5 rounded border-slate-300"
+                                />
+                                <span>
+                                  Confirm review of v{rp.versionNumber} ({rp.campaignName})
+                                </span>
+                              </label>
+                            )}
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
                             {rp.status === 'draft' && (
                               <button
                                 type="button"
                                 data-testid={`approve-report-${rp.id}`}
-                                disabled={!repConfirmHumanReview}
+                                disabled={!isThisDraftConfirmed}
                                 onClick={() => handleApproveReport(rp.id)}
                                 className="rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
                               >

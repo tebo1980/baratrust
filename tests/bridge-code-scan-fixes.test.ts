@@ -466,6 +466,7 @@ test('Scan Fix #7 (DB behavioral): listCampaignReportsForMerchant matches stored
     await approveCampaignReport(adapter, admin.id, draft.id, {
       approvedAt: new Date('2026-06-15T14:00:00Z'),
       confirmHumanReview: true,
+      confirmedReportId: draft.id,
       reviewerDisplayName: 'Synthetic Reviewer (QA)',
     });
 

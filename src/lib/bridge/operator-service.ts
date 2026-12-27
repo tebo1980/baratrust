@@ -1309,12 +1309,18 @@ export async function approveCampaignReport(
   options?: {
     approvedAt?: Date;
     confirmHumanReview?: boolean;
+    confirmedReportId?: string;
     reviewerDisplayName?: string;
   }
 ): Promise<StoredBridgeCampaignReport> {
   if (options?.confirmHumanReview !== true) {
     throw new Error(
       'Explicit human review confirmation is required before approving a report.'
+    );
+  }
+  if (!options?.confirmedReportId || options.confirmedReportId !== reportId) {
+    throw new Error(
+      'Human review confirmation must be explicitly bound to the exact target reportId.'
     );
   }
   const approvedAt = options?.approvedAt ?? new Date();

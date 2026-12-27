@@ -520,6 +520,7 @@ test('Phase 3D Local PostgreSQL — Migration 0006, 3-Merchant 9-Scenario Accept
     });
     const approvedV2 = await approveCampaignReport(adapter, IDS.users.baratrustAdmin, draftV2.id, {
       confirmHumanReview: true,
+      confirmedReportId: draftV2.id,
     });
     assert.equal(approvedV2.status, 'approved');
     assert.equal(approvedV2.approvalKind, 'synthetic_test');

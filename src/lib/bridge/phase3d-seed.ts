@@ -984,6 +984,7 @@ export async function seedPhase3dAcceptanceScenarios(
     const approved = await approveCampaignReport(adapter, adminId, draft.id, {
       approvedAt: new Date('2026-06-02T14:30:00-04:00'),
       confirmHumanReview: true,
+      confirmedReportId: draft.id,
       reviewerDisplayName: 'BaraTrust Demo Review Team (Fictional Sample)',
     });
     approvedSampleReportIds.push(approved.id);

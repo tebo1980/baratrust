@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import BridgeAuthActionButton from '@/components/bridge/BridgeAuthActionButton';
 import { resolveLocalDateBoundaryToUtcIso } from '@/lib/bridge/calendar';
+import { checkOfferWordingConsistency } from '@/lib/bridge/campaign-config';
 import { formatMoneyCents } from '@/lib/bridge/financials';
 import type { OperatorInternalEconomicsSummary } from '@/lib/bridge/financials';
 import { generateLocalQrDataUrl } from '@/lib/bridge/qr';
@@ -110,6 +111,8 @@ interface OperatorOverviewData {
     versionNumber: number;
     status: 'draft' | 'approved' | 'superseded';
     isFictionalTestData: boolean;
+    approvalKind?: 'human_verified' | 'synthetic_test' | null;
+    humanReviewConfirmed?: boolean;
     approvedByName: string | null;
     approvedAtIso: string | null;
     createdAtIso: string;
@@ -209,7 +212,7 @@ export default function OperatorConsoleClient({
   const [repExecNote, setRepExecNote] = useState('');
   const [repRecNote, setRepRecNote] = useState('');
   const [repQuestionsNote, setRepQuestionsNote] = useState('');
-  const [repReviewerDisplayName, setRepReviewerDisplayName] = useState('');
+  const [repConfirmHumanReview, setRepConfirmHumanReview] = useState(false);
   const [pdfExportErr, setPdfExportErr] = useState<{ reportId: string; message: string; guidance?: string } | null>(null);
 
   // Internal Delivery Time Log Form
@@ -496,6 +499,7 @@ export default function OperatorConsoleClient({
       return;
     }
     setEditingReportId(json.report.id);
+    setRepConfirmHumanReview(false);
     setNotice(`Created report draft v${json.report.versionNumber} from live PostgreSQL ledger.`);
     await loadOverview();
   };
@@ -503,13 +507,19 @@ export default function OperatorConsoleClient({
   const handleApproveReport = async (reportId: string) => {
     setErrorMsg(null);
     setNotice(null);
+    if (!repConfirmHumanReview) {
+      setErrorMsg(
+        'Check the human review confirmation box first to confirm you have reviewed this draft before approving.'
+      );
+      return;
+    }
     const res = await fetch('/api/bridge/operator/reports', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'approve',
         reportId,
-        ...(repReviewerDisplayName.trim() ? { reviewerDisplayName: repReviewerDisplayName.trim() } : {}),
+        confirmHumanReview: true,
       }),
     });
     const json = await res.json().catch(() => ({}));
@@ -517,8 +527,13 @@ export default function OperatorConsoleClient({
       setErrorMsg(json.error || 'Report approval failed.');
       return;
     }
-    setNotice(`Approved immutable report snapshot v${json.report.versionNumber}.`);
+    const kindLabel =
+      json.report?.approvalKind === 'synthetic_test'
+        ? 'Synthetic test approval recorded'
+        : 'Human-reviewed & approved';
+    setNotice(`${kindLabel} for immutable report snapshot v${json.report.versionNumber}.`);
     setEditingReportId(null);
+    setRepConfirmHumanReview(false);
     await loadOverview();
   };
 
@@ -612,6 +627,7 @@ export default function OperatorConsoleClient({
   const muted = isDark ? 'text-[#A6BDB1]' : 'text-[#4B6156]';
 
   const selectedWizardMerchant = data?.merchants.find((m) => m.id === wMerchantId);
+  const wordingConsistency = checkOfferWordingConsistency(wHeadline, wRewardTitle);
 
   return (
     <div className={`min-h-screen w-full overflow-x-hidden ${pageBg}`} data-theme={theme}>
@@ -1349,6 +1365,44 @@ export default function OperatorConsoleClient({
                         {wMaxExposureDollars}
                       </p>
                     </div>
+
+                    <div
+                      data-testid="wizard-wording-comparison"
+                      className={`rounded-xl border p-4 text-xs space-y-2 ${
+                        wordingConsistency.consistent
+                          ? subBg
+                          : 'border-amber-400 bg-amber-50 text-amber-950'
+                      }`}
+                    >
+                      <p className="font-bold">Customer-Facing Offer Wording Consistency Check</p>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div className="rounded-lg border border-slate-200 bg-white p-2.5 text-slate-900">
+                          <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            Customer Page Headline
+                          </span>
+                          <span className="mt-0.5 block font-semibold">{wHeadline || '—'}</span>
+                        </div>
+                        <div className="rounded-lg border border-slate-200 bg-white p-2.5 text-slate-900">
+                          <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            Reward Card Title
+                          </span>
+                          <span className="mt-0.5 block font-semibold">{wRewardTitle || '—'}</span>
+                        </div>
+                      </div>
+                      {!wordingConsistency.consistent && wordingConsistency.warningMessage ? (
+                        <p
+                          role="alert"
+                          data-testid="wizard-wording-mismatch-warning"
+                          className="font-semibold text-amber-900"
+                        >
+                          {wordingConsistency.warningMessage}
+                        </p>
+                      ) : (
+                        <p className="text-emerald-700 dark:text-emerald-300 font-semibold">
+                          Headline and reward card wording are aligned.
+                        </p>
+                      )}
+                    </div>
                     <div className="flex flex-wrap gap-3">
                       <button
                         type="button"
@@ -1444,15 +1498,32 @@ export default function OperatorConsoleClient({
                         className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                       />
                     </label>
-                    <label className="block text-xs font-semibold sm:col-span-2">
-                      <span className={muted}>Customer-Facing Reviewer Display Name (Optional)</span>
-                      <input
-                        placeholder="Defaults to account display name (or Fictional Sample Reviewer on sample data)…"
-                        value={repReviewerDisplayName}
-                        onChange={(e) => setRepReviewerDisplayName(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-                      />
-                    </label>
+                    <div
+                      data-testid="operator-reviewer-attribution-notice"
+                      className={`rounded-xl border p-3.5 text-xs sm:col-span-2 ${subBg}`}
+                    >
+                      <p className="font-bold">
+                        Authenticated Reviewer Attribution: {operator.displayName} ({operator.email})
+                      </p>
+                      <p className={`mt-1 ${muted}`}>
+                        {runtimeEnvironment.mode === 'production'
+                          ? 'Real merchant reports lock reviewer attribution to your signed-in operator account and require explicit human-review confirmation below.'
+                          : 'Non-production environment: newly created snapshots are marked as synthetic test data and labeled "Synthetic Test Approval — Non-Commercial QA" rather than a paying-merchant human sign-off.'}
+                      </p>
+                      <label className="mt-2.5 flex items-start gap-2 font-semibold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          data-testid="operator-confirm-human-review-checkbox"
+                          checked={repConfirmHumanReview}
+                          onChange={(e) => setRepConfirmHumanReview(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 rounded border-slate-300"
+                        />
+                        <span>
+                          I have personally reviewed the verified numbers, modeling assumptions, and
+                          commentary in this draft and confirm intentional approval.
+                        </span>
+                      </label>
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap gap-2">
@@ -1467,8 +1538,10 @@ export default function OperatorConsoleClient({
                     {editingReportId && (
                       <button
                         type="button"
+                        data-testid="operator-approve-latest-draft-btn"
+                        disabled={!repConfirmHumanReview}
                         onClick={() => handleApproveReport(editingReportId)}
-                        className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white"
+                        className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         Approve Latest Draft Now
                       </button>
@@ -1485,51 +1558,71 @@ export default function OperatorConsoleClient({
                     </div>
                   )}
                   <div className="mt-3 space-y-2.5">
-                    {data.reports.map((rp) => (
-                      <div
-                        key={rp.id}
-                        className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 text-xs ${subBg}`}
-                      >
-                        <div>
-                          <strong>
-                            {rp.merchantName} · {rp.campaignName} (v{rp.versionNumber})
-                          </strong>
-                          <span className="ml-2 rounded-full bg-emerald-600/15 px-2 py-0.5 font-bold uppercase">
-                            {rp.status}
-                          </span>
-                          <p className={`mt-0.5 ${muted}`}>
-                            {rp.approvedByName ? `Approved by ${rp.approvedByName}` : 'Unapproved Draft'}
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          {rp.status === 'draft' && (
+                    {data.reports.map((rp) => {
+                      const isSyntheticApproved =
+                        rp.status === 'approved' &&
+                        (rp.isFictionalTestData || rp.approvalKind === 'synthetic_test');
+                      return (
+                        <div
+                          key={rp.id}
+                          className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 text-xs ${subBg}`}
+                        >
+                          <div>
+                            <strong>
+                              {rp.merchantName} · {rp.campaignName} (v{rp.versionNumber})
+                            </strong>
+                            <span
+                              className={`ml-2 rounded-full px-2 py-0.5 font-bold uppercase ${
+                                isSyntheticApproved
+                                  ? 'bg-amber-500/20 text-amber-800 dark:text-amber-200'
+                                  : 'bg-emerald-600/15'
+                              }`}
+                            >
+                              {isSyntheticApproved
+                                ? 'SYNTHETIC TEST APPROVAL'
+                                : rp.status === 'approved'
+                                  ? 'HUMAN-REVIEWED & APPROVED'
+                                  : rp.status}
+                            </span>
+                            <p className={`mt-0.5 ${muted}`}>
+                              {rp.approvedByName
+                                ? isSyntheticApproved
+                                  ? `Synthetic test approval by ${rp.approvedByName}`
+                                  : `Human-reviewed & approved by ${rp.approvedByName}`
+                                : 'Unapproved Draft — Confirmation required to approve'}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {rp.status === 'draft' && (
+                              <button
+                                type="button"
+                                data-testid={`approve-report-${rp.id}`}
+                                disabled={!repConfirmHumanReview}
+                                onClick={() => handleApproveReport(rp.id)}
+                                className="rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                Approve Snapshot
+                              </button>
+                            )}
+                            <a
+                              href={`/api/bridge/reports/${rp.id}/pdf?format=html`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-bold text-slate-900"
+                            >
+                              HTML Preview
+                            </a>
                             <button
                               type="button"
-                              data-testid={`approve-report-${rp.id}`}
-                              onClick={() => handleApproveReport(rp.id)}
-                              className="rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white"
+                              onClick={() => handleExportPdf(rp.id, rp.campaignName, rp.versionNumber)}
+                              className="rounded-lg bg-[#143B2E] px-3 py-1.5 font-bold text-white"
                             >
-                              Approve Snapshot
+                              Export PDF
                             </button>
-                          )}
-                          <a
-                            href={`/api/bridge/reports/${rp.id}/pdf?format=html`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-bold text-slate-900"
-                          >
-                            HTML Preview
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => handleExportPdf(rp.id, rp.campaignName, rp.versionNumber)}
-                            className="rounded-lg bg-[#143B2E] px-3 py-1.5 font-bold text-white"
-                          >
-                            Export PDF
-                          </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </section>
               </div>

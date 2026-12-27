@@ -53,6 +53,50 @@ export class BridgePdfRenderError extends Error {
   }
 }
 
+export type BridgeReportApprovalKind = 'human_verified' | 'synthetic_test';
+
+/**
+ * Resolves a customer-facing reviewer/preparer display name while enforcing
+ * authenticated attribution on real merchant reports and explicit synthetic
+ * labeling on non-commercial staging/demo/QA reports.
+ */
+export function resolveCustomerFacingReviewerName(
+  rawDisplayName: string | null | undefined,
+  options: { isFictionalTestData: boolean; configuredDisplayName?: string | null }
+): string | null {
+  const raw = rawDisplayName?.trim() || '';
+  const configured = options.configuredDisplayName?.trim() || '';
+
+  if (!options.isFictionalTestData) {
+    // Genuine merchant reports strictly attribute to the authenticated account identity
+    // (never allowing arbitrary client-supplied reviewerDisplayName overrides).
+    if (!raw) return null;
+    if (
+      /^baratrust local admin$/i.test(raw) ||
+      /^local admin$/i.test(raw) ||
+      /local test/i.test(raw)
+    ) {
+      return 'BaraTrust Review Team';
+    }
+    return raw;
+  }
+
+  // Synthetic / fictional test reports always carry explicit non-commercial test labeling.
+  const base = configured || raw;
+  if (!base) return null;
+  if (
+    /^baratrust local admin$/i.test(base) ||
+    /^local admin$/i.test(base) ||
+    /local test/i.test(base)
+  ) {
+    return 'BaraTrust Demo Review Team (Fictional Sample)';
+  }
+  if (/synthetic|fictional|demo|sample|qa/i.test(base)) {
+    return base;
+  }
+  return `Synthetic Test Reviewer (${base})`;
+}
+
 export interface OperatorReportCommentary {
   executiveSummaryNote: string;
   customRecommendationsNote: string;
@@ -60,8 +104,14 @@ export interface OperatorReportCommentary {
   limitationsDisclosure: string;
   /** Optional customer-facing display name for report preparer. */
   preparedByDisplayName?: string;
-  /** Optional customer-facing display name for the human reviewer who approved this report. */
+  /** Optional customer-facing display name for synthetic test runs (ignored on real reports). */
   reviewerDisplayName?: string;
+  /** Explicitly recorded when an operator confirms human review prior to approval. */
+  humanReviewConfirmed?: boolean;
+  /** Distinguishes genuine paying-merchant human approval from synthetic QA/staging approval. */
+  approvalKind?: BridgeReportApprovalKind;
+  /** Authenticated operator account display name captured server-side at approval time. */
+  authenticatedReviewerName?: string;
 }
 
 export interface StoredBridgeCampaignReport {
@@ -76,6 +126,8 @@ export interface StoredBridgeCampaignReport {
   createdByName: string;
   approvedByName: string | null;
   approvedAtIso: string | null;
+  approvalKind?: BridgeReportApprovalKind | null;
+  humanReviewConfirmed?: boolean;
   createdAtIso: string;
   updatedAtIso: string;
   frozenSnapshot: MerchantDashboardAnalyticsPayload;
@@ -143,9 +195,18 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
   const loyaltyModeLabel = formatLoyaltyModeLabel(snap.loyalty.loyaltyMode);
   const reportTimezone = snap.scope.businessTimezone || 'America/Kentucky/Louisville';
 
+  const effectiveApprovalKind: BridgeReportApprovalKind | null =
+    report.status === 'draft'
+      ? null
+      : report.isFictionalTestData
+        ? 'synthetic_test'
+        : report.approvalKind ?? comm.approvalKind ?? 'human_verified';
+
   const statusBadge =
     report.status === 'approved'
-      ? '<span class="badge badge-approved">HUMAN-REVIEWED &amp; APPROVED</span>'
+      ? effectiveApprovalKind === 'synthetic_test'
+        ? '<span class="badge badge-synthetic-approved">SYNTHETIC TEST APPROVAL — NON-COMMERCIAL QA</span>'
+        : '<span class="badge badge-approved">HUMAN-REVIEWED &amp; APPROVED</span>'
       : report.status === 'superseded'
         ? '<span class="badge badge-superseded">SUPERSEDED VERSION</span>'
         : '<span class="badge badge-draft">UNAPPROVED DRAFT — INTERNAL ONLY</span>';
@@ -281,6 +342,7 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
     white-space: nowrap;
   }
   .badge-approved { background: #10B981; color: #052E16; }
+  .badge-synthetic-approved { background: #FDE68A; color: #78350F; border: 1px solid #D97706; }
   .badge-draft { background: #F59E0B; color: #451A03; }
   .badge-superseded { background: #94A3B8; color: #0F172A; }
 
@@ -763,10 +825,12 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
 
   <div class="footer-signoff">
     <div><strong>Prepared By:</strong> ${esc(report.createdByName)}</div>
-    <div><strong>Human Review Status:</strong> ${
+    <div><strong>${effectiveApprovalKind === 'synthetic_test' ? 'Synthetic Approval Status' : 'Human Review Status'}:</strong> ${
       report.approvedByName
-        ? `Approved by ${esc(report.approvedByName)} on ${esc(fmtDateShort(report.approvedAtIso || report.updatedAtIso, reportTimezone))}`
-        : 'Draft — Pending BaraTrust Review Approval'
+        ? effectiveApprovalKind === 'synthetic_test'
+          ? `Synthetic test approval recorded by ${esc(report.approvedByName)} on ${esc(fmtDateShort(report.approvedAtIso || report.updatedAtIso, reportTimezone))} (Non-commercial QA — not a real merchant human sign-off)`
+          : `Human-reviewed and approved by ${esc(report.approvedByName)} on ${esc(fmtDateShort(report.approvedAtIso || report.updatedAtIso, reportTimezone))}`
+        : 'Draft — Pending Intentional BaraTrust Human Review Approval'
     }</div>
     <div><strong>Locked Modeling Assumptions:</strong> ${active.assumptions.incrementalityPercent}% assumed additional sales · ${active.assumptions.contributionMarginPercent}% profit margin · ${esc(formatMoneyCents(active.assumptions.campaignFeeCents))} campaign fee</div>
     <div><strong>Traceability:</strong> Report v${report.versionNumber} · Period ${esc(fmtDateShort(report.reportingPeriodStartIso, reportTimezone))} – ${esc(fmtDateShort(report.reportingPeriodEndIso, reportTimezone))}</div>

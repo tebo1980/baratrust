@@ -339,7 +339,10 @@ test('Phase 3E.2 (Section 4) — Unavailable Campaign View Tracking Displays "Un
       campaignId: camp.campaignId,
       isFictionalTestData: true,
     });
-    await approveCampaignReport(adapter, adminId, draft.id, { reviewerDisplayName: 'Todd, BaraTrust' });
+    await approveCampaignReport(adapter, adminId, draft.id, {
+      confirmHumanReview: true,
+      reviewerDisplayName: 'Todd, BaraTrust',
+    });
     const stored = await loadStoredCampaignReport(adapter, draft.id, merch.merchantId);
     assert.ok(stored);
     const html = renderMerchantReportHtml(stored);

@@ -518,17 +518,21 @@ test('Phase 3D Local PostgreSQL — Migration 0006, 3-Merchant 9-Scenario Accept
       reportId: draftV2.id,
       operatorCommentary: { customRecommendationsNote: 'Follow-up v2 note after owner call.' },
     });
-    const approvedV2 = await approveCampaignReport(adapter, IDS.users.baratrustAdmin, draftV2.id);
+    const approvedV2 = await approveCampaignReport(adapter, IDS.users.baratrustAdmin, draftV2.id, {
+      confirmHumanReview: true,
+    });
     assert.equal(approvedV2.status, 'approved');
+    assert.equal(approvedV2.approvalKind, 'synthetic_test');
     assert.equal(approvedV2.frozenSnapshot.financials.activeModel.assumptions.incrementalityPercent, 80);
 
     const repV1After = await loadStoredCampaignReport(adapter, repV1Id, IDS.merchants.lanternLane);
     assert.equal(repV1After?.status, 'superseded');
     assert.equal(repV1After?.frozenSnapshot.financials.activeModel.assumptions.incrementalityPercent, 60);
 
-    // Verify HTML rendering, ZERO silent PDF degradation, and clean customer-facing language
+    // Verify HTML rendering, distinct synthetic approval badge, ZERO silent PDF degradation, and clean customer-facing language
     const html = renderMerchantReportHtml(approvedV2);
-    assert.match(html, /HUMAN-REVIEWED &amp; APPROVED/);
+    assert.match(html, /SYNTHETIC TEST APPROVAL — NON-COMMERCIAL QA/);
+    assert.equal(html.includes('HUMAN-REVIEWED &amp; APPROVED'), false);
     assert.match(html, /FICTIONAL SAMPLE REPORT/);
     assert.equal(html.includes('effectiveHourlyRealizationCents'), false);
 
@@ -708,7 +712,7 @@ test('Phase 3D.1 Corrective Math — Loyalty Denominators (including Zero Eligib
   assert.equal(s.maxSustainableCampaignCostAt100PctCents, 36400);
   assert.equal(s.maxSustainableCampaignCostAtBaseline60PctCents, 21840);
 
-  // 3. Reviewer display name mapping (never prints "BaraTrust Local Admin" or fabricates real owner names)
+  // 3. Reviewer display name mapping (never prints "BaraTrust Local Admin" and locks real reports to authenticated operator identity)
   assert.equal(
     resolveCustomerFacingReviewerName('BaraTrust Local Admin', { isFictionalTestData: true }),
     'BaraTrust Demo Review Team (Fictional Sample)'
@@ -718,6 +722,13 @@ test('Phase 3D.1 Corrective Math — Loyalty Denominators (including Zero Eligib
       isFictionalTestData: false,
       configuredDisplayName: 'BaraTrust Campaign Review Desk',
     }),
-    'BaraTrust Campaign Review Desk'
+    'BaraTrust Review Team'
+  );
+  assert.equal(
+    resolveCustomerFacingReviewerName('Todd, BaraTrust', {
+      isFictionalTestData: false,
+      configuredDisplayName: 'Spoofed Name',
+    }),
+    'Todd, BaraTrust'
   );
 });

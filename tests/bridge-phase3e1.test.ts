@@ -467,6 +467,7 @@ test('Phase 3E.1 (Sections 6 & 7) — Controlled $65/$10/$55 Financial E2E, Void
       isFictionalTestData: true,
     });
     await approveCampaignReport(adapter, adminId, draftRep.id, {
+      confirmHumanReview: true,
       reviewerDisplayName: 'Todd, BaraTrust',
     });
     const storedRep = await loadStoredCampaignReport(adapter, draftRep.id, merch.merchantId);

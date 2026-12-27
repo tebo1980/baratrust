@@ -14,10 +14,13 @@ import {
   type MerchantDashboardAnalyticsPayload,
 } from '@/lib/bridge/analytics-ledger';
 import type { FinancialModelingAssumptions } from '@/lib/bridge/financials';
-import type {
-  OperatorReportCommentary,
-  StoredBridgeCampaignReport,
+import {
+  resolveCustomerFacingReviewerName,
+  type BridgeReportApprovalKind,
+  type OperatorReportCommentary,
+  type StoredBridgeCampaignReport,
 } from '@/lib/bridge/report-pdf';
+export { resolveCustomerFacingReviewerName };
 import type { BiCampaignAssessment } from '@/lib/bridge/intelligence';
 
 /**
@@ -1090,32 +1093,6 @@ export async function resolveRedemptionReviewFlag(
   });
 }
 
-/**
- * Resolves a clean customer-facing reviewer display name.
- * Replaces internal synthetic admin names (e.g., "BaraTrust Local Admin") with an explicit
- * configurable display name without ever fabricating Todd's or Noelah's real approval on sample data.
- */
-export function resolveCustomerFacingReviewerName(
-  rawDisplayName: string | null | undefined,
-  options: { isFictionalTestData: boolean; configuredDisplayName?: string | null }
-): string | null {
-  const configured = options.configuredDisplayName?.trim();
-  if (configured) return configured;
-  if (!rawDisplayName) return null;
-  const trimmed = rawDisplayName.trim();
-  if (!trimmed) return null;
-  if (
-    /^baratrust local admin$/i.test(trimmed) ||
-    /^local admin$/i.test(trimmed) ||
-    /local test/i.test(trimmed)
-  ) {
-    return options.isFictionalTestData
-      ? 'BaraTrust Demo Review Team (Fictional Sample)'
-      : 'BaraTrust Review Team';
-  }
-  return trimmed;
-}
-
 export async function recordReportPdfExportFailureAudit(
   adapter: BridgeTransactionAdapter,
   params: {
@@ -1329,19 +1306,46 @@ export async function approveCampaignReport(
   adapter: BridgeTransactionAdapter,
   actorUserId: string,
   reportId: string,
-  options?: { approvedAt?: Date; reviewerDisplayName?: string }
+  options?: {
+    approvedAt?: Date;
+    confirmHumanReview?: boolean;
+    reviewerDisplayName?: string;
+  }
 ): Promise<StoredBridgeCampaignReport> {
+  if (options?.confirmHumanReview !== true) {
+    throw new Error(
+      'Explicit human review confirmation is required before approving a report.'
+    );
+  }
   const approvedAt = options?.approvedAt ?? new Date();
   return withBridgeTransaction(adapter, async (tx) => {
+    const actorRes = await tx.query<{
+      id: string;
+      display_name: string;
+      is_baratrust_admin: boolean;
+    }>(
+      `SELECT id, display_name, is_baratrust_admin
+         FROM bridge_users
+        WHERE id = $1`,
+      [actorUserId]
+    );
+    const approver = actorRes.rows[0];
+    if (!approver || !approver.is_baratrust_admin) {
+      throw new Error('Only an authenticated BaraTrust operator account may approve reports.');
+    }
+    const authenticatedName = approver.display_name.trim() || 'BaraTrust Operator';
+
     const repRes = await tx.query<{
       id: string;
       merchant_id: string;
       campaign_id: string;
       version_number: number;
       status: string;
+      is_fictional_test_data: boolean;
       operator_commentary_json: OperatorReportCommentary;
     }>(
-      `SELECT id, merchant_id, campaign_id, version_number, status, operator_commentary_json
+      `SELECT id, merchant_id, campaign_id, version_number, status,
+              is_fictional_test_data, operator_commentary_json
          FROM bridge_campaign_reports
         WHERE id = $1
         FOR UPDATE`,
@@ -1353,6 +1357,22 @@ export async function approveCampaignReport(
       throw new Error(`Report v${rep.version_number} is already ${rep.status} and cannot be re-approved.`);
     }
 
+    const isFictional = Boolean(rep.is_fictional_test_data);
+    const requestedName = options?.reviewerDisplayName?.trim();
+    if (
+      !isFictional &&
+      requestedName &&
+      requestedName.toLowerCase() !== authenticatedName.toLowerCase()
+    ) {
+      throw new Error(
+        'On non-synthetic merchant reports, reviewer attribution is locked to the authenticated operator account and cannot be overridden.'
+      );
+    }
+
+    const approvalKind: BridgeReportApprovalKind = isFictional
+      ? 'synthetic_test'
+      : 'human_verified';
+
     // Supersede any previously approved version for this campaign (preserving its immutable snapshot!)
     await tx.query(
       `UPDATE bridge_campaign_reports
@@ -1361,16 +1381,24 @@ export async function approveCampaignReport(
       [rep.campaign_id, rep.id, approvedAt.toISOString()]
     );
 
-    const updatedCommentary: OperatorReportCommentary = {
+    const baseCommentary: OperatorReportCommentary = {
       ...(rep.operator_commentary_json ?? {
         executiveSummaryNote: '',
         customRecommendationsNote: '',
         merchantQuestionsNote: '',
         limitationsDisclosure: '',
       }),
-      ...(options?.reviewerDisplayName?.trim()
-        ? { reviewerDisplayName: options.reviewerDisplayName.trim() }
-        : {}),
+    };
+    if (!isFictional) {
+      delete baseCommentary.reviewerDisplayName;
+    }
+
+    const updatedCommentary: OperatorReportCommentary = {
+      ...baseCommentary,
+      humanReviewConfirmed: true,
+      approvalKind,
+      authenticatedReviewerName: authenticatedName,
+      ...(isFictional && requestedName ? { reviewerDisplayName: requestedName } : {}),
     };
 
     await tx.query(
@@ -1390,7 +1418,13 @@ export async function approveCampaignReport(
       eventType: 'report_approved',
       entityType: 'bridge_campaign_report',
       entityId: rep.id,
-      metadata: { campaignId: rep.campaign_id, versionNumber: rep.version_number },
+      metadata: {
+        campaignId: rep.campaign_id,
+        versionNumber: rep.version_number,
+        approvalKind,
+        humanReviewConfirmed: true,
+        authenticatedReviewerName: authenticatedName,
+      },
     });
 
     const loaded = await loadStoredReportByIdTx(tx, rep.id, null);
@@ -1446,6 +1480,13 @@ async function loadStoredReportByIdTx(
     limitationsDisclosure: '',
   };
 
+  const approvalKind: BridgeReportApprovalKind | null =
+    r.status === 'draft'
+      ? null
+      : isFictional
+        ? 'synthetic_test'
+        : commentary.approvalKind ?? 'human_verified';
+
   return {
     id: r.id,
     merchantId: r.merchant_id,
@@ -1465,6 +1506,8 @@ async function loadStoredReportByIdTx(
       configuredDisplayName: commentary.reviewerDisplayName,
     }),
     approvedAtIso: r.approved_at ? new Date(r.approved_at).toISOString() : null,
+    approvalKind,
+    humanReviewConfirmed: Boolean(commentary.humanReviewConfirmed),
     createdAtIso: new Date(r.created_at).toISOString(),
     updatedAtIso: new Date(r.updated_at).toISOString(),
     frozenSnapshot: r.frozen_snapshot_json,
@@ -1525,6 +1568,12 @@ export async function listCampaignReportsForMerchant(
     return res.rows.map((r) => {
       const isFictional = Boolean(r.is_fictional_test_data);
       const commentary = r.operator_commentary_json ?? null;
+      const approvalKind: BridgeReportApprovalKind | null =
+        r.status === 'draft'
+          ? null
+          : isFictional
+            ? 'synthetic_test'
+            : commentary?.approvalKind ?? 'human_verified';
       return {
         id: r.id,
         campaignId: r.campaign_id,
@@ -1544,6 +1593,8 @@ export async function listCampaignReportsForMerchant(
           configuredDisplayName: commentary?.reviewerDisplayName,
         }),
         approvedAtIso: r.approved_at ? new Date(r.approved_at).toISOString() : null,
+        approvalKind,
+        humanReviewConfirmed: Boolean(commentary?.humanReviewConfirmed),
         createdAtIso: new Date(r.created_at).toISOString(),
       };
     });

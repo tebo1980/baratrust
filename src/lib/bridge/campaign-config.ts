@@ -295,3 +295,130 @@ export function formatCentsUsd(cents: number): string {
   const dollars = cents / 100;
   return `$${dollars.toFixed(2)}`;
 }
+
+const OFFER_WORDING_STOPWORDS = new Set([
+  'a',
+  'an',
+  'and',
+  'any',
+  'at',
+  'by',
+  'claim',
+  'deal',
+  'discount',
+  'for',
+  'free',
+  'from',
+  'get',
+  'guaranteed',
+  'in',
+  'min',
+  'minimum',
+  'more',
+  'my',
+  'next',
+  'now',
+  'of',
+  'off',
+  'on',
+  'one',
+  'or',
+  'order',
+  'our',
+  'pass',
+  'per',
+  'plus',
+  'promo',
+  'qualifying',
+  'reward',
+  'save',
+  'spend',
+  'special',
+  'the',
+  'this',
+  'to',
+  'today',
+  'valid',
+  'visit',
+  'with',
+  'your',
+]);
+
+function extractOfferDescriptorTokens(text: string): string[] {
+  const cleaned = text
+    .toLowerCase()
+    .replace(/\$?\d+(?:\.\d+)?\+?/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  if (!cleaned) return [];
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+  for (const raw of cleaned.split(/\s+/)) {
+    if (raw.length < 3 || OFFER_WORDING_STOPWORDS.has(raw)) continue;
+    if (!seen.has(raw)) {
+      seen.add(raw);
+      tokens.push(raw);
+    }
+  }
+  return tokens;
+}
+
+export interface OfferWordingConsistencyResult {
+  consistent: boolean;
+  headlineOnlyTerms: string[];
+  rewardOnlyTerms: string[];
+  warningMessage: string | null;
+}
+
+/**
+ * Compares the customer-facing campaign headline and reward card title to catch
+ * inconsistent scope wording (e.g., "Simulator Bay & Lounge Visit" vs "Bay & Kitchen Visit")
+ * before a campaign is activated for a merchant.
+ */
+export function checkOfferWordingConsistency(
+  headline: string,
+  rewardTitle: string
+): OfferWordingConsistencyResult {
+  const hTrim = headline.trim();
+  const rTrim = rewardTitle.trim();
+  if (!hTrim || !rTrim) {
+    return {
+      consistent: true,
+      headlineOnlyTerms: [],
+      rewardOnlyTerms: [],
+      warningMessage: null,
+    };
+  }
+
+  const hTokens = extractOfferDescriptorTokens(hTrim);
+  const rTokens = extractOfferDescriptorTokens(rTrim);
+  const hSet = new Set(hTokens);
+  const rSet = new Set(rTokens);
+
+  const headlineOnlyTerms = hTokens.filter((t) => !rSet.has(t));
+  const rewardOnlyTerms = rTokens.filter((t) => !hSet.has(t));
+
+  if (headlineOnlyTerms.length === 0 && rewardOnlyTerms.length === 0) {
+    return {
+      consistent: true,
+      headlineOnlyTerms: [],
+      rewardOnlyTerms: [],
+      warningMessage: null,
+    };
+  }
+
+  const parts: string[] = [];
+  if (headlineOnlyTerms.length > 0) {
+    parts.push(`headline includes "${headlineOnlyTerms.join(', ')}"`);
+  }
+  if (rewardOnlyTerms.length > 0) {
+    parts.push(`reward card includes "${rewardOnlyTerms.join(', ')}"`);
+  }
+
+  return {
+    consistent: false,
+    headlineOnlyTerms,
+    rewardOnlyTerms,
+    warningMessage: `Offer wording mismatch detected before launch: ${parts.join(' while ')}. Standardize the headline and reward card wording so customers see one consistent offer description.`,
+  };
+}

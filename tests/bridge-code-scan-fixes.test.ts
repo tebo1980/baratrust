@@ -452,28 +452,29 @@ test('Scan Fix #7 (DB behavioral): listCampaignReportsForMerchant matches stored
     const draft = await createCampaignReportDraft(adapter, admin.id, {
       merchantId: m.id,
       campaignId: c.id,
-      isFictionalTestData: false,
+      isFictionalTestData: true,
       operatorCommentary: {
         executiveSummaryNote: 'Solid early engagement.',
         customRecommendationsNote: '',
         merchantQuestionsNote: '',
         limitationsDisclosure: '',
-        preparedByDisplayName: 'Todd (BaraTrust Lead)',
+        preparedByDisplayName: 'Synthetic Preparer (QA)',
       },
       now: new Date('2026-06-15T12:00:00Z'),
     });
 
     await approveCampaignReport(adapter, admin.id, draft.id, {
       approvedAt: new Date('2026-06-15T14:00:00Z'),
-      reviewerDisplayName: 'Noelah (BaraTrust Reviewer)',
+      confirmHumanReview: true,
+      reviewerDisplayName: 'Synthetic Reviewer (QA)',
     });
 
     const stored = await loadStoredCampaignReport(adapter, draft.id, m.id);
     const listed = await listCampaignReportsForMerchant(adapter, m.id, { campaignId: c.id });
 
     assert.equal(listed.length, 1);
-    assert.equal(stored?.createdByName, 'Todd (BaraTrust Lead)');
-    assert.equal(stored?.approvedByName, 'Noelah (BaraTrust Reviewer)');
+    assert.equal(stored?.createdByName, 'Synthetic Preparer (QA)');
+    assert.equal(stored?.approvedByName, 'Synthetic Reviewer (QA)');
     assert.equal(
       listed[0].createdByName,
       stored?.createdByName,

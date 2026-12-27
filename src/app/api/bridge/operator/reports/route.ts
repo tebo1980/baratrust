@@ -109,12 +109,22 @@ export async function POST(req: Request) {
       if (!reportCheck.ok) {
         return NextResponse.json({ error: reportCheck.error }, { status: 400 });
       }
+      if (body.confirmHumanReview !== true) {
+        return NextResponse.json(
+          {
+            error:
+              'Explicit human review confirmation (confirmHumanReview: true) is required before approving a report.',
+          },
+          { status: 400 }
+        );
+      }
       const approved = await approveCampaignReport(
         adapter,
         session.bridgeUserId,
         reportCheck.value,
         {
           approvedAt: resolveBridgeServerClock(req),
+          confirmHumanReview: true,
           reviewerDisplayName:
             typeof body.reviewerDisplayName === 'string' ? body.reviewerDisplayName : undefined,
         }

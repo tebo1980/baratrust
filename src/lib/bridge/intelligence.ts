@@ -412,16 +412,22 @@ export function generateDeterministicCampaignAssessment(
     verdict = 'insufficient_evidence';
     verdictLabel = 'Too Early to Judge — Gather More Activity First';
     verdictSummary = `Only ${formatPluralCount(completedCount, 'verified redemption')} ${completedCount === 1 ? 'has' : 'have'} been recorded so far, which is below BaraTrust's internal review guideline of ${minGuideline} verified redemptions (a practical directional checkpoint, not a guarantee of statistical certainty). Modeled financial outcomes remain illustrative only until more customer activity is observed.`;
+    const viewTrackingNote =
+      input.viewsCount === null
+        ? ', particularly because campaign page view tracking is unavailable for this period'
+        : '';
     mostImportantFinding =
       input.rewardsIssued > 0
-        ? `${formatPluralCount(input.rewardsIssued, 'customer')} claimed a reward, and ${completedCount} ${completedCount === 1 ? 'has' : 'have'} redeemed in store so far (${formatMoneyCents(rec.actualNetPaidCents)} net collected on ${formatMoneyCents(rec.preDiscountSubtotalCents)} pre-discount sales). The immediate bottleneck appears to be distribution reach or in-store redemption follow-through, not proven offer economics.`
-        : `No rewards have been redeemed yet (${input.viewsCount === null ? 'campaign view tracking unavailable' : formatPluralCount(input.viewsCount, 'campaign view')}). Distribution visibility needs to be verified before evaluating commercial results.`;
-    primaryRecommendation = `Do not spend additional budget or redesign reward values yet. Verify signage visibility, staff reminders, and customer awareness, then reassess once the campaign reaches at least ${minGuideline} verified redemptions or completes 2–4 weeks of active promotion.`;
+        ? `${formatPluralCount(input.rewardsIssued, 'customer')} claimed a reward, and ${completedCount} ${completedCount === 1 ? 'has' : 'have'} redeemed in store so far (${formatMoneyCents(rec.actualNetPaidCents)} net collected on ${formatMoneyCents(rec.preDiscountSubtotalCents)} pre-discount sales). Activity volume is still too small to draw conclusions about offer economics, distribution reach, or redemption follow-through${viewTrackingNote}.`
+        : input.viewsCount === null
+          ? 'No rewards have been claimed or redeemed yet, and campaign page view tracking is unavailable for this period. Activity is still too early to diagnose distribution reach or evaluate commercial results.'
+          : `No rewards have been claimed or redeemed yet (${formatPluralCount(input.viewsCount, 'campaign view')} recorded). Activity is still too early to evaluate commercial results; confirm campaign visibility before drawing conclusions.`;
+    primaryRecommendation = `Do not spend additional budget or redesign reward values yet. Allow normal customer activity to build while keeping signage visible and staff familiar with checkout, then reassess once the campaign reaches at least ${minGuideline} verified redemptions or completes 2–4 weeks of active promotion.`;
 
     potentialOpportunities.push({
       id: 'opp_distribution_reach',
-      title: 'Check campaign visibility, signage, and redemption friction before spending more',
-      detail: `With ${input.viewsCount === null ? 'unavailable view tracking' : formatPluralCount(input.viewsCount, 'view')}, ${formatPluralCount(input.rewardsIssued, 'pass', 'passes')} claimed, and ${formatPluralCount(completedCount, 'redemption')}, low volume may reflect limited QR signage placement, infrequent social sharing, or hesitation at checkout rather than weak customer interest. Confirming awareness and front-counter familiarity is a zero-cost diagnostic first step.`,
+      title: 'Confirm early campaign visibility and checkout readiness as activity builds',
+      detail: `With ${input.viewsCount === null ? 'campaign page view tracking unavailable' : formatPluralCount(input.viewsCount, 'view')}, ${formatPluralCount(input.rewardsIssued, 'pass', 'passes')} claimed, and ${formatPluralCount(completedCount, 'redemption')}, current volume is too small to identify a bottleneck or evaluate offer appeal. Confirming QR signage visibility and front-counter familiarity is a simple, zero-cost check while normal customer activity builds.`,
       supportingData: `views=${input.viewsCount ?? 'unavailable'}; issued=${input.rewardsIssued}; redeemed=${completedCount}`,
       evidenceStatus: 'testable_hypothesis',
     });

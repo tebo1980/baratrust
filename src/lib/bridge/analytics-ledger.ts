@@ -22,6 +22,10 @@ import {
   generateDeterministicCampaignAssessment,
   type BiCampaignAssessment,
 } from '@/lib/bridge/intelligence';
+import {
+  resolveCustomerFacingReviewerName,
+  type BridgeReportApprovalKind,
+} from '@/lib/bridge/report-pdf';
 
 /**
  * BaraTrust Bridge — Real PostgreSQL Ledger Analytics & Operational Aggregator (Phase 3D)
@@ -1379,7 +1383,11 @@ export async function loadOperatorConsoleOverview(
       version_number: number;
       status: string;
       is_fictional_test_data: boolean;
-      operator_commentary_json: { reviewerDisplayName?: string } | null;
+      operator_commentary_json: {
+        reviewerDisplayName?: string;
+        approvalKind?: BridgeReportApprovalKind;
+        humanReviewConfirmed?: boolean;
+      } | null;
       approved_by_name: string | null;
       approved_at: Date | string | null;
       created_at: Date | string;
@@ -1541,15 +1549,16 @@ export async function loadOperatorConsoleOverview(
       })),
       reports: reportsRes.rows.map((rp) => {
         const isFictional = Boolean(rp.is_fictional_test_data);
-        const configured = rp.operator_commentary_json?.reviewerDisplayName?.trim();
-        const rawApprover = rp.approved_by_name?.trim() || null;
-        const cleanApprover =
-          configured ||
-          (rawApprover && /^baratrust local admin$/i.test(rawApprover)
-            ? isFictional
-              ? 'BaraTrust Demo Review Team (Fictional Sample)'
-              : 'BaraTrust Review Team'
-            : rawApprover);
+        const approvalKind: BridgeReportApprovalKind | null =
+          rp.status === 'draft'
+            ? null
+            : isFictional
+              ? 'synthetic_test'
+              : rp.operator_commentary_json?.approvalKind ?? 'human_verified';
+        const cleanApprover = resolveCustomerFacingReviewerName(rp.approved_by_name, {
+          isFictionalTestData: isFictional,
+          configuredDisplayName: rp.operator_commentary_json?.reviewerDisplayName,
+        });
         return {
           id: rp.id,
           merchantId: rp.merchant_id,
@@ -1559,6 +1568,8 @@ export async function loadOperatorConsoleOverview(
           versionNumber: Number(rp.version_number),
           status: rp.status,
           isFictionalTestData: isFictional,
+          approvalKind,
+          humanReviewConfirmed: Boolean(rp.operator_commentary_json?.humanReviewConfirmed),
           approvedByName: cleanApprover,
           approvedAtIso: rp.approved_at ? toIso(rp.approved_at) : null,
           createdAtIso: toIso(rp.created_at),

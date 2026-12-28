@@ -106,6 +106,7 @@ export function parseBridgeScannedInput(rawInput: string): ParsedQrPayload {
 
 /**
  * Generates a high-contrast, scannable local PNG Data URL with generous quiet zone (`margin: 4`).
+ * Uses pure `#000000` on `#FFFFFF` at 360px for crisp smartphone screen-to-camera recognition.
  * Works identically on server (Node.js) and client browsers — zero external requests.
  */
 export async function generateLocalQrDataUrl(
@@ -115,9 +116,9 @@ export async function generateLocalQrDataUrl(
   return QRCode.toDataURL(payload, {
     errorCorrectionLevel: 'M',
     margin: 4,
-    width: options?.width ?? 320,
+    width: options?.width ?? 360,
     color: {
-      dark: options?.darkColor ?? '#0F172A',
+      dark: options?.darkColor ?? '#000000',
       light: options?.lightColor ?? '#FFFFFF',
     },
   });

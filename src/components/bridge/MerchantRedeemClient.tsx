@@ -20,6 +20,7 @@ interface ConfirmedReceipt {
   netPaidCents: number;
   physicalCogsCents: number;
   rewardTitle: string;
+  issuedSnapshotTitle?: string | null;
   manualCode: string;
   redeemedAtIso: string;
   idempotentReplay: boolean;
@@ -538,6 +539,11 @@ export default function MerchantRedeemClient({
                     <p className="text-xs font-semibold text-slate-600">
                       {receipt.rewardTitle} • Code <span className="font-mono">{receipt.manualCode}</span>
                     </p>
+                    {receipt.issuedSnapshotTitle && (
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        Original pass wording: {receipt.issuedSnapshotTitle}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -723,6 +729,14 @@ export default function MerchantRedeemClient({
                         <p className="mt-1 text-xs text-slate-600">
                           {lookupResult.reward.merchantName} • {lookupResult.reward.campaignName}
                         </p>
+                        {lookupResult.reward.issuedSnapshotTitle && (
+                          <p
+                            data-testid="merchant-lookup-snapshot-note"
+                            className="mt-1 text-[11px] text-slate-500"
+                          >
+                            Original issued pass wording: {lookupResult.reward.issuedSnapshotTitle}
+                          </p>
+                        )}
 
                         <dl className="mt-3 grid grid-cols-2 gap-2.5 rounded-2xl bg-slate-50 p-3 text-xs">
                           <div>
@@ -956,7 +970,17 @@ export default function MerchantRedeemClient({
                       return (
                         <li key={item.redemptionId} className="py-3 text-xs">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-bold text-slate-900">{item.rewardTitle}</span>
+                            <div>
+                              <span className="font-bold text-slate-900">{item.rewardTitle}</span>
+                              {item.issuedSnapshotTitle && (
+                                <span
+                                  data-testid="recent-tx-snapshot-note"
+                                  className="block text-[10px] font-normal text-slate-500"
+                                >
+                                  Original pass wording: {item.issuedSnapshotTitle}
+                                </span>
+                              )}
+                            </div>
                             <div className="flex items-center gap-1.5">
                               <span
                                 data-testid={`recent-tx-status-${item.transactionStatus}`}

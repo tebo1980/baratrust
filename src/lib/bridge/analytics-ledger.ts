@@ -530,7 +530,8 @@ export async function loadMerchantDashboardAnalyticsTx(
           transaction_at: Date | string;
         }>(
           `SELECT t.id, t.campaign_id, c.name AS campaign_name,
-                  r.issued_reward_id, ir.reward_definition_id, ir.manual_code, ir.snapshot_title AS reward_title,
+                  r.issued_reward_id, ir.reward_definition_id, ir.manual_code,
+                  COALESCE(rd.title, ir.snapshot_title) AS reward_title,
                   t.subtotal_cents, t.discount_cents, t.net_paid_cents, t.physical_cogs_cents,
                   t.party_size, t.customer_type, t.linked_prior_visit_tx_id,
                   t.status, t.needs_review, t.review_note, t.is_historical_baseline,
@@ -539,6 +540,7 @@ export async function loadMerchantDashboardAnalyticsTx(
              JOIN bridge_campaigns c ON c.id = t.campaign_id AND c.merchant_id = t.merchant_id
              JOIN bridge_redemptions r ON r.id = t.redemption_id AND r.merchant_id = t.merchant_id
              JOIN bridge_issued_rewards ir ON ir.id = r.issued_reward_id AND ir.merchant_id = t.merchant_id
+             LEFT JOIN bridge_reward_definitions rd ON rd.id = ir.reward_definition_id AND rd.merchant_id = ir.merchant_id
             WHERE t.merchant_id = $1
               AND t.campaign_id = ANY($2::uuid[])
               AND ($3::timestamptz IS NULL OR t.transaction_at >= $3::timestamptz)
@@ -1317,7 +1319,7 @@ export async function loadOperatorConsoleOverview(
     }>(
       `SELECT t.id, t.merchant_id, m.business_name AS merchant_name,
               t.campaign_id, c.name AS campaign_name,
-              ir.manual_code, ir.snapshot_title AS reward_title,
+              ir.manual_code, COALESCE(rd.title, ir.snapshot_title) AS reward_title,
               t.subtotal_cents, t.discount_cents, t.net_paid_cents,
               t.status, t.review_note, t.transaction_at
          FROM bridge_transactions t
@@ -1325,6 +1327,7 @@ export async function loadOperatorConsoleOverview(
          JOIN bridge_campaigns c ON c.id = t.campaign_id AND c.merchant_id = t.merchant_id
          JOIN bridge_redemptions r ON r.id = t.redemption_id AND r.merchant_id = t.merchant_id
          JOIN bridge_issued_rewards ir ON ir.id = r.issued_reward_id AND ir.merchant_id = t.merchant_id
+         LEFT JOIN bridge_reward_definitions rd ON rd.id = ir.reward_definition_id AND rd.merchant_id = ir.merchant_id
         WHERE t.needs_review = true
         ORDER BY t.transaction_at DESC
         LIMIT 30`

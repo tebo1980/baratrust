@@ -805,7 +805,9 @@ test('Scan Fixes #1 & #11–#20 (contract guards): Pool caching, API hardening, 
     'utf8'
   );
   assert.ok(scannerSrc.includes('requestingRef'));
-  assert.ok(scannerSrc.includes('attachTimerRef'));
+  assert.ok(scannerSrc.includes('scanTimerRef'));
+  assert.ok(scannerSrc.includes('stallTimerRef'));
+  assert.ok(scannerSrc.includes('coachingTimerRef'));
 
   const dashClientSrc = fs.readFileSync(
     path.join(root, 'src/components/bridge/MerchantDashboardClient.tsx'),

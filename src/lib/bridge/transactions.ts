@@ -136,6 +136,8 @@ export interface ServerCampaignPublicSummary {
   allowMultipleOutstanding: boolean;
   primaryRewardPreview: {
     title: string;
+    /** Preserved immutable issued-pass wording when canonical reward definition was later renamed. */
+    issuedSnapshotTitle?: string | null;
     subtitle: string;
     badgeLabel: string;
     minSpendCents: number;
@@ -223,6 +225,8 @@ export type AtomicRedemptionResult =
       netPaidCents: number;
       physicalCogsCents: number;
       rewardTitle: string;
+      /** Preserved immutable issued-pass wording when canonical reward definition was later renamed. */
+      issuedSnapshotTitle?: string | null;
       manualCode: string;
       redeemedAtIso: string;
     }
@@ -260,6 +264,8 @@ export interface MerchantRewardLookupResult {
     manualCode: string;
     publicReference: string;
     title: string;
+    /** Preserved immutable issued-pass wording when canonical reward definition was later renamed. */
+    issuedSnapshotTitle?: string | null;
     subtitle: string;
     isPriceDiscount: boolean;
     retailValueCents: number;
@@ -290,6 +296,8 @@ export interface RecentMerchantRedemptionItem {
   transactionId: string;
   manualCode: string;
   rewardTitle: string;
+  /** Preserved immutable issued-pass wording when canonical reward definition was later renamed. */
+  issuedSnapshotTitle?: string | null;
   campaignName: string;
   subtotalCents: number;
   discountCents: number;
@@ -679,6 +687,8 @@ function buildPublicSummary(
   row: NonNullable<Awaited<ReturnType<typeof loadCampaignRowBySlugsTx>>>,
   primaryReward: {
     title: string;
+    /** Preserved immutable issued-pass wording when canonical reward definition was later renamed. */
+    issuedSnapshotTitle?: string | null;
     subtitle: string;
     badge_label: string;
     min_spend_cents: number;
@@ -1320,6 +1330,7 @@ export async function lookupRewardForMerchant(
       manual_code: string;
       public_reference: string;
       status: string;
+      canonical_title: string;
       snapshot_title: string;
       snapshot_subtitle: string;
       snapshot_is_price_discount: boolean;
@@ -1345,6 +1356,7 @@ export async function lookupRewardForMerchant(
               c.starts_at AS campaign_starts_at, c.ends_at AS campaign_ends_at,
               cfg.eligible_weekdays, cfg.window_start_minute, cfg.window_end_minute,
               ir.manual_code, ir.public_reference, ir.status,
+              COALESCE(rd.title, ir.snapshot_title) AS canonical_title,
               ir.snapshot_title, ir.snapshot_subtitle, ir.snapshot_is_price_discount,
               ir.snapshot_retail_value_cents, ir.snapshot_discount_cents,
               ir.snapshot_physical_cogs_cents, ir.snapshot_min_spend_cents,
@@ -1360,6 +1372,7 @@ export async function lookupRewardForMerchant(
          JOIN bridge_campaign_configs cfg ON cfg.campaign_id = c.id AND cfg.merchant_id = c.merchant_id
          JOIN bridge_merchants m ON m.id = ir.merchant_id
          JOIN bridge_locations l ON l.id = c.location_id AND l.merchant_id = ir.merchant_id
+         LEFT JOIN bridge_reward_definitions rd ON rd.id = ir.reward_definition_id AND rd.merchant_id = ir.merchant_id
          LEFT JOIN bridge_redemptions r ON r.issued_reward_id = ir.id AND r.merchant_id = ir.merchant_id
          LEFT JOIN bridge_transactions t ON t.redemption_id = r.id AND t.merchant_id = ir.merchant_id
          LEFT JOIN bridge_users u ON u.id = r.redeemed_by_user_id
@@ -1390,7 +1403,8 @@ export async function lookupRewardForMerchant(
       campaignName: row.campaign_name,
       manualCode: row.manual_code,
       publicReference: row.public_reference,
-      title: row.snapshot_title,
+      title: row.canonical_title,
+      issuedSnapshotTitle: row.snapshot_title !== row.canonical_title ? row.snapshot_title : null,
       subtitle: row.snapshot_subtitle,
       isPriceDiscount: Boolean(row.snapshot_is_price_discount),
       retailValueCents: Number(row.snapshot_retail_value_cents),
@@ -1571,16 +1585,19 @@ export async function recordAtomicRedemptionAndTransaction(
       discount_cents: number;
       net_paid_cents: number;
       physical_cogs_cents: number;
+      canonical_title: string;
       snapshot_title: string;
       manual_code: string;
       redeemed_at: Date | string;
     }>(
       `SELECT r.id AS redemption_id, t.id AS transaction_id, r.request_payload_hash,
               t.subtotal_cents, t.discount_cents, t.net_paid_cents, t.physical_cogs_cents,
+              COALESCE(rd.title, ir.snapshot_title) AS canonical_title,
               ir.snapshot_title, ir.manual_code, r.redeemed_at
          FROM bridge_redemptions r
          JOIN bridge_transactions t ON t.redemption_id = r.id AND t.merchant_id = r.merchant_id
          JOIN bridge_issued_rewards ir ON ir.id = r.issued_reward_id AND ir.merchant_id = r.merchant_id
+         LEFT JOIN bridge_reward_definitions rd ON rd.id = ir.reward_definition_id AND rd.merchant_id = ir.merchant_id
         WHERE r.merchant_id = $1 AND r.idempotency_key = $2`,
       [input.merchantId, input.idempotencyKey]
     );
@@ -1599,7 +1616,9 @@ export async function recordAtomicRedemptionAndTransaction(
         discountCents: Number(prior.discount_cents),
         netPaidCents: Number(prior.net_paid_cents),
         physicalCogsCents: Number(prior.physical_cogs_cents),
-        rewardTitle: prior.snapshot_title,
+        rewardTitle: prior.canonical_title,
+        issuedSnapshotTitle:
+          prior.snapshot_title !== prior.canonical_title ? prior.snapshot_title : null,
         manualCode: prior.manual_code,
         redeemedAtIso: toIso(prior.redeemed_at),
       };
@@ -1695,6 +1714,7 @@ export async function recordAtomicRedemptionAndTransaction(
     // 3. Row-lock issued reward exclusively (`FOR UPDATE`) — single winner only!
     const rewardRes = await tx.query<{
       id: string;
+      reward_definition_id: string;
       manual_code: string;
       status: string;
       expires_at: Date | string;
@@ -1704,7 +1724,7 @@ export async function recordAtomicRedemptionAndTransaction(
       snapshot_physical_cogs_cents: number;
       snapshot_min_spend_cents: number;
     }>(
-      `SELECT id, manual_code, status, expires_at, snapshot_title,
+      `SELECT id, reward_definition_id, manual_code, status, expires_at, snapshot_title,
               snapshot_is_price_discount, snapshot_discount_cents,
               snapshot_physical_cogs_cents, snapshot_min_spend_cents
          FROM bridge_issued_rewards
@@ -1847,6 +1867,12 @@ export async function recordAtomicRedemptionAndTransaction(
       },
     });
 
+    const canonicalDefRes = await tx.query<{ title: string }>(
+      `SELECT title FROM bridge_reward_definitions WHERE id = $1 AND merchant_id = $2`,
+      [rewardRow.reward_definition_id, input.merchantId]
+    );
+    const canonicalTitle = canonicalDefRes.rows[0]?.title || rewardRow.snapshot_title;
+
     return {
       ok: true,
       idempotentReplay: false,
@@ -1856,7 +1882,9 @@ export async function recordAtomicRedemptionAndTransaction(
       discountCents: derivedDiscountCents,
       netPaidCents,
       physicalCogsCents: derivedPhysicalCogsCents,
-      rewardTitle: rewardRow.snapshot_title,
+      rewardTitle: canonicalTitle,
+      issuedSnapshotTitle:
+        rewardRow.snapshot_title !== canonicalTitle ? rewardRow.snapshot_title : null,
       manualCode: rewardRow.manual_code,
       redeemedAtIso,
     };
@@ -1886,6 +1914,7 @@ export async function listRecentMerchantRedemptions(
       transaction_id: string;
       manual_code: string;
       reward_title: string;
+      snapshot_title: string;
       campaign_name: string;
       subtotal_cents: number;
       discount_cents: number;
@@ -1899,7 +1928,9 @@ export async function listRecentMerchantRedemptions(
       redeemed_at: Date | string;
     }>(
       `SELECT r.id AS redemption_id, t.id AS transaction_id,
-              ir.manual_code, ir.snapshot_title AS reward_title,
+              ir.manual_code,
+              COALESCE(rd.title, ir.snapshot_title) AS reward_title,
+              ir.snapshot_title,
               c.name AS campaign_name,
               t.subtotal_cents, t.discount_cents, t.net_paid_cents, t.physical_cogs_cents,
               t.party_size, t.customer_type, t.pos_reference,
@@ -1909,6 +1940,7 @@ export async function listRecentMerchantRedemptions(
          FROM bridge_redemptions r
          JOIN bridge_transactions t ON t.redemption_id = r.id AND t.merchant_id = r.merchant_id
          JOIN bridge_issued_rewards ir ON ir.id = r.issued_reward_id AND ir.merchant_id = r.merchant_id
+         LEFT JOIN bridge_reward_definitions rd ON rd.id = ir.reward_definition_id AND rd.merchant_id = ir.merchant_id
          JOIN bridge_campaigns c ON c.id = t.campaign_id AND c.merchant_id = r.merchant_id
          JOIN bridge_users u ON u.id = r.redeemed_by_user_id
         WHERE r.merchant_id = $1
@@ -1923,6 +1955,7 @@ export async function listRecentMerchantRedemptions(
       transactionId: r.transaction_id,
       manualCode: r.manual_code,
       rewardTitle: r.reward_title,
+      issuedSnapshotTitle: r.snapshot_title !== r.reward_title ? r.snapshot_title : null,
       campaignName: r.campaign_name,
       subtotalCents: Number(r.subtotal_cents),
       discountCents: Number(r.discount_cents),

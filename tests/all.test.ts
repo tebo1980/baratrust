@@ -27,3 +27,4 @@ import './bridge-phase3f5-financial-ui-accuracy.test';
 import './bridge-code-scan-fixes.test';
 import './bridge-phase3f71-reliability.test';
 import './bridge-phase3f81-polish-governance.test';
+import './bridge-phase3f9-qr-and-naming.test';

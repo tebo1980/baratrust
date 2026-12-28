@@ -365,7 +365,7 @@ export default function DigitalRewardTicket({
         {/* High-Contrast QR Centerpiece */}
         <div className="mt-4 flex flex-col items-center">
           <div
-            className={`relative rounded-2xl border-2 bg-white p-3 shadow-sm ${
+            className={`relative rounded-2xl border-2 bg-white p-4 shadow-sm ${
               status !== 'available' ? 'opacity-55' : ''
             }`}
             style={{ borderColor: status === 'available' ? accentColor : '#CBD5E1' }}
@@ -378,7 +378,8 @@ export default function DigitalRewardTicket({
                 data-testid="bridge-reward-qr"
                 width={232}
                 height={232}
-                className="block h-[220px] w-[220px] sm:h-[232px] sm:w-[232px]"
+                style={{ imageRendering: 'pixelated' }}
+                className="block h-[220px] w-[220px] bg-white sm:h-[232px] sm:w-[232px]"
               />
             ) : (
               <div

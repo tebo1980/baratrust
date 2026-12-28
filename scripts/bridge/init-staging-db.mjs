@@ -497,7 +497,7 @@ async function run() {
          "distribution_weight", "max_inventory", "issued_count", "terms_json", "is_active"
        ) VALUES (
          $1, $2, $3, 'RVL',
-         '$10 Off $55+ Bay & Kitchen Visit',
+         '$10 Off $55+ Simulator Bay & Lounge Visit',
          'Valid on any qualifying order of $55 or more before tax',
          '$10 OFF', true,
          1000, 1000, 0, 5500,

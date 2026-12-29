@@ -3,10 +3,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { guardPendingCameraStream } from '@/lib/bridge/client-safety';
 import {
+  BoundedNativeQrDetector,
+  CameraSessionLifecycleGuard,
   classifyCameraStartError,
   decodeQrFromImageData,
-  selectPreferredRearCameraId,
+  initializeCameraSession,
+  stopMediaStreamTracks,
   type CameraErrorKind,
+  type NativeQrDetectorLike,
   type QrDecodePass,
 } from '@/lib/bridge/qr-scanner-engine';
 
@@ -24,12 +28,8 @@ type CameraState =
   | 'unsupported'
   | 'error';
 
-interface BrowserBarcodeDetector {
-  detect: (source: CanvasImageSource) => Promise<Array<{ rawValue?: string }>>;
-}
-
 interface BrowserBarcodeDetectorCtor {
-  new (options?: { formats?: string[] }): BrowserBarcodeDetector;
+  new (options?: { formats?: string[] }): NativeQrDetectorLike;
   getSupportedFormats?: () => Promise<string[]>;
 }
 
@@ -43,11 +43,12 @@ interface ScannerDiagnostics {
 }
 
 const SCAN_INTERVAL_MS = 140;
+const NATIVE_DETECT_TIMEOUT_MS = 450;
 const STALL_WARNING_MS = 4000;
 const COACHING_HINT_MS = 5000;
 const MAX_CONSECUTIVE_DECODE_ERRORS = 12;
 
-async function createNativeQrDetector(): Promise<BrowserBarcodeDetector | null> {
+async function createNativeQrDetector(): Promise<NativeQrDetectorLike | null> {
   if (typeof window === 'undefined') return null;
   const ctor = (window as unknown as { BarcodeDetector?: BrowserBarcodeDetectorCtor })
     .BarcodeDetector;
@@ -100,7 +101,6 @@ async function acquireCameraStreamWithFallback(
     } catch (err) {
       lastErr = err;
       const name = err instanceof Error ? err.name : '';
-      // Do not retry if the user explicitly denied permission or no device exists
       if (
         name === 'NotAllowedError' ||
         name === 'PermissionDeniedError' ||
@@ -117,15 +117,16 @@ async function acquireCameraStreamWithFallback(
 /**
  * Local browser camera QR scanner for merchant checkout (`/merchant/redeem`).
  *
- * Privacy & reliability guarantees (Phase 3F.9):
+ * Privacy & reliability guarantees (Phase 3F.9 & 3F.9.1):
  * - Requests camera permission ONLY when the employee explicitly taps Start Camera.
- * - Uses native hardware-accelerated `BarcodeDetector` (`qr_code`) on Android Chrome
- *   when supported, automatically falling back to multi-pass `jsQR` (center ROI +
- *   downscaled full frame + contrast stretch) for universal browser compatibility.
- * - Attaches MediaStream inside a post-render React effect (eliminating mount races),
- *   applies best-effort continuous autofocus, and exposes Switch Camera on multi-lens
- *   devices (e.g., Samsung Galaxy S25 Ultra).
- * - Processes video frames 100% locally with zero camera recording or external calls.
+ * - Generation-tracked cancellation (`CameraSessionLifecycleGuard`) ensures unmounting,
+ *   stopping, or switching cameras during ANY async init step (`getUserMedia`,
+ *   `enumerateDevices`, lens switch, or `applyConstraints`) stops every abandoned track
+ *   immediately and prevents stale sessions from clobbering active sessions.
+ * - Native `BarcodeDetector.detect()` is wrapped in a single-flight bounded timeout
+ *   (`BoundedNativeQrDetector`, 450ms) that disables unresponsive native detection and
+ *   falls back immediately to 3-pass `jsQR` (center ROI + full frame + Otsu glare pass),
+ *   guaranteeing at most ONE decode callback per scan session.
  */
 export default function QrCameraScanner({
   onDecoded,
@@ -142,6 +143,7 @@ export default function QrCameraScanner({
   );
   const [videoDevices, setVideoDevices] = useState<Array<{ deviceId: string; label: string }>>([]);
   const [activeDeviceId, setActiveDeviceId] = useState<string | null>(null);
+  const [activeSessionGen, setActiveSessionGen] = useState<number>(0);
   const [torchSupported, setTorchSupported] = useState<boolean>(false);
   const [torchOn, setTorchOn] = useState<boolean>(false);
   const [diagnostics, setDiagnostics] = useState<ScannerDiagnostics>({
@@ -159,10 +161,12 @@ export default function QrCameraScanner({
   const scanTimerRef = useRef<number | null>(null);
   const stallTimerRef = useRef<number | null>(null);
   const coachingTimerRef = useRef<number | null>(null);
-  const detectorRef = useRef<BrowserBarcodeDetector | null>(null);
+  const boundedDetectorRef = useRef<BoundedNativeQrDetector>(new BoundedNativeQrDetector(null));
+  const lifecycleGuardRef = useRef<CameraSessionLifecycleGuard>(new CameraSessionLifecycleGuard());
   const activeRef = useRef(false);
   const scanningTickBusyRef = useRef(false);
   const requestingRef = useRef(false);
+  const requestingGenRef = useRef(0);
   const mountedRef = useRef(true);
   const frameCountRef = useRef(0);
   const consecutiveErrorsRef = useRef(0);
@@ -172,9 +176,10 @@ export default function QrCameraScanner({
     onDecodedRef.current = onDecoded;
   }, [onDecoded]);
 
-  const stopCamera = useCallback(() => {
+  const clearTimersAndStream = useCallback(() => {
     activeRef.current = false;
     scanningTickBusyRef.current = false;
+    boundedDetectorRef.current.disable();
     if (scanTimerRef.current !== null) {
       window.clearTimeout(scanTimerRef.current);
       scanTimerRef.current = null;
@@ -188,150 +193,194 @@ export default function QrCameraScanner({
       coachingTimerRef.current = null;
     }
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
+      stopMediaStreamTracks(streamRef.current);
       streamRef.current = null;
     }
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
-    setStreamReady(false);
-    setPreviewStalled(false);
-    setTorchOn(false);
-    setTorchSupported(false);
-    setCameraState((prev) => (prev === 'scanning' || prev === 'requesting' ? 'idle' : prev));
   }, []);
 
+  const stopCamera = useCallback(() => {
+    lifecycleGuardRef.current.invalidate();
+    requestingRef.current = false;
+    requestingGenRef.current = 0;
+    clearTimersAndStream();
+    if (mountedRef.current) {
+      setStreamReady(false);
+      setPreviewStalled(false);
+      setTorchOn(false);
+      setTorchSupported(false);
+      setCameraState((prev) => (prev === 'scanning' || prev === 'requesting' ? 'idle' : prev));
+    }
+  }, [clearTimersAndStream]);
+
   useEffect(() => {
+    const guard = lifecycleGuardRef.current;
     mountedRef.current = true;
+    guard.markMounted();
     return () => {
       mountedRef.current = false;
-      stopCamera();
+      guard.markUnmounted();
+      requestingRef.current = false;
+      requestingGenRef.current = 0;
+      clearTimersAndStream();
     };
-  }, [stopCamera]);
+  }, [clearTimersAndStream]);
 
-  const scheduleNextTick = useCallback((fn: () => void) => {
-    if (!activeRef.current || !mountedRef.current) return;
+  const emitDecodedOnce = useCallback(
+    (gen: number, payload: string, pass: QrDecodePass, frameCount: number): boolean => {
+      if (!lifecycleGuardRef.current.tryClaimDecodeCallback(gen)) {
+        return false;
+      }
+      setDiagnostics((prev) => ({
+        ...prev,
+        framesChecked: frameCount,
+        lastPass: pass,
+      }));
+      clearTimersAndStream();
+      setStreamReady(false);
+      setPreviewStalled(false);
+      setTorchOn(false);
+      setTorchSupported(false);
+      setCameraState('idle');
+      onDecodedRef.current(payload);
+      return true;
+    },
+    [clearTimersAndStream]
+  );
+
+  const scheduleNextTick = useCallback((gen: number, fn: () => void) => {
+    if (!activeRef.current || !lifecycleGuardRef.current.isCurrent(gen)) return;
     scanTimerRef.current = window.setTimeout(() => {
       scanTimerRef.current = null;
       fn();
     }, SCAN_INTERVAL_MS);
   }, []);
 
-  const runDecodeTick = useCallback(async () => {
-    if (!activeRef.current || !mountedRef.current) return;
-    if (scanningTickBusyRef.current) {
-      scheduleNextTick(() => {
-        void runDecodeTick();
-      });
-      return;
-    }
-
-    scanningTickBusyRef.current = true;
-    try {
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-
-      if (video && canvas && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
-        const width = video.videoWidth;
-        const height = video.videoHeight;
-
-        frameCountRef.current += 1;
-        const count = frameCountRef.current;
-
-        if (count === 1 || count % 8 === 0) {
-          setStreamReady(true);
-          setPreviewStalled(false);
-          setDiagnostics((prev) => ({
-            ...prev,
-            resolution: `${width}×${height}`,
-            framesChecked: count,
-          }));
-        }
-
-        // 1. Primary path: Native hardware-accelerated BarcodeDetector (Android Chrome / ML Kit)
-        if (detectorRef.current) {
-          try {
-            const barcodes = await detectorRef.current.detect(video);
-            if (!activeRef.current || !mountedRef.current) return;
-            const match = barcodes.find((b) => typeof b.rawValue === 'string' && b.rawValue.trim().length > 0);
-            if (match && match.rawValue) {
-              const payload = match.rawValue.trim();
-              setDiagnostics((prev) => ({
-                ...prev,
-                framesChecked: count,
-                lastPass: 'native_barcode_detector',
-              }));
-              stopCamera();
-              onDecodedRef.current(payload);
-              return;
-            }
-          } catch (detErr) {
-            // Disable broken native detector cleanly and continue immediately with jsQR multi-pass
-            detectorRef.current = null;
-            const msg = detErr instanceof Error ? detErr.message : 'Native detector unavailable';
-            setDiagnostics((prev) => ({
-              ...prev,
-              engine: 'jsQR multi-pass (fallback)',
-              lastError: msg,
-            }));
-          }
-        }
-
-        // 2. Universal multi-pass jsQR fallback (center ROI -> downscaled full frame -> contrast ROI)
-        const maxCaptureDim = 960;
-        const scale = Math.max(width, height) > maxCaptureDim ? maxCaptureDim / Math.max(width, height) : 1;
-        const drawW = Math.max(64, Math.round(width * scale));
-        const drawH = Math.max(64, Math.round(height * scale));
-        if (canvas.width !== drawW || canvas.height !== drawH) {
-          canvas.width = drawW;
-          canvas.height = drawH;
-        }
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (ctx) {
-          ctx.drawImage(video, 0, 0, drawW, drawH);
-          const imageData = ctx.getImageData(0, 0, drawW, drawH);
-          const decoded = decodeQrFromImageData(imageData.data, drawW, drawH, {
-            includeContrastPass: count % 2 === 0,
-          });
-          if (decoded && activeRef.current && mountedRef.current) {
-            setDiagnostics((prev) => ({
-              ...prev,
-              framesChecked: count,
-              lastPass: decoded.pass,
-            }));
-            stopCamera();
-            onDecodedRef.current(decoded.payload);
-            return;
-          }
-        }
-        consecutiveErrorsRef.current = 0;
-      }
-    } catch (frameErr) {
-      consecutiveErrorsRef.current += 1;
-      const errMsg = frameErr instanceof Error ? frameErr.message : 'Frame decode error';
-      setDiagnostics((prev) => ({ ...prev, lastError: errMsg }));
-      if (consecutiveErrorsRef.current >= MAX_CONSECUTIVE_DECODE_ERRORS && mountedRef.current) {
-        stopCamera();
-        setCameraState('error');
-        setErrorTitle('Camera Frame Reading Interrupted');
-        setErrorMessage(
-          'Your browser encountered repeated errors reading camera frames. Tap Retry Camera, Switch Camera, or enter the manual code instead.'
-        );
+  const runDecodeTick = useCallback(
+    async (gen: number) => {
+      if (!activeRef.current || !lifecycleGuardRef.current.isCurrent(gen)) return;
+      if (scanningTickBusyRef.current) {
+        scheduleNextTick(gen, () => {
+          void runDecodeTick(gen);
+        });
         return;
       }
-    } finally {
-      scanningTickBusyRef.current = false;
-    }
 
-    scheduleNextTick(() => {
-      void runDecodeTick();
-    });
-  }, [scheduleNextTick, stopCamera]);
+      scanningTickBusyRef.current = true;
+      try {
+        const video = videoRef.current;
+        const canvas = canvasRef.current;
+
+        if (
+          video &&
+          canvas &&
+          video.readyState >= 2 &&
+          video.videoWidth > 0 &&
+          video.videoHeight > 0
+        ) {
+          const width = video.videoWidth;
+          const height = video.videoHeight;
+
+          frameCountRef.current += 1;
+          const count = frameCountRef.current;
+
+          if (count === 1 || count % 8 === 0) {
+            setStreamReady(true);
+            setPreviewStalled(false);
+            setDiagnostics((prev) => ({
+              ...prev,
+              resolution: `${width}×${height}`,
+              framesChecked: count,
+            }));
+          }
+
+          // 1. Primary path: Single-flight bounded-timeout native BarcodeDetector (450ms max)
+          if (boundedDetectorRef.current.isEnabled()) {
+            const nativeOutcome = await boundedDetectorRef.current.detectOnce(video);
+            // Session may have been stopped, switched, unmounted, or already decoded during await
+            if (!activeRef.current || !lifecycleGuardRef.current.isCurrent(gen)) {
+              return;
+            }
+            if (nativeOutcome.status === 'detected') {
+              emitDecodedOnce(gen, nativeOutcome.payload, 'native_barcode_detector', count);
+              return;
+            }
+            if (nativeOutcome.status === 'timeout') {
+              setDiagnostics((prev) => ({
+                ...prev,
+                engine: 'jsQR multi-pass (native timeout fallback)',
+                lastError: 'Native detector timed out; switched to jsQR fallback',
+              }));
+            } else if (nativeOutcome.status === 'error') {
+              setDiagnostics((prev) => ({
+                ...prev,
+                engine: 'jsQR multi-pass (fallback)',
+                lastError: nativeOutcome.message,
+              }));
+            }
+          }
+
+          // 2. Universal multi-pass jsQR fallback (center ROI -> downscaled full frame -> Otsu glare pass)
+          if (!activeRef.current || !lifecycleGuardRef.current.isCurrent(gen)) return;
+
+          const maxCaptureDim = 960;
+          const scale =
+            Math.max(width, height) > maxCaptureDim ? maxCaptureDim / Math.max(width, height) : 1;
+          const drawW = Math.max(64, Math.round(width * scale));
+          const drawH = Math.max(64, Math.round(height * scale));
+          if (canvas.width !== drawW || canvas.height !== drawH) {
+            canvas.width = drawW;
+            canvas.height = drawH;
+          }
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (ctx) {
+            ctx.drawImage(video, 0, 0, drawW, drawH);
+            const imageData = ctx.getImageData(0, 0, drawW, drawH);
+            const decoded = decodeQrFromImageData(imageData.data, drawW, drawH, {
+              includeContrastPass: count % 2 === 0,
+            });
+            if (decoded && activeRef.current && lifecycleGuardRef.current.isCurrent(gen)) {
+              emitDecodedOnce(gen, decoded.payload, decoded.pass, count);
+              return;
+            }
+          }
+          consecutiveErrorsRef.current = 0;
+        }
+      } catch (frameErr) {
+        if (!lifecycleGuardRef.current.isCurrent(gen)) return;
+        consecutiveErrorsRef.current += 1;
+        const errMsg = frameErr instanceof Error ? frameErr.message : 'Frame decode error';
+        setDiagnostics((prev) => ({ ...prev, lastError: errMsg }));
+        if (consecutiveErrorsRef.current >= MAX_CONSECUTIVE_DECODE_ERRORS && mountedRef.current) {
+          stopCamera();
+          setCameraState('error');
+          setErrorTitle('Camera Frame Reading Interrupted');
+          setErrorMessage(
+            'Your browser encountered repeated errors reading camera frames. Tap Retry Camera, Switch Camera, or enter the manual code instead.'
+          );
+          return;
+        }
+      } finally {
+        scanningTickBusyRef.current = false;
+      }
+
+      scheduleNextTick(gen, () => {
+        void runDecodeTick(gen);
+      });
+    },
+    [emitDecodedOnce, scheduleNextTick, stopCamera]
+  );
 
   const startCamera = useCallback(
-    async (explicitDeviceId?: string | null) => {
-      if (requestingRef.current) return;
-      stopCamera();
+    async (explicitDeviceId?: string | null, options?: { supersede?: boolean }) => {
+      if (requestingRef.current && !options?.supersede) return;
+
+      // Supersede any existing active or in-flight session via monotonic generation counter
+      clearTimersAndStream();
+      const gen = lifecycleGuardRef.current.beginSession();
+
       setErrorMessage(null);
       setPreviewStalled(false);
       setStreamReady(false);
@@ -344,6 +393,7 @@ export default function QrCameraScanner({
         !navigator.mediaDevices ||
         typeof navigator.mediaDevices.getUserMedia !== 'function'
       ) {
+        lifecycleGuardRef.current.invalidate();
         setCameraState('unsupported');
         setErrorTitle('Camera Unavailable on This Device');
         setErrorMessage(
@@ -353,88 +403,51 @@ export default function QrCameraScanner({
       }
 
       requestingRef.current = true;
+      requestingGenRef.current = gen;
       setCameraState('requesting');
 
       try {
         const nativeDetector = await createNativeQrDetector();
-        detectorRef.current = nativeDetector;
-
-        const targetDeviceId = explicitDeviceId ?? null;
-        let stream = await acquireCameraStreamWithFallback(targetDeviceId);
-
-        // Prevent hardware camera track leak if scanner unmounted while permission prompt was open (DEF-010)
-        if (!guardPendingCameraStream(stream, mountedRef.current).attached) {
+        if (!lifecycleGuardRef.current.isCurrent(gen)) {
           return;
         }
 
-        // Enumerate devices post-permission so labels are available for multi-lens smartphones (e.g., Galaxy S25 Ultra)
-        let enumerated: Array<{ deviceId: string; label: string }> = [];
-        try {
-          if (typeof navigator.mediaDevices.enumerateDevices === 'function') {
+        const initResult = await initializeCameraSession<MediaStream>({
+          generation: gen,
+          guard: lifecycleGuardRef.current,
+          explicitDeviceId: explicitDeviceId ?? null,
+          acquireStream: acquireCameraStreamWithFallback,
+          enumerateVideoDevices: async () => {
+            if (typeof navigator.mediaDevices.enumerateDevices !== 'function') return [];
             const all = await navigator.mediaDevices.enumerateDevices();
-            enumerated = all
+            return all
               .filter((d) => d.kind === 'videoinput' && d.deviceId)
               .map((d, i) => ({
                 deviceId: d.deviceId,
                 label: d.label || `Camera ${i + 1}`,
+                kind: d.kind,
               }));
-            if (mountedRef.current) {
-              setVideoDevices(enumerated);
-            }
-          }
-        } catch {
-          // Non-fatal if enumerateDevices is restricted
+          },
+        });
+
+        if (initResult.status === 'cancelled') {
+          return;
         }
 
-        // On initial auto-selection, if Android Chrome picked a secondary rear lens (e.g., telephoto/macro)
-        // when a better primary rear wide camera is available, switch to it cleanly once.
-        const currentTrack = stream.getVideoTracks()[0];
-        const currentSettings = currentTrack?.getSettings?.();
-        const currentDevId = currentSettings?.deviceId || null;
-        if (!explicitDeviceId && enumerated.length > 1) {
-          const preferredId = selectPreferredRearCameraId(enumerated);
-          if (preferredId && currentDevId && preferredId !== currentDevId) {
-            try {
-              const betterStream = await acquireCameraStreamWithFallback(preferredId);
-              if (!guardPendingCameraStream(betterStream, mountedRef.current).attached) {
-                stream.getTracks().forEach((t) => t.stop());
-                return;
-              }
-              stream.getTracks().forEach((t) => t.stop());
-              stream = betterStream;
-            } catch {
-              // Keep initial working stream if switching fails
-            }
-          }
+        const { stream, devices, resolvedDeviceId, resolvedLabel, torchSupported: hasTorch } =
+          initResult;
+
+        // Secondary DEF-010 mount guard before attaching stream
+        if (!guardPendingCameraStream(stream, mountedRef.current && lifecycleGuardRef.current.isCurrent(gen)).attached) {
+          return;
         }
 
         const activeTrack = stream.getVideoTracks()[0];
         const activeSettings = activeTrack?.getSettings?.();
-        const resolvedDevId = activeSettings?.deviceId || targetDeviceId || null;
-        const resolvedLabel =
-          activeTrack?.label ||
-          enumerated.find((d) => d.deviceId === resolvedDevId)?.label ||
-          'Rear camera';
-
-        // Best-effort continuous autofocus and torch detection (non-fatal on browsers without support)
-        let hasTorch = false;
-        try {
-          const caps = activeTrack?.getCapabilities?.() as
-            | (MediaTrackCapabilities & { focusMode?: string[]; torch?: boolean })
-            | undefined;
-          if (caps?.torch) hasTorch = true;
-          if (caps?.focusMode?.includes('continuous') && typeof activeTrack.applyConstraints === 'function') {
-            await activeTrack.applyConstraints({
-              advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
-            });
-          }
-        } catch {
-          // Ignore unsupported advanced camera constraints
-        }
-
         if (activeTrack) {
           activeTrack.onended = () => {
-            if (!activeRef.current || !mountedRef.current) return;
+            // Only react if this exact generation is still the active camera session
+            if (!activeRef.current || !lifecycleGuardRef.current.isCurrent(gen)) return;
             stopCamera();
             setCameraState('error');
             setErrorTitle('Camera Stream Disconnected');
@@ -444,13 +457,21 @@ export default function QrCameraScanner({
           };
         }
 
+        boundedDetectorRef.current = new BoundedNativeQrDetector(
+          nativeDetector,
+          NATIVE_DETECT_TIMEOUT_MS
+        );
         streamRef.current = stream;
         activeRef.current = true;
-        setActiveDeviceId(resolvedDevId);
+        setVideoDevices(devices.map((d) => ({ deviceId: d.deviceId, label: d.label })));
+        setActiveDeviceId(resolvedDeviceId);
+        setActiveSessionGen(gen);
         setTorchSupported(hasTorch);
         setTorchOn(false);
         setDiagnostics({
-          engine: nativeDetector ? 'Native BarcodeDetector + jsQR fallback' : 'jsQR multi-pass',
+          engine: nativeDetector
+            ? 'Native BarcodeDetector (450ms timeout) + jsQR fallback'
+            : 'jsQR multi-pass',
           resolution:
             activeSettings?.width && activeSettings?.height
               ? `${activeSettings.width}×${activeSettings.height}`
@@ -462,7 +483,8 @@ export default function QrCameraScanner({
         });
         setCameraState('scanning');
       } catch (err) {
-        if (!mountedRef.current) return;
+        // Stale rejected init must NEVER overwrite a newer camera session or unmounted state
+        if (!lifecycleGuardRef.current.isCurrent(gen)) return;
         const classified = classifyCameraStartError(err);
         const mappedState: CameraState =
           classified.kind === 'permission_denied'
@@ -470,6 +492,7 @@ export default function QrCameraScanner({
             : classified.kind === 'unsupported'
               ? 'unsupported'
               : 'error';
+        lifecycleGuardRef.current.invalidate();
         setCameraState(mappedState);
         setErrorTitle(classified.title);
         setErrorMessage(classified.message);
@@ -478,31 +501,35 @@ export default function QrCameraScanner({
           lastError: `${classified.kind as CameraErrorKind}: ${err instanceof Error ? err.message : String(err)}`,
         }));
       } finally {
-        requestingRef.current = false;
+        if (requestingGenRef.current === gen) {
+          requestingRef.current = false;
+          requestingGenRef.current = 0;
+        }
       }
     },
-    [stopCamera]
+    [clearTimersAndStream, stopCamera]
   );
 
-  // Guaranteed post-DOM-commit stream attachment whenever cameraState transitions to 'scanning'
+  // Guaranteed post-DOM-commit stream attachment bound strictly to `activeSessionGen`
   useEffect(() => {
-    if (cameraState !== 'scanning') return;
+    if (cameraState !== 'scanning' || activeSessionGen === 0) return;
+    const gen = activeSessionGen;
     const video = videoRef.current;
     const stream = streamRef.current;
-    if (!video || !stream || !activeRef.current) return;
+    if (!video || !stream || !activeRef.current || !lifecycleGuardRef.current.isCurrent(gen)) return;
 
     let cancelled = false;
     video.srcObject = stream;
 
     const beginLoop = () => {
-      if (cancelled || !activeRef.current || !mountedRef.current) return;
+      if (cancelled || !activeRef.current || !lifecycleGuardRef.current.isCurrent(gen)) return;
       if (scanTimerRef.current === null) {
-        void runDecodeTick();
+        void runDecodeTick(gen);
       }
     };
 
     const handleLoadedMetadata = () => {
-      if (cancelled) return;
+      if (cancelled || !lifecycleGuardRef.current.isCurrent(gen)) return;
       if (video.videoWidth > 0 && video.videoHeight > 0) {
         setStreamReady(true);
         setPreviewStalled(false);
@@ -519,13 +546,11 @@ export default function QrCameraScanner({
         beginLoop();
       })
       .catch(() => {
-        // Autoplay promise may reject on strict policies even while frames arrive; loop still inspects readyState
         beginLoop();
       });
 
-    // Detect stalled preview where permission succeeded but zero frames arrived
     stallTimerRef.current = window.setTimeout(() => {
-      if (!cancelled && activeRef.current && frameCountRef.current === 0) {
+      if (!cancelled && activeRef.current && lifecycleGuardRef.current.isCurrent(gen) && frameCountRef.current === 0) {
         setPreviewStalled(true);
         setScanHint(
           'Camera preview is slow to start. Tap Retry Camera, Switch Camera, or Type Code Instead.'
@@ -533,9 +558,8 @@ export default function QrCameraScanner({
       }
     }, STALL_WARNING_MS);
 
-    // Helpful coaching if scanning actively without a match after 5 seconds
     coachingTimerRef.current = window.setTimeout(() => {
-      if (!cancelled && activeRef.current && frameCountRef.current > 0) {
+      if (!cancelled && activeRef.current && lifecycleGuardRef.current.isCurrent(gen) && frameCountRef.current > 0) {
         setScanHint(
           'Hold 6–10 inches away, tilt slightly to reduce screen glare, or tap Switch Camera / Type Code Instead.'
         );
@@ -547,7 +571,7 @@ export default function QrCameraScanner({
       video.removeEventListener('loadedmetadata', handleLoadedMetadata);
       video.removeEventListener('playing', handleLoadedMetadata);
     };
-  }, [cameraState, activeDeviceId, runDecodeTick]);
+  }, [cameraState, activeSessionGen, runDecodeTick]);
 
   const handleSwitchCamera = () => {
     if (videoDevices.length < 2) return;
@@ -555,11 +579,12 @@ export default function QrCameraScanner({
     const nextIdx = (currentIdx + 1) % videoDevices.length;
     const nextDevice = videoDevices[nextIdx];
     if (nextDevice) {
-      void startCamera(nextDevice.deviceId);
+      void startCamera(nextDevice.deviceId, { supersede: true });
     }
   };
 
   const handleToggleTorch = async () => {
+    const gen = activeSessionGen;
     const track = streamRef.current?.getVideoTracks()[0];
     if (!track || typeof track.applyConstraints !== 'function') return;
     const next = !torchOn;
@@ -567,8 +592,10 @@ export default function QrCameraScanner({
       await track.applyConstraints({
         advanced: [{ torch: next } as MediaTrackConstraintSet],
       });
+      if (!lifecycleGuardRef.current.isCurrent(gen)) return;
       setTorchOn(next);
     } catch {
+      if (!lifecycleGuardRef.current.isCurrent(gen)) return;
       setTorchSupported(false);
     }
   };
@@ -728,7 +755,7 @@ export default function QrCameraScanner({
             <div className="mt-2.5 flex justify-center">
               <button
                 type="button"
-                onClick={() => void startCamera(activeDeviceId)}
+                onClick={() => void startCamera(activeDeviceId, { supersede: true })}
                 className="min-h-[40px] rounded-xl bg-[#143B2E] px-4 py-2 text-xs font-bold text-white hover:bg-[#1B4D3C]"
               >
                 Retry Camera
@@ -784,7 +811,7 @@ export default function QrCameraScanner({
           <div className="mt-3.5 flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => void startCamera()}
+              onClick={() => void startCamera(null, { supersede: true })}
               className="min-h-[42px] rounded-xl bg-[#143B2E] px-4 py-2 text-xs font-bold text-white hover:bg-[#1B4D3C]"
             >
               Retry Camera

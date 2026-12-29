@@ -45,6 +45,357 @@ export interface ClassifiedCameraError {
   message: string;
 }
 
+export interface MinimalMediaTrackLike {
+  stop: () => void;
+  label?: string;
+  getSettings?: () => { deviceId?: string; width?: number; height?: number };
+  getCapabilities?: () => unknown;
+  applyConstraints?: (constraints: MediaTrackConstraints) => Promise<void>;
+}
+
+export interface MinimalMediaStreamLike {
+  getTracks: () => MinimalMediaTrackLike[];
+  getVideoTracks: () => MinimalMediaTrackLike[];
+}
+
+export interface NativeQrDetectorLike {
+  detect: (source: unknown) => Promise<Array<{ rawValue?: string }>>;
+}
+
+export type NativeDetectOutcome =
+  | { status: 'detected'; payload: string }
+  | { status: 'empty' }
+  | { status: 'timeout' }
+  | { status: 'error'; message: string }
+  | { status: 'disabled' };
+
+/**
+ * Stops every track on a MediaStream safely (idempotent, swallows track errors).
+ */
+export function stopMediaStreamTracks(stream: MinimalMediaStreamLike | null | undefined): number {
+  if (!stream) return 0;
+  let stopped = 0;
+  try {
+    for (const track of stream.getTracks()) {
+      try {
+        track.stop();
+        stopped += 1;
+      } catch {
+        // Ignore individual track stop failure
+      }
+    }
+  } catch {
+    // Ignore stream enumeration failure
+  }
+  return stopped;
+}
+
+/**
+ * Monotonic camera session & single-emit decode guard (Phase 3F.9.1).
+ *
+ * Guarantees:
+ * - Every start, camera switch, stop, or unmount advances the generation counter,
+ *   invalidating all prior in-flight asynchronous operations (`getUserMedia`,
+ *   `enumerateDevices`, lens switch, `applyConstraints`, and `BarcodeDetector.detect`).
+ * - At most ONE decode callback can ever fire per scan session, even if a late
+ *   native `BarcodeDetector.detect()` resolves after `jsQR` fallback already succeeded
+ *   or after a subsequent scan session started.
+ */
+export class CameraSessionLifecycleGuard {
+  private generation = 0;
+  private mounted = true;
+  private activeGeneration: number | null = null;
+  private emittedGeneration: number | null = null;
+
+  beginSession(): number {
+    this.generation += 1;
+    this.activeGeneration = this.generation;
+    this.emittedGeneration = null;
+    return this.generation;
+  }
+
+  invalidate(): number {
+    this.generation += 1;
+    this.activeGeneration = null;
+    return this.generation;
+  }
+
+  markUnmounted(): number {
+    this.mounted = false;
+    return this.invalidate();
+  }
+
+  markMounted(): void {
+    this.mounted = true;
+  }
+
+  isCurrent(gen: number): boolean {
+    return this.mounted && this.generation === gen && this.activeGeneration === gen;
+  }
+
+  getCurrentGeneration(): number {
+    return this.generation;
+  }
+
+  /**
+   * Attempts to claim the single decode emission slot for `gen`.
+   * Returns `true` strictly once for the active current session, and `false` for
+   * any late, duplicate, cancelled, or stale-session callback.
+   */
+  tryClaimDecodeCallback(gen: number): boolean {
+    if (!this.isCurrent(gen)) return false;
+    if (this.emittedGeneration === gen) return false;
+    this.emittedGeneration = gen;
+    // Immediately advance generation so no other concurrent pass or late native promise can fire
+    this.activeGeneration = null;
+    this.generation += 1;
+    return true;
+  }
+}
+
+export interface InitializeCameraSessionDeps<TStream extends MinimalMediaStreamLike> {
+  generation: number;
+  guard: CameraSessionLifecycleGuard;
+  explicitDeviceId: string | null;
+  acquireStream: (deviceId: string | null) => Promise<TStream>;
+  enumerateVideoDevices: () => Promise<VideoDeviceDescriptor[]>;
+  applyContinuousFocus?: (track: MinimalMediaTrackLike) => Promise<void>;
+}
+
+export type InitializeCameraSessionResult<TStream extends MinimalMediaStreamLike> =
+  | { status: 'cancelled' }
+  | {
+      status: 'ready';
+      stream: TStream;
+      devices: VideoDeviceDescriptor[];
+      resolvedDeviceId: string | null;
+      resolvedLabel: string;
+      torchSupported: boolean;
+    };
+
+/**
+ * Cancellation-safe multi-step camera initialization orchestrator.
+ * Checks `guard.isCurrent(generation)` after EVERY `await` (`getUserMedia`,
+ * `enumerateDevices`, secondary rear lens switch, and `applyConstraints`) and
+ * guarantees every abandoned or superseded stream has all tracks stopped immediately.
+ */
+export async function initializeCameraSession<TStream extends MinimalMediaStreamLike>(
+  deps: InitializeCameraSessionDeps<TStream>
+): Promise<InitializeCameraSessionResult<TStream>> {
+  const { generation, guard, explicitDeviceId, acquireStream, enumerateVideoDevices } = deps;
+  let ownedStream: TStream | null = null;
+
+  try {
+    if (!guard.isCurrent(generation)) {
+      return { status: 'cancelled' };
+    }
+
+    const firstStream = await acquireStream(explicitDeviceId);
+    if (!guard.isCurrent(generation)) {
+      stopMediaStreamTracks(firstStream);
+      return { status: 'cancelled' };
+    }
+    ownedStream = firstStream;
+
+    // Step 2: Enumerate devices post-permission (may take >50ms on Android multi-lens devices)
+    let devices: VideoDeviceDescriptor[] = [];
+    try {
+      devices = await enumerateVideoDevices();
+    } catch {
+      devices = [];
+    }
+    if (!guard.isCurrent(generation)) {
+      stopMediaStreamTracks(ownedStream);
+      ownedStream = null;
+      return { status: 'cancelled' };
+    }
+
+    // Step 3: On initial auto-select, switch once to preferred main rear camera if needed
+    const currentTrack = ownedStream.getVideoTracks()[0];
+    const currentDevId = currentTrack?.getSettings?.()?.deviceId || null;
+    if (!explicitDeviceId && devices.length > 1) {
+      const preferredId = selectPreferredRearCameraId(devices);
+      if (preferredId && currentDevId && preferredId !== currentDevId) {
+        try {
+          const betterStream = await acquireStream(preferredId);
+          if (!guard.isCurrent(generation)) {
+            stopMediaStreamTracks(betterStream);
+            stopMediaStreamTracks(ownedStream);
+            ownedStream = null;
+            return { status: 'cancelled' };
+          }
+          stopMediaStreamTracks(ownedStream);
+          ownedStream = betterStream;
+        } catch {
+          // If lens switch fails, verify session is still active before continuing with first stream
+          if (!guard.isCurrent(generation)) {
+            stopMediaStreamTracks(ownedStream);
+            ownedStream = null;
+            return { status: 'cancelled' };
+          }
+        }
+      }
+    }
+
+    // Step 4: Best-effort continuous autofocus + torch capability inspection
+    if (!ownedStream) {
+      return { status: 'cancelled' };
+    }
+    const activeStream: TStream = ownedStream;
+    const activeTrack = activeStream.getVideoTracks()[0];
+    const activeSettings = activeTrack?.getSettings?.();
+    const resolvedDeviceId = activeSettings?.deviceId || explicitDeviceId || null;
+    const resolvedLabel =
+      activeTrack?.label ||
+      devices.find((d) => d.deviceId === resolvedDeviceId)?.label ||
+      'Rear camera';
+
+    let torchSupported = false;
+    try {
+      const caps = activeTrack?.getCapabilities?.() as
+        | { focusMode?: string[]; torch?: boolean }
+        | undefined;
+      if (caps?.torch) torchSupported = true;
+      if (activeTrack && Array.isArray(caps?.focusMode) && caps.focusMode.includes('continuous')) {
+        if (deps.applyContinuousFocus) {
+          await deps.applyContinuousFocus(activeTrack);
+        } else if (typeof activeTrack.applyConstraints === 'function') {
+          await activeTrack.applyConstraints({
+            advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
+          });
+        }
+      }
+    } catch {
+      // Unsupported advanced constraints are non-fatal
+    }
+
+    // Final cancellation check after focus configuration await!
+    if (!guard.isCurrent(generation)) {
+      stopMediaStreamTracks(activeStream);
+      ownedStream = null;
+      return { status: 'cancelled' };
+    }
+
+    ownedStream = null; // Ownership transferred cleanly to caller
+    return {
+      status: 'ready',
+      stream: activeStream,
+      devices,
+      resolvedDeviceId,
+      resolvedLabel,
+      torchSupported,
+    };
+  } catch (err) {
+    if (ownedStream) {
+      stopMediaStreamTracks(ownedStream);
+      ownedStream = null;
+    }
+    throw err;
+  }
+}
+
+/**
+ * Single-flight, bounded-timeout wrapper around browser `BarcodeDetector.detect()`.
+ *
+ * Guarantees:
+ * - Never allows multiple unresolved `detect()` promises to accumulate.
+ * - Enforces a strict bounded timeout (default 450ms); on timeout, permanently
+ *   disables the unresponsive native detector for the current scan session so
+ *   subsequent frames go straight to multi-pass `jsQR` with zero lag.
+ * - Late results arriving after timeout or session cancellation are silently discarded.
+ */
+export class BoundedNativeQrDetector {
+  private detector: NativeQrDetectorLike | null;
+  private disabled = false;
+  private inFlight = false;
+  private readonly timeoutMs: number;
+
+  constructor(detector: NativeQrDetectorLike | null, timeoutMs = 450) {
+    this.detector = detector;
+    this.timeoutMs = Math.max(20, timeoutMs);
+    this.disabled = detector === null;
+  }
+
+  isEnabled(): boolean {
+    return !this.disabled && this.detector !== null;
+  }
+
+  isInFlight(): boolean {
+    return this.inFlight;
+  }
+
+  disable(): void {
+    this.disabled = true;
+    this.detector = null;
+  }
+
+  async detectOnce(source: unknown): Promise<NativeDetectOutcome> {
+    if (this.disabled || !this.detector) {
+      return { status: 'disabled' };
+    }
+    if (this.inFlight) {
+      // Prevent accumulating unresolved native detection requests
+      return { status: 'disabled' };
+    }
+
+    const detector = this.detector;
+    this.inFlight = true;
+    let settled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    return new Promise<NativeDetectOutcome>((resolve) => {
+      timerId = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        // Disable unresponsive native detector immediately so no further calls accumulate
+        this.disabled = true;
+        this.detector = null;
+        resolve({ status: 'timeout' });
+      }, this.timeoutMs);
+
+      Promise.resolve()
+        .then(() => detector.detect(source))
+        .then((barcodes) => {
+          this.inFlight = false;
+          if (timerId !== null) {
+            clearTimeout(timerId);
+            timerId = null;
+          }
+          if (settled) {
+            // Late native result after timeout — silently discard!
+            return;
+          }
+          settled = true;
+          const match = Array.isArray(barcodes)
+            ? barcodes.find((b) => typeof b?.rawValue === 'string' && b.rawValue.trim().length > 0)
+            : undefined;
+          if (match?.rawValue) {
+            resolve({ status: 'detected', payload: match.rawValue.trim() });
+          } else {
+            resolve({ status: 'empty' });
+          }
+        })
+        .catch((err) => {
+          this.inFlight = false;
+          if (timerId !== null) {
+            clearTimeout(timerId);
+            timerId = null;
+          }
+          if (settled) {
+            return;
+          }
+          settled = true;
+          this.disabled = true;
+          this.detector = null;
+          resolve({
+            status: 'error',
+            message: err instanceof Error ? err.message : 'Native detector failed',
+          });
+        });
+    });
+  }
+}
+
 /**
  * Crops a rectangular region from an RGBA pixel buffer and optionally downscales it
  * using nearest-area sampling so `jsQR` runs fast and accurately on high-resolution

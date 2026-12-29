@@ -218,6 +218,7 @@ export default function MerchantRedeemClient({
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (lookingUp) return;
     performLookup(manualInput);
   };
 
@@ -843,9 +844,12 @@ export default function MerchantRedeemClient({
                                 min={1}
                                 max={50}
                                 value={partySize}
-                                onChange={(e) =>
-                                  setPartySize(Math.max(1, Number.parseInt(e.target.value || '1', 10)))
-                                }
+                                onChange={(e) => {
+                                  const parsed = Number.parseInt(e.target.value, 10);
+                                  setPartySize(
+                                    Number.isFinite(parsed) ? Math.min(50, Math.max(1, parsed)) : 1
+                                  );
+                                }}
                                 className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-900"
                               />
                             </div>

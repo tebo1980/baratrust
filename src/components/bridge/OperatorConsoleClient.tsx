@@ -264,62 +264,78 @@ export default function OperatorConsoleClient({
     if (wizardStep !== 6 || !data) return;
     const merch = data.merchants.find((m) => m.id === wMerchantId);
     if (!merch) return;
+    let cancelled = false;
     const origin =
       typeof window !== 'undefined' ? window.location.origin : 'https://www.baratrust.com';
     const entryUrl = `${origin}/play/${merch.slug}/${wSlug || 'campaign'}`;
     void generateLocalQrDataUrl(entryUrl, { width: 220 })
-      .then(setWQrPreview)
-      .catch(() => setWQrPreview(null));
+      .then((url) => {
+        if (!cancelled) setWQrPreview(url);
+      })
+      .catch(() => {
+        if (!cancelled) setWQrPreview(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [wizardStep, data, wMerchantId, wSlug]);
 
   const handleCreateMerchant = async (e: React.FormEvent) => {
     e.preventDefault();
     setNotice(null);
     setErrorMsg(null);
-    const res = await fetch('/api/bridge/operator/merchants', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        businessName: mName,
-        slug: mSlug || mName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
-        industryLabel: mIndustry,
-        tagline: mTagline,
-        initialLocation: {
-          name: mLocName,
-          city: mCity,
-          state: mState,
-          businessTimezone: mTz,
-        },
-      }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setErrorMsg(json.error || 'Could not create merchant.');
-      return;
+    try {
+      const res = await fetch('/api/bridge/operator/merchants', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          businessName: mName,
+          slug: mSlug || mName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+          industryLabel: mIndustry,
+          tagline: mTagline,
+          initialLocation: {
+            name: mLocName,
+            city: mCity,
+            state: mState,
+            businessTimezone: mTz,
+          },
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(json.error || 'Could not create merchant.');
+        return;
+      }
+      setNotice(`Merchant "${json.merchant.businessName}" created with initial location.`);
+      setMName('');
+      setMSlug('');
+      setMTagline('');
+      await loadOverview();
+    } catch {
+      setErrorMsg('Connection error while creating merchant.');
     }
-    setNotice(`Merchant "${json.merchant.businessName}" created with initial location.`);
-    setMName('');
-    setMSlug('');
-    setMTagline('');
-    await loadOverview();
   };
 
   const handleArchiveMerchant = async (merchantId: string, currentStatus: string) => {
     setErrorMsg(null);
     setNotice(null);
     const nextStatus = currentStatus === 'archived' ? 'active' : 'archived';
-    const res = await fetch('/api/bridge/operator/merchants', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ merchantId, status: nextStatus }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setErrorMsg(json.error || 'Could not update merchant status.');
-      return;
+    try {
+      const res = await fetch('/api/bridge/operator/merchants', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ merchantId, status: nextStatus }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(json.error || 'Could not update merchant status.');
+        return;
+      }
+      setNotice(`Merchant status updated to ${nextStatus}.`);
+      await loadOverview();
+    } catch {
+      setErrorMsg('Connection error while updating merchant status.');
     }
-    setNotice(`Merchant status updated to ${nextStatus}.`);
-    await loadOverview();
   };
 
   const handleCampaignAction = async (
@@ -328,55 +344,97 @@ export default function OperatorConsoleClient({
   ) => {
     setErrorMsg(null);
     setNotice(null);
-    const res = await fetch('/api/bridge/operator/campaigns', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        campaignId,
-        action,
-        reason: action === 'emergency_stop' ? 'Operator emergency stop invoked from console.' : undefined,
-      }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setErrorMsg(json.error || 'Campaign transition failed.');
-      return;
+    try {
+      const res = await fetch('/api/bridge/operator/campaigns', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          campaignId,
+          action,
+          reason:
+            action === 'emergency_stop' ? 'Operator emergency stop invoked from console.' : undefined,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(json.error || 'Campaign transition failed.');
+        return;
+      }
+      setNotice(`Campaign action "${action}" applied cleanly.`);
+      await loadOverview();
+    } catch {
+      setErrorMsg('Connection error while updating campaign status.');
     }
-    setNotice(`Campaign action "${action}" applied cleanly.`);
-    await loadOverview();
   };
 
-  const handleDuplicateCampaign = async (sourceCampaignId: string, sourceSlug: string, sourceName: string) => {
+  const handleDuplicateCampaign = async (
+    sourceCampaignId: string,
+    sourceSlug: string,
+    sourceName: string
+  ) => {
+    setErrorMsg(null);
+    setNotice(null);
     const suffix = String(Date.now()).slice(-4);
-    const res = await fetch('/api/bridge/operator/campaigns', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'duplicate',
-        sourceCampaignId,
-        newSlug: `${sourceSlug}-copy-${suffix}`,
-        newName: `${sourceName} (Copy)`,
-      }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setErrorMsg(json.error || 'Duplicate failed.');
-      return;
+    try {
+      const res = await fetch('/api/bridge/operator/campaigns', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'duplicate',
+          sourceCampaignId,
+          newSlug: `${sourceSlug}-copy-${suffix}`,
+          newName: `${sourceName} (Copy)`,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(json.error || 'Duplicate failed.');
+        return;
+      }
+      setNotice(`Campaign duplicated as draft (${json.campaign.slug}).`);
+      await loadOverview();
+    } catch {
+      setErrorMsg('Connection error while duplicating campaign.');
     }
-    setNotice(`Campaign duplicated as draft (${json.campaign.slug}).`);
-    await loadOverview();
   };
 
   const handleCreateGuidedCampaign = async (activateImmediately: boolean) => {
     setErrorMsg(null);
     setNotice(null);
-    const discountCents = wRewardIsDiscount ? Math.round(Number(wRewardDiscountDollars) * 100) : 0;
-    const cogsCents = wRewardIsDiscount ? 0 : Math.round(Number(wRewardCogsDollars) * 100);
-    const retailCents = Math.round(Number(wRewardRetailDollars) * 100);
-    const minSpendCents = Math.round(Number(wRewardMinSpendDollars) * 100);
-    const maxInv = Math.max(1, Math.round(Number(wRewardMaxInv)));
+    const parsedDiscount = wRewardIsDiscount ? Number(wRewardDiscountDollars) : 0;
+    const parsedCogs = wRewardIsDiscount ? 0 : Number(wRewardCogsDollars);
+    const parsedRetail = Number(wRewardRetailDollars);
+    const parsedMinSpend = Number(wRewardMinSpendDollars);
+    const parsedMaxInv = Number(wRewardMaxInv);
+    const parsedMaxExp = Number(wMaxExposureDollars);
+
+    if (
+      !Number.isFinite(parsedDiscount) ||
+      parsedDiscount < 0 ||
+      !Number.isFinite(parsedCogs) ||
+      parsedCogs < 0 ||
+      !Number.isFinite(parsedRetail) ||
+      parsedRetail < 0 ||
+      !Number.isFinite(parsedMinSpend) ||
+      parsedMinSpend < 0 ||
+      !Number.isFinite(parsedMaxInv) ||
+      parsedMaxInv < 1 ||
+      !Number.isFinite(parsedMaxExp) ||
+      parsedMaxExp < 0
+    ) {
+      setErrorMsg(
+        'Please enter valid non-negative numeric values for reward pricing, inventory cap, and exposure limit.'
+      );
+      return;
+    }
+
+    const discountCents = Math.round(parsedDiscount * 100);
+    const cogsCents = Math.round(parsedCogs * 100);
+    const retailCents = Math.round(parsedRetail * 100);
+    const minSpendCents = Math.round(parsedMinSpend * 100);
+    const maxInv = Math.max(1, Math.round(parsedMaxInv));
     const maxExpCents = Math.max(
-      Math.round(Number(wMaxExposureDollars) * 100),
+      Math.round(parsedMaxExp * 100),
       (wRewardIsDiscount ? discountCents : cogsCents) * maxInv
     );
 
@@ -399,78 +457,82 @@ export default function OperatorConsoleClient({
       return;
     }
 
-    const res = await fetch('/api/bridge/operator/campaigns', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        merchantId: wMerchantId,
-        locationId: wLocationId,
-        slug: wSlug.trim().toLowerCase(),
-        name: wName.trim(),
-        description: wDesc.trim(),
-        businessObjective: wObjective,
-        experienceTemplate: wTemplate,
-        allowRandomizedLive: false,
-        loyaltyMode: wLoyaltyMode,
-        businessTimezone: resolvedTimezone,
-        startsAtIso,
-        endsAtIso,
-        eligibleWeekdays: [2, 3, 4],
-        windowStartMinute: 11 * 60,
-        windowEndMinute: 20 * 60,
-        headline: wHeadline.trim(),
-        subheadline: wSubheadline.trim(),
-        ctaLabel: 'Claim My Pass',
-        termsSummary: `Minimum $${wRewardMinSpendDollars} pre-discount qualifying purchase.`,
-        rewardExpiryDays: 7,
-        participationPolicy: 'rolling_24h',
-        cooldownSeconds: 86400,
-        allowMultipleOutstanding: false,
-        campaignIssuanceCap: maxInv,
-        maxPromotionalExposureCents: maxExpCents,
-        budgetWarningThresholdBps: 8000,
-        existingRewardPolicyOnStop: wStopPolicy,
-        serviceFeeCents: 49900,
-        additionalMerchantExpensesCents: 0,
-        defaultIncrementalityBps: 6000,
-        defaultMarginBps: 6500,
-        pulseContext: {
-          originalProblem: wPulseProblem,
-          campaignHypothesis: wPulseHypothesis,
-        },
-        rewards: [
-          {
-            codePrefix: 'BT',
-            title: wRewardTitle.trim(),
-            subtitle: wSubheadline.trim(),
-            badgeLabel: 'Featured Offer',
-            isPriceDiscount: wRewardIsDiscount,
-            retailValueCents: retailCents,
-            discountCents,
-            physicalCogsCents: cogsCents,
-            minSpendCents,
-            distributionWeight: 100,
-            maxInventory: maxInv,
-            terms: [
-              `Minimum $${wRewardMinSpendDollars} pre-discount purchase required.`,
-              'Single-use verified redemption.',
-            ],
+    try {
+      const res = await fetch('/api/bridge/operator/campaigns', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          merchantId: wMerchantId,
+          locationId: wLocationId,
+          slug: wSlug.trim().toLowerCase(),
+          name: wName.trim(),
+          description: wDesc.trim(),
+          businessObjective: wObjective,
+          experienceTemplate: wTemplate,
+          allowRandomizedLive: false,
+          loyaltyMode: wLoyaltyMode,
+          businessTimezone: resolvedTimezone,
+          startsAtIso,
+          endsAtIso,
+          eligibleWeekdays: [2, 3, 4],
+          windowStartMinute: 11 * 60,
+          windowEndMinute: 20 * 60,
+          headline: wHeadline.trim(),
+          subheadline: wSubheadline.trim(),
+          ctaLabel: 'Claim My Pass',
+          termsSummary: `Minimum $${wRewardMinSpendDollars} pre-discount qualifying purchase.`,
+          rewardExpiryDays: 7,
+          participationPolicy: 'rolling_24h',
+          cooldownSeconds: 86400,
+          allowMultipleOutstanding: false,
+          campaignIssuanceCap: maxInv,
+          maxPromotionalExposureCents: maxExpCents,
+          budgetWarningThresholdBps: 8000,
+          existingRewardPolicyOnStop: wStopPolicy,
+          serviceFeeCents: 49900,
+          additionalMerchantExpensesCents: 0,
+          defaultIncrementalityBps: 6000,
+          defaultMarginBps: 6500,
+          pulseContext: {
+            originalProblem: wPulseProblem,
+            campaignHypothesis: wPulseHypothesis,
           },
-        ],
-        activateImmediately,
-      }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setErrorMsg(json.error || 'Campaign validation failed.');
-      return;
+          rewards: [
+            {
+              codePrefix: 'BT',
+              title: wRewardTitle.trim(),
+              subtitle: wSubheadline.trim(),
+              badgeLabel: 'Featured Offer',
+              isPriceDiscount: wRewardIsDiscount,
+              retailValueCents: retailCents,
+              discountCents,
+              physicalCogsCents: cogsCents,
+              minSpendCents,
+              distributionWeight: 100,
+              maxInventory: maxInv,
+              terms: [
+                `Minimum $${wRewardMinSpendDollars} pre-discount purchase required.`,
+                'Single-use verified redemption.',
+              ],
+            },
+          ],
+          activateImmediately,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(json.error || 'Campaign validation failed.');
+        return;
+      }
+      setNotice(
+        `Campaign "${wName}" ${activateImmediately ? 'approved & activated' : 'saved as draft'} (${json.campaign.slug}).`
+      );
+      setTab('overview');
+      setWizardStep(1);
+      await loadOverview();
+    } catch {
+      setErrorMsg('Connection error while creating campaign.');
     }
-    setNotice(
-      `Campaign "${wName}" ${activateImmediately ? 'approved & activated' : 'saved as draft'} (${json.campaign.slug}).`
-    );
-    setTab('overview');
-    setWizardStep(1);
-    await loadOverview();
   };
 
   const handleGenerateReportDraft = async () => {
@@ -478,30 +540,34 @@ export default function OperatorConsoleClient({
     if (!camp) return;
     setErrorMsg(null);
     setNotice(null);
-    const res = await fetch('/api/bridge/operator/reports', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'create_draft',
-        merchantId: camp.merchantId,
-        campaignId: camp.id,
-        operatorCommentary: {
-          executiveSummaryNote: repExecNote,
-          customRecommendationsNote: repRecNote,
-          merchantQuestionsNote: repQuestionsNote,
-        },
-        isFictionalTestData: runtimeEnvironment.mode !== 'production',
-      }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setErrorMsg(json.error || 'Could not create report draft.');
-      return;
+    try {
+      const res = await fetch('/api/bridge/operator/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'create_draft',
+          merchantId: camp.merchantId,
+          campaignId: camp.id,
+          operatorCommentary: {
+            executiveSummaryNote: repExecNote,
+            customRecommendationsNote: repRecNote,
+            merchantQuestionsNote: repQuestionsNote,
+          },
+          isFictionalTestData: runtimeEnvironment.mode !== 'production',
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(json.error || 'Could not create report draft.');
+        return;
+      }
+      setEditingReportId(json.report.id);
+      setConfirmedReportId(null);
+      setNotice(`Created report draft v${json.report.versionNumber} from live PostgreSQL ledger.`);
+      await loadOverview();
+    } catch {
+      setErrorMsg('Connection error while creating report draft.');
     }
-    setEditingReportId(json.report.id);
-    setConfirmedReportId(null);
-    setNotice(`Created report draft v${json.report.versionNumber} from live PostgreSQL ledger.`);
-    await loadOverview();
   };
 
   const handleApproveReport = async (reportId: string) => {
@@ -513,29 +579,33 @@ export default function OperatorConsoleClient({
       );
       return;
     }
-    const res = await fetch('/api/bridge/operator/reports', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'approve',
-        reportId,
-        confirmHumanReview: true,
-        confirmedReportId: reportId,
-      }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setErrorMsg(json.error || 'Report approval failed.');
-      return;
+    try {
+      const res = await fetch('/api/bridge/operator/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'approve',
+          reportId,
+          confirmHumanReview: true,
+          confirmedReportId: reportId,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(json.error || 'Report approval failed.');
+        return;
+      }
+      const kindLabel =
+        json.report?.approvalKind === 'synthetic_test'
+          ? 'Synthetic test approval recorded'
+          : 'Human-reviewed & approved';
+      setNotice(`${kindLabel} for immutable report snapshot v${json.report.versionNumber}.`);
+      setEditingReportId(null);
+      setConfirmedReportId(null);
+      await loadOverview();
+    } catch {
+      setErrorMsg('Connection error while approving report.');
     }
-    const kindLabel =
-      json.report?.approvalKind === 'synthetic_test'
-        ? 'Synthetic test approval recorded'
-        : 'Human-reviewed & approved';
-    setNotice(`${kindLabel} for immutable report snapshot v${json.report.versionNumber}.`);
-    setEditingReportId(null);
-    setConfirmedReportId(null);
-    await loadOverview();
   };
 
   const handleExportPdf = async (reportId: string, campaignName: string, versionNumber: number) => {
@@ -576,47 +646,55 @@ export default function OperatorConsoleClient({
     if (!camp) return;
     setErrorMsg(null);
     setNotice(null);
-    const res = await fetch('/api/bridge/operator/campaigns', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'log_delivery_time',
-        merchantId: camp.merchantId,
-        campaignId: camp.id,
-        activityCategory: logCategory,
-        minutesSpent: Number(logMinutes),
-        note: logNote,
-      }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setErrorMsg(json.error || 'Could not log delivery time.');
-      return;
+    try {
+      const res = await fetch('/api/bridge/operator/campaigns', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'log_delivery_time',
+          merchantId: camp.merchantId,
+          campaignId: camp.id,
+          activityCategory: logCategory,
+          minutesSpent: Number(logMinutes),
+          note: logNote,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(json.error || 'Could not log delivery time.');
+        return;
+      }
+      setNotice('Internal delivery time logged.');
+      setLogNote('');
+      await loadOverview();
+    } catch {
+      setErrorMsg('Connection error while logging delivery time.');
     }
-    setNotice('Internal delivery time logged.');
-    setLogNote('');
-    await loadOverview();
   };
 
   const handleResolveReview = async (transactionId: string) => {
     setErrorMsg(null);
     setNotice(null);
-    const res = await fetch('/api/bridge/operator/campaigns', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'resolve_review_flag',
-        transactionId,
-        resolutionNote: `Verified and cleared by ${operator.displayName}.`,
-      }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setErrorMsg(json.error || 'Could not clear review flag.');
-      return;
+    try {
+      const res = await fetch('/api/bridge/operator/campaigns', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'resolve_review_flag',
+          transactionId,
+          resolutionNote: `Verified and cleared by ${operator.displayName}.`,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(json.error || 'Could not clear review flag.');
+        return;
+      }
+      setNotice('Flagged redemption cleared.');
+      await loadOverview();
+    } catch {
+      setErrorMsg('Connection error while clearing review flag.');
     }
-    setNotice('Flagged redemption cleared.');
-    await loadOverview();
   };
 
   const isDark = theme === 'dark';

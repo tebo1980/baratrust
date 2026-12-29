@@ -42,7 +42,10 @@ export async function GET(req: Request) {
     principal: staffSession.principal,
     permission: 'redemption:verify_and_redeem',
     targetMerchantId,
-    targetLocationId: staffSession.activeLocationId ?? undefined,
+    targetLocationId:
+      targetMerchantId === staffSession.activeMerchantId
+        ? (staffSession.activeLocationId ?? undefined)
+        : undefined,
   });
 
   if (!authz.allowed) {

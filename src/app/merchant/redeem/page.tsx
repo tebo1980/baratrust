@@ -32,7 +32,7 @@ export default async function MerchantRedeemPage({
   const requestedMerchantId =
     staffSession?.principal.isBaratrustAdmin &&
     searchParams?.merchantId &&
-    /^[0-9a-f-]{36}$/i.test(searchParams.merchantId)
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(searchParams.merchantId)
       ? searchParams.merchantId
       : null;
 
@@ -112,11 +112,17 @@ export default async function MerchantRedeemPage({
   const currentLocalActorKey = localTestAuthEnabled
     ? cookieStore.get(BRIDGE_LOCAL_STAFF_ACTOR_COOKIE)?.value ?? null
     : null;
-  const currentSimulatedClockIso = localTestAuthEnabled
-    ? cookieStore.get(BRIDGE_LOCAL_TEST_CLOCK_COOKIE)?.value
-      ? decodeURIComponent(cookieStore.get(BRIDGE_LOCAL_TEST_CLOCK_COOKIE)!.value)
-      : null
+  const rawClockCookie = localTestAuthEnabled
+    ? cookieStore.get(BRIDGE_LOCAL_TEST_CLOCK_COOKIE)?.value ?? null
     : null;
+  let currentSimulatedClockIso: string | null = null;
+  if (rawClockCookie) {
+    try {
+      currentSimulatedClockIso = decodeURIComponent(rawClockCookie);
+    } catch {
+      currentSimulatedClockIso = null;
+    }
+  }
 
   const activeMembership = staffSession?.principal.memberships.find(
     (m) => m.isActive && m.revokedAt === null

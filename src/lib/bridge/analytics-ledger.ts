@@ -855,9 +855,16 @@ export async function loadMerchantDashboardAnalyticsTx(
 
   const campaignIssuanceCap =
     scopedCampaigns.length === 1 ? primaryCamp?.campaign_issuance_cap ?? null : null;
+  const lifetimeDbIssuedCount = Math.max(
+    issuedRes.rows.length,
+    rewardDefsRes.rows.reduce((sum, rd) => sum + Number(rd.issued_count), 0)
+  );
   const effectiveRemainingCapacity =
     campaignIssuanceCap !== null
-      ? Math.max(0, Math.min(totalRemainingIssuanceCapacity, campaignIssuanceCap - issuedRes.rows.length))
+      ? Math.max(
+          0,
+          Math.min(totalRemainingIssuanceCapacity, campaignIssuanceCap - lifetimeDbIssuedCount)
+        )
       : totalRemainingIssuanceCapacity;
   const inventoryExhausted =
     rewardDefsRes.rows.length > 0 &&

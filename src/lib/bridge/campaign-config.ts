@@ -267,9 +267,11 @@ export function isWithinLocalBusinessWindow(params: {
 }): { eligible: boolean; localClock: LocalBusinessClock } {
   const localClock = getLocalBusinessClock(params.now, params.businessTimezone);
   const dayMatches = params.eligibleWeekdays.includes(localClock.weekday);
+  // 1439 (23:59 / 11:59 PM) is the maximum HTML time-input value and represents end-of-day inclusive.
+  const effectiveEndMinute = params.windowEndMinute >= 1439 ? 1440 : params.windowEndMinute;
   const timeMatches =
     localClock.minuteOfDay >= params.windowStartMinute &&
-    localClock.minuteOfDay < params.windowEndMinute;
+    localClock.minuteOfDay < effectiveEndMinute;
   return {
     eligible: dayMatches && timeMatches,
     localClock,
@@ -280,12 +282,12 @@ export function isWithinLocalBusinessWindow(params: {
  * Fail-closed default-off feature flag for synthetic `/play/*` local previews.
  *
  * Guarantees synthetic fictional merchant previews can NEVER become publicly
- * accessible in a Vercel production build, even if a developer forgets a flag.
+ * accessible in a production runtime, even if a developer forgets a flag.
  */
 export function isBridgeSyntheticPreviewsEnabled(
   env: Record<string, string | undefined> = process.env
 ): boolean {
-  if (env.VERCEL_ENV === 'production') {
+  if (env.VERCEL_ENV === 'production' || env.BRIDGE_RUNTIME_ENV === 'production') {
     return false;
   }
   return env.BRIDGE_SYNTHETIC_PREVIEWS_ENABLED === 'true';

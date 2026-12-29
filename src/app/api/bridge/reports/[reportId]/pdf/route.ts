@@ -56,11 +56,7 @@ export async function GET(
 
   let report;
   try {
-    report = await loadStoredCampaignReport(
-      adapter,
-      reportId,
-      isAdmin ? null : session.activeMerchantId
-    );
+    report = await loadStoredCampaignReport(adapter, reportId, null);
   } catch (err) {
     console.error('[Bridge PDF report load error]', err);
     return NextResponse.json({ error: 'Failed to load campaign report.' }, { status: 500 });
@@ -70,11 +66,24 @@ export async function GET(
     return NextResponse.json({ error: 'Report not found or access denied.' }, { status: 404 });
   }
 
+  // Enforce strict tenant isolation before revealing existence of another merchant's report
+  if (
+    !isAdmin &&
+    !session.principal.memberships.some(
+      (m) => m.isActive && m.merchantId === report.merchantId
+    )
+  ) {
+    return NextResponse.json({ error: 'Report not found or access denied.' }, { status: 404 });
+  }
+
   const authz = authorizeBridgeOperation({
     principal: session.principal,
     permission: 'report:view_financials',
     targetMerchantId: report.merchantId,
-    targetLocationId: session.activeLocationId ?? undefined,
+    targetLocationId:
+      report.merchantId === session.activeMerchantId
+        ? (session.activeLocationId ?? undefined)
+        : undefined,
   });
   if (!authz.allowed) {
     return NextResponse.json(

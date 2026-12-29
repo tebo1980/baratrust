@@ -327,49 +327,58 @@ export default function MerchantDashboardClient({
   const handleTogglePause = async (action: 'pause' | 'resume') => {
     if (!dashboard?.scope.campaignId) return;
     setActionNotice(null);
-    const res = await fetch('/api/bridge/merchant/dashboard', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        merchantId,
-        campaignId: dashboard.scope.campaignId,
-        action,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setErrorMsg(data.error || 'Could not update campaign status.');
-      return;
+    setErrorMsg(null);
+    try {
+      const res = await fetch('/api/bridge/merchant/dashboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          merchantId,
+          campaignId: dashboard.scope.campaignId,
+          action,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Could not update campaign status.');
+        return;
+      }
+      setActionNotice(`Campaign ${action === 'pause' ? 'paused' : 'resumed'} cleanly.`);
+      await fetchDashboard();
+    } catch {
+      setErrorMsg('Connection error while updating campaign status.');
     }
-    setActionNotice(`Campaign ${action === 'pause' ? 'paused' : 'resumed'} cleanly.`);
-    await fetchDashboard();
   };
 
   const handleStaffUpsert = async (e: React.FormEvent) => {
     e.preventDefault();
     setActionNotice(null);
     setErrorMsg(null);
-    const res = await fetch('/api/bridge/merchant/staff', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        merchantId,
-        action: 'upsert_member',
-        displayName: newStaffName,
-        email: newStaffEmail,
-        role: newStaffRole,
-        locationId: newStaffRole === 'merchant_owner' ? null : newStaffLocId || null,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setErrorMsg(data.error || 'Failed to add staff member.');
-      return;
+    try {
+      const res = await fetch('/api/bridge/merchant/staff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          merchantId,
+          action: 'upsert_member',
+          displayName: newStaffName,
+          email: newStaffEmail,
+          role: newStaffRole,
+          locationId: newStaffRole === 'merchant_owner' ? null : newStaffLocId || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Failed to add staff member.');
+        return;
+      }
+      setNewStaffName('');
+      setNewStaffEmail('');
+      setActionNotice('Authorized staff member saved.');
+      await fetchDashboard();
+    } catch {
+      setErrorMsg('Connection error while saving staff member.');
     }
-    setNewStaffName('');
-    setNewStaffEmail('');
-    setActionNotice('Authorized staff member saved.');
-    await fetchDashboard();
   };
 
   const handleStaffToggleActive = async (membershipId: string, currentlyActive: boolean) => {
@@ -1050,7 +1059,8 @@ export default function MerchantDashboardClient({
                         max={100}
                         value={incPct}
                         onChange={(e) => {
-                          setIncPct(Number(e.target.value));
+                          const v = Number(e.target.value);
+                          setIncPct(Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 0);
                           setUseCustomAssumptions(true);
                         }}
                         className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
@@ -1067,7 +1077,8 @@ export default function MerchantDashboardClient({
                         max={100}
                         value={marginPct}
                         onChange={(e) => {
-                          setMarginPct(Number(e.target.value));
+                          const v = Number(e.target.value);
+                          setMarginPct(Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 0);
                           setUseCustomAssumptions(true);
                         }}
                         className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"

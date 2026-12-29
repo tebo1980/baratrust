@@ -82,7 +82,9 @@ export async function POST(req: Request) {
   }
 
   const targetMerchantId = parsed.data.merchantId ?? staffSession.activeMerchantId;
-  const targetLocationId = parsed.data.locationId ?? staffSession.activeLocationId;
+  const targetLocationId =
+    parsed.data.locationId ??
+    (targetMerchantId === staffSession.activeMerchantId ? staffSession.activeLocationId : null);
 
   if (!targetMerchantId || !targetLocationId) {
     return NextResponse.json(

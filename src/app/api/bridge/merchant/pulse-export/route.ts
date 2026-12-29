@@ -48,7 +48,10 @@ export async function GET(req: Request) {
     principal: session.principal,
     permission: 'report:view_financials',
     targetMerchantId: merchantId,
-    targetLocationId: session.activeLocationId ?? undefined,
+    targetLocationId:
+      merchantId === session.activeMerchantId
+        ? (session.activeLocationId ?? undefined)
+        : undefined,
   });
   if (!authz.allowed) {
     return NextResponse.json(
@@ -57,17 +60,25 @@ export async function GET(req: Request) {
     );
   }
 
-  const dashboard = await loadMerchantDashboardAnalytics(adapter, {
-    merchantId,
-    campaignId,
-    now: resolveBridgeServerClock(req),
-  });
-  if (!dashboard) {
-    return NextResponse.json({ error: 'Merchant or campaign not found.' }, { status: 404 });
-  }
+  try {
+    const dashboard = await loadMerchantDashboardAnalytics(adapter, {
+      merchantId,
+      campaignId,
+      now: resolveBridgeServerClock(req),
+    });
+    if (!dashboard) {
+      return NextResponse.json({ error: 'Merchant or campaign not found.' }, { status: 404 });
+    }
 
-  const handoff = buildBusinessPulseHandoffExport(dashboard);
-  return NextResponse.json(handoff, {
-    headers: { 'Cache-Control': 'no-store' },
-  });
+    const handoff = buildBusinessPulseHandoffExport(dashboard);
+    return NextResponse.json(handoff, {
+      headers: { 'Cache-Control': 'no-store' },
+    });
+  } catch (err) {
+    console.error('[BRIDGE_MERCHANT_PULSE_EXPORT_ERROR]', err);
+    return NextResponse.json(
+      { error: 'Failed to generate Business Pulse export.' },
+      { status: 500 }
+    );
+  }
 }

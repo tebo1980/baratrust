@@ -200,6 +200,18 @@ export const createGuidedCampaignSchema = z
         message: `Maximum reward exposure (${maxRewardExposure} cents) exceeds configured cap (${data.maxPromotionalExposureCents} cents).`,
       });
     }
+    if (
+      data.activateImmediately &&
+      data.experienceTemplate === 'mystery-lantern' &&
+      !data.allowRandomizedLive
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['allowRandomizedLive'],
+        message:
+          'Randomized mystery-lantern campaigns cannot be activated immediately unless allowRandomizedLive is explicitly enabled.',
+      });
+    }
   });
 
 export type CreateGuidedCampaignInput = z.infer<typeof createGuidedCampaignSchema>;
@@ -395,6 +407,20 @@ export async function createGuidedCampaign(
 ) {
   const input = createGuidedCampaignSchema.parse(rawInput);
   return withBridgeTransaction(adapter, async (tx) => {
+    const locRes = await tx.query<{ id: string; is_active: boolean }>(
+      `SELECT id, is_active
+         FROM bridge_locations
+        WHERE id = $1 AND merchant_id = $2`,
+      [input.locationId, input.merchantId]
+    );
+    const location = locRes.rows[0];
+    if (!location) {
+      throw new Error('Selected location does not belong to this merchant.');
+    }
+    if (!location.is_active) {
+      throw new Error('Cannot create a campaign for an inactive merchant location.');
+    }
+
     const status: BridgeCampaignStatus = input.activateImmediately ? 'active' : 'draft';
     const campRes = await tx.query<{ id: string; slug: string; status: string }>(
       `INSERT INTO bridge_campaigns (
@@ -864,6 +890,13 @@ export async function updateCampaignNotesAndPulseContext(
     pulseContext?: Record<string, string>;
   }
 ) {
+  if (
+    params.additionalMerchantExpensesCents !== undefined &&
+    (!Number.isInteger(params.additionalMerchantExpensesCents) ||
+      params.additionalMerchantExpensesCents < 0)
+  ) {
+    throw new Error('Additional merchant expenses must be a non-negative integer (cents).');
+  }
   return withBridgeTransaction(adapter, async (tx) => {
     const res = await tx.query<{ id: string; merchant_id: string }>(
       `UPDATE bridge_campaigns
@@ -1030,10 +1063,28 @@ export async function logOperatorDeliveryTime(
     note?: string;
   }
 ) {
+  const ALLOWED_ACTIVITY_CATEGORIES = new Set([
+    'onboarding',
+    'configuration',
+    'design_preview',
+    'qa_launch',
+    'support',
+    'reporting',
+  ]);
+  if (!ALLOWED_ACTIVITY_CATEGORIES.has(params.activityCategory)) {
+    throw new Error('Invalid delivery activity category.');
+  }
   if (!Number.isInteger(params.minutesSpent) || params.minutesSpent < 1 || params.minutesSpent > 1440) {
     throw new Error('minutesSpent must be an integer between 1 and 1440.');
   }
   return withBridgeTransaction(adapter, async (tx) => {
+    const campCheck = await tx.query<{ id: string }>(
+      `SELECT id FROM bridge_campaigns WHERE id = $1 AND merchant_id = $2`,
+      [params.campaignId, params.merchantId]
+    );
+    if (!campCheck.rows[0]) {
+      throw new Error('Campaign not found for this merchant.');
+    }
     const res = await tx.query<{ id: string }>(
       `INSERT INTO bridge_operator_delivery_logs (
          merchant_id, campaign_id, actor_user_id, activity_category, minutes_spent, note
@@ -1163,6 +1214,7 @@ export async function createCampaignReportDraft(
     const periodStart = params.reportingPeriodStartIso || camp?.startsAtIso || now.toISOString();
     const periodEnd = params.reportingPeriodEndIso || now.toISOString();
 
+    const isFictional = params.isFictionalTestData ?? true;
     const commentary: OperatorReportCommentary = {
       executiveSummaryNote: params.operatorCommentary?.executiveSummaryNote ?? '',
       customRecommendationsNote: params.operatorCommentary?.customRecommendationsNote ?? '',
@@ -1171,7 +1223,7 @@ export async function createCampaignReportDraft(
       ...(params.operatorCommentary?.preparedByDisplayName
         ? { preparedByDisplayName: params.operatorCommentary.preparedByDisplayName }
         : {}),
-      ...(params.operatorCommentary?.reviewerDisplayName
+      ...(isFictional && params.operatorCommentary?.reviewerDisplayName
         ? { reviewerDisplayName: params.operatorCommentary.reviewerDisplayName }
         : {}),
     };
@@ -1200,7 +1252,7 @@ export async function createCampaignReportDraft(
         JSON.stringify(dashboard),
         JSON.stringify(dashboard.intelligence),
         JSON.stringify(commentary),
-        params.isFictionalTestData ?? true,
+        isFictional,
         actorUserId,
         now.toISOString(),
       ]
@@ -1220,7 +1272,6 @@ export async function createCampaignReportDraft(
       metadata: { campaignId: params.campaignId, versionNumber },
     });
 
-    const isFictional = params.isFictionalTestData ?? true;
     const preparedByName =
       resolveCustomerFacingReviewerName(actorRes.rows[0]?.display_name ?? 'BaraTrust Operations Team', {
         isFictionalTestData: isFictional,
@@ -1261,9 +1312,10 @@ export async function updateDraftReportCommentary(
       id: string;
       merchant_id: string;
       status: string;
+      is_fictional_test_data: boolean;
       operator_commentary_json: OperatorReportCommentary;
     }>(
-      `SELECT id, merchant_id, status, operator_commentary_json
+      `SELECT id, merchant_id, status, is_fictional_test_data, operator_commentary_json
          FROM bridge_campaign_reports
         WHERE id = $1
         FOR UPDATE`,
@@ -1277,10 +1329,37 @@ export async function updateDraftReportCommentary(
       );
     }
 
+    const isFictional = Boolean(existing.is_fictional_test_data);
+    const sanitizedPatch: Partial<OperatorReportCommentary> = {};
+    if (typeof params.operatorCommentary.executiveSummaryNote === 'string') {
+      sanitizedPatch.executiveSummaryNote = params.operatorCommentary.executiveSummaryNote;
+    }
+    if (typeof params.operatorCommentary.customRecommendationsNote === 'string') {
+      sanitizedPatch.customRecommendationsNote = params.operatorCommentary.customRecommendationsNote;
+    }
+    if (typeof params.operatorCommentary.merchantQuestionsNote === 'string') {
+      sanitizedPatch.merchantQuestionsNote = params.operatorCommentary.merchantQuestionsNote;
+    }
+    if (typeof params.operatorCommentary.limitationsDisclosure === 'string') {
+      sanitizedPatch.limitationsDisclosure = params.operatorCommentary.limitationsDisclosure;
+    }
+    if (typeof params.operatorCommentary.preparedByDisplayName === 'string') {
+      sanitizedPatch.preparedByDisplayName = params.operatorCommentary.preparedByDisplayName;
+    }
+    if (isFictional && typeof params.operatorCommentary.reviewerDisplayName === 'string') {
+      sanitizedPatch.reviewerDisplayName = params.operatorCommentary.reviewerDisplayName;
+    }
+
     const merged: OperatorReportCommentary = {
       ...existing.operator_commentary_json,
-      ...params.operatorCommentary,
+      ...sanitizedPatch,
     };
+    delete merged.humanReviewConfirmed;
+    delete merged.approvalKind;
+    delete merged.authenticatedReviewerName;
+    if (!isFictional) {
+      delete merged.reviewerDisplayName;
+    }
 
     await tx.query(
       `UPDATE bridge_campaign_reports

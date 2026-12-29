@@ -30,3 +30,4 @@ import './bridge-phase3f81-polish-governance.test';
 import './bridge-phase3f9-qr-and-naming.test';
 import './bridge-phase3f91-scanner-lifecycle.test';
 import './bridge-phase3f92-repeat-claim-cooldown.test';
+import './bridge-code-scan-pass2.test';

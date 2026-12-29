@@ -17,7 +17,7 @@ function getAudioContext(): AudioContext | null {
     sharedAudioContext = new AudioCtx();
   }
   if (sharedAudioContext.state === 'suspended') {
-    void sharedAudioContext.resume();
+    sharedAudioContext.resume().catch(() => {});
   }
   return sharedAudioContext;
 }

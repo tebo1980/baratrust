@@ -112,7 +112,11 @@ export default function middleware(req: any, evt: any) {
 
   const isProdRuntime =
     process.env.VERCEL_ENV === 'production' || process.env.BRIDGE_RUNTIME_ENV === 'production';
-  if (!isProdRuntime && (process.env.NODE_ENV === 'test' || process.env.TEST_ENV === 'true')) {
+  if (
+    !isProdRuntime &&
+    !isStagingOrPreview &&
+    (process.env.NODE_ENV === 'test' || process.env.TEST_ENV === 'true')
+  ) {
     return attachStagingHeaders(NextResponse.next());
   }
   return clerkHandler(req, evt);

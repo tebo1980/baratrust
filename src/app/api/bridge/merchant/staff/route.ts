@@ -55,48 +55,53 @@ export async function GET(req: Request) {
     );
   }
 
-  const rows = await withBridgeTransaction(adapter, async (tx) => {
-    const staffRes = await tx.query<{
-      id: string;
-      user_id: string;
-      display_name: string;
-      email: string;
-      role: string;
-      location_id: string | null;
-      location_name: string | null;
-      is_active: boolean;
-      revoked_at: Date | string | null;
-    }>(
-      `SELECT sm.id, sm.user_id, u.display_name, u.email, sm.role,
-              sm.location_id, l.name AS location_name, sm.is_active, sm.revoked_at
-         FROM bridge_staff_memberships sm
-         JOIN bridge_users u ON u.id = sm.user_id
-         LEFT JOIN bridge_locations l ON l.id = sm.location_id AND l.merchant_id = sm.merchant_id
-        WHERE sm.merchant_id = $1
-        ORDER BY sm.role ASC, u.display_name ASC`,
-      [merchantId]
-    );
-    const locRes = await tx.query<{ id: string; name: string }>(
-      `SELECT id, name FROM bridge_locations WHERE merchant_id = $1 ORDER BY created_at ASC`,
-      [merchantId]
-    );
-    return {
-      locations: locRes.rows,
-      staff: staffRes.rows.map((r) => ({
-        id: r.id,
-        userId: r.user_id,
-        displayName: r.display_name,
-        email: r.email,
-        role: r.role,
-        locationId: r.location_id,
-        locationName: r.location_name,
-        isActive: Boolean(r.is_active),
-        revokedAtIso: r.revoked_at ? new Date(r.revoked_at).toISOString() : null,
-      })),
-    };
-  });
+  try {
+    const rows = await withBridgeTransaction(adapter, async (tx) => {
+      const staffRes = await tx.query<{
+        id: string;
+        user_id: string;
+        display_name: string;
+        email: string;
+        role: string;
+        location_id: string | null;
+        location_name: string | null;
+        is_active: boolean;
+        revoked_at: Date | string | null;
+      }>(
+        `SELECT sm.id, sm.user_id, u.display_name, u.email, sm.role,
+                sm.location_id, l.name AS location_name, sm.is_active, sm.revoked_at
+           FROM bridge_staff_memberships sm
+           JOIN bridge_users u ON u.id = sm.user_id
+           LEFT JOIN bridge_locations l ON l.id = sm.location_id AND l.merchant_id = sm.merchant_id
+          WHERE sm.merchant_id = $1
+          ORDER BY sm.role ASC, u.display_name ASC`,
+        [merchantId]
+      );
+      const locRes = await tx.query<{ id: string; name: string }>(
+        `SELECT id, name FROM bridge_locations WHERE merchant_id = $1 ORDER BY created_at ASC`,
+        [merchantId]
+      );
+      return {
+        locations: locRes.rows,
+        staff: staffRes.rows.map((r) => ({
+          id: r.id,
+          userId: r.user_id,
+          displayName: r.display_name,
+          email: r.email,
+          role: r.role,
+          locationId: r.location_id,
+          locationName: r.location_name,
+          isActive: Boolean(r.is_active),
+          revokedAtIso: r.revoked_at ? new Date(r.revoked_at).toISOString() : null,
+        })),
+      };
+    });
 
-  return NextResponse.json(rows, { headers: { 'Cache-Control': 'no-store, max-age=0' } });
+    return NextResponse.json(rows, { headers: { 'Cache-Control': 'no-store, max-age=0' } });
+  } catch (err) {
+    console.error('[BRIDGE_MERCHANT_STAFF_GET_ERROR]', err);
+    return NextResponse.json({ error: 'Failed to load staff memberships.' }, { status: 500 });
+  }
 }
 
 export async function POST(req: Request) {

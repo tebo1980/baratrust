@@ -45,8 +45,16 @@ export default async function MerchantDashboardPage({
       ? searchParams.campaignId.trim()
       : '';
 
+  const canSelectRequestedMerchant = Boolean(
+    validatedMerchantParam &&
+      (staffSession?.principal.isBaratrustAdmin ||
+        staffSession?.principal.memberships.some(
+          (m) => m.isActive && m.revokedAt === null && m.merchantId === validatedMerchantParam
+        ))
+  );
+
   const targetMerchantId =
-    (staffSession?.principal.isBaratrustAdmin && validatedMerchantParam) ||
+    (canSelectRequestedMerchant ? validatedMerchantParam : null) ||
     staffSession?.activeMerchantId ||
     undefined;
 
@@ -54,7 +62,10 @@ export default async function MerchantDashboardPage({
     principal: staffSession?.principal,
     permission: 'report:view_financials',
     targetMerchantId,
-    targetLocationId: staffSession?.activeLocationId ?? undefined,
+    targetLocationId:
+      targetMerchantId === staffSession?.activeMerchantId
+        ? (staffSession?.activeLocationId ?? undefined)
+        : undefined,
   });
 
   if (!staffSession) {

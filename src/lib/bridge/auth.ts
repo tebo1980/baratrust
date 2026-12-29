@@ -190,29 +190,37 @@ export function authorizeBridgeOperation(
     };
   }
 
-  const activeMembership = matchingMerchantMemberships.find(
+  const activeMemberships = matchingMerchantMemberships.filter(
     (m) => m.isActive && m.revokedAt === null
   );
-  if (!activeMembership) {
+  if (activeMemberships.length === 0) {
     return { allowed: false, httpStatus: 403, reason: 'membership_revoked' };
   }
 
-  // Enforce role permission matrix
-  if (!roleHasBridgePermission(activeMembership.role, permission)) {
+  // Enforce role permission matrix across all active memberships for this merchant
+  const permittedMemberships = activeMemberships.filter((m) =>
+    roleHasBridgePermission(m.role, permission)
+  );
+  if (permittedMemberships.length === 0) {
     return { allowed: false, httpStatus: 403, reason: 'insufficient_role_permission' };
   }
 
-  // Enforce location isolation for location-scoped staff
-  if (activeMembership.locationId !== null) {
-    if (!targetLocationId || activeMembership.locationId !== targetLocationId) {
-      return { allowed: false, httpStatus: 403, reason: 'cross_location_denied' };
-    }
+  // Enforce location isolation across all permitted memberships (merchant-wide null or matching locationId).
+  // When no specific targetLocationId is requested, prefer a merchant-wide membership if present
+  // and otherwise fall back to the first permitted location-scoped membership (returning its locationId).
+  const matchingLocationMembership = targetLocationId
+    ? permittedMemberships.find(
+        (m) => m.locationId === null || m.locationId === targetLocationId
+      )
+    : permittedMemberships.find((m) => m.locationId === null) ?? permittedMemberships[0];
+  if (!matchingLocationMembership) {
+    return { allowed: false, httpStatus: 403, reason: 'cross_location_denied' };
   }
 
   return {
     allowed: true,
-    effectiveRole: activeMembership.role,
-    scopedMerchantId: activeMembership.merchantId,
-    scopedLocationId: activeMembership.locationId ?? targetLocationId ?? null,
+    effectiveRole: matchingLocationMembership.role,
+    scopedMerchantId: matchingLocationMembership.merchantId,
+    scopedLocationId: matchingLocationMembership.locationId ?? targetLocationId ?? null,
   };
 }

@@ -1398,7 +1398,9 @@ export async function lookupRewardForMerchant(
       merchant_id: string;
       location_id: string;
       merchant_name: string;
+      merchant_status: string;
       location_name: string;
+      location_active: boolean;
       campaign_name: string;
       campaign_status: string;
       existing_reward_policy_on_stop: string;
@@ -1430,7 +1432,8 @@ export async function lookupRewardForMerchant(
       redemption_recorded_at: Date | string | null;
     }>(
       `SELECT ir.id AS issued_reward_id, ir.campaign_id, ir.merchant_id,
-              c.location_id, m.business_name AS merchant_name, l.name AS location_name,
+              c.location_id, m.business_name AS merchant_name, m.status AS merchant_status,
+              l.name AS location_name, l.is_active AS location_active,
               c.name AS campaign_name, c.status AS campaign_status,
               COALESCE(to_jsonb(c)->>'existing_reward_policy_on_stop', 'honor_issued_valid') AS existing_reward_policy_on_stop,
               c.starts_at AS campaign_starts_at, c.ends_at AS campaign_ends_at,
@@ -1553,6 +1556,17 @@ export async function lookupRewardForMerchant(
         statusCode: 'expired',
         headline: 'Reward Expired',
         detail: 'This reward passed its expiration timestamp and can no longer be redeemed.',
+        canRedeem: false,
+        reward: rewardPayload,
+      };
+    }
+
+    if (row.merchant_status !== 'active' || !row.location_active) {
+      return {
+        tone: 'red',
+        statusCode: 'campaign_inactive',
+        headline: 'Merchant or Location Inactive',
+        detail: 'This business or location is no longer active for reward redemptions.',
         canRedeem: false,
         reward: rewardPayload,
       };
@@ -1708,6 +1722,8 @@ export async function recordAtomicRedemptionAndTransaction(
     const campRes = await tx.query<{
       id: string;
       status: string;
+      merchant_status: string;
+      location_active: boolean;
       existing_reward_policy_on_stop: string;
       location_id: string;
       starts_at: Date | string;
@@ -1718,10 +1734,14 @@ export async function recordAtomicRedemptionAndTransaction(
       window_end_minute: number | null;
     }>(
       `SELECT c.id, c.status,
+              m.status AS merchant_status,
+              l.is_active AS location_active,
               COALESCE(to_jsonb(c)->>'existing_reward_policy_on_stop', 'honor_issued_valid') AS existing_reward_policy_on_stop,
               c.location_id, c.starts_at, c.ends_at, c.business_timezone,
               cfg.eligible_weekdays, cfg.window_start_minute, cfg.window_end_minute
          FROM bridge_campaigns c
+         JOIN bridge_merchants m ON m.id = c.merchant_id
+         JOIN bridge_locations l ON l.id = c.location_id AND l.merchant_id = c.merchant_id
          LEFT JOIN bridge_campaign_configs cfg ON cfg.campaign_id = c.id AND cfg.merchant_id = c.merchant_id
         WHERE c.id = $1 AND c.merchant_id = $2
         FOR SHARE OF c`,
@@ -1734,6 +1754,13 @@ export async function recordAtomicRedemptionAndTransaction(
         ok: false,
         reason: 'campaign_not_found',
         message: 'Campaign not found for this merchant.',
+      };
+    }
+    if (camp.merchant_status !== 'active' || !camp.location_active) {
+      return {
+        ok: false,
+        reason: 'campaign_inactive',
+        message: 'This merchant or business location is no longer active for redemptions.',
       };
     }
     if (camp.status === 'paused') {

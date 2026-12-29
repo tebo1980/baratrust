@@ -63,18 +63,32 @@ export async function POST(req: Request) {
       if (!campaignCheck.ok) {
         return NextResponse.json({ error: campaignCheck.error }, { status: 400 });
       }
+      const reportingPeriodStartIso =
+        typeof body.reportingPeriodStartIso === 'string' && body.reportingPeriodStartIso.trim()
+          ? body.reportingPeriodStartIso.trim()
+          : undefined;
+      const reportingPeriodEndIso =
+        typeof body.reportingPeriodEndIso === 'string' && body.reportingPeriodEndIso.trim()
+          ? body.reportingPeriodEndIso.trim()
+          : undefined;
+      if (reportingPeriodStartIso && Number.isNaN(Date.parse(reportingPeriodStartIso))) {
+        return NextResponse.json(
+          { error: 'Invalid reportingPeriodStartIso timestamp format.' },
+          { status: 400 }
+        );
+      }
+      if (reportingPeriodEndIso && Number.isNaN(Date.parse(reportingPeriodEndIso))) {
+        return NextResponse.json(
+          { error: 'Invalid reportingPeriodEndIso timestamp format.' },
+          { status: 400 }
+        );
+      }
       const defaultIsFictional = resolveBridgeRuntimeEnvironmentMode() !== 'production';
       const draft = await createCampaignReportDraft(adapter, session.bridgeUserId, {
         merchantId: merchantCheck.value,
         campaignId: campaignCheck.value,
-        reportingPeriodStartIso:
-          typeof body.reportingPeriodStartIso === 'string'
-            ? body.reportingPeriodStartIso
-            : undefined,
-        reportingPeriodEndIso:
-          typeof body.reportingPeriodEndIso === 'string'
-            ? body.reportingPeriodEndIso
-            : undefined,
+        reportingPeriodStartIso,
+        reportingPeriodEndIso,
         assumptionsOverride: body.assumptionsOverride as
           | Parameters<typeof createCampaignReportDraft>[2]['assumptionsOverride']
           | undefined,

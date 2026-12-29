@@ -57,7 +57,10 @@ export async function GET(req: Request) {
     principal: session.principal,
     permission: 'report:view_financials',
     targetMerchantId: requestedMerchantId,
-    targetLocationId: session.activeLocationId ?? undefined,
+    targetLocationId:
+      requestedMerchantId === session.activeMerchantId
+        ? (session.activeLocationId ?? undefined)
+        : undefined,
   });
   if (!authz.allowed) {
     return NextResponse.json(
@@ -72,6 +75,12 @@ export async function GET(req: Request) {
   }
   const dateFromIso = url.searchParams.get('dateFrom')?.trim() || null;
   const dateToIso = url.searchParams.get('dateTo')?.trim() || null;
+  if (dateFromIso && Number.isNaN(Date.parse(dateFromIso))) {
+    return NextResponse.json({ error: 'Invalid dateFrom timestamp format.' }, { status: 400 });
+  }
+  if (dateToIso && Number.isNaN(Date.parse(dateToIso))) {
+    return NextResponse.json({ error: 'Invalid dateTo timestamp format.' }, { status: 400 });
+  }
   const datasetScope =
     url.searchParams.get('datasetScope') === 'historical_baseline_only'
       ? 'historical_baseline_only'
@@ -170,7 +179,10 @@ export async function POST(req: Request) {
     principal: session.principal,
     permission: 'campaign:pause_own',
     targetMerchantId: merchantId,
-    targetLocationId: session.activeLocationId ?? undefined,
+    targetLocationId:
+      merchantId === session.activeMerchantId
+        ? (session.activeLocationId ?? undefined)
+        : undefined,
   });
   if (!authz.allowed) {
     return NextResponse.json(

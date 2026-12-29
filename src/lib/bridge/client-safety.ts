@@ -74,7 +74,7 @@ export function resolveCampaignPreviewContext(input: {
   return { isSyntheticPreview: false, previewEnvironment: 'production' };
 }
 
-const UUID_PATTERN = /^[0-9a-f-]{36}$/i;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * DEF-002: Resolves target merchant scope for `/api/bridge/merchant/recent`.

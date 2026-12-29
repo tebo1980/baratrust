@@ -85,8 +85,9 @@ export function sanitizeBridgeSignInRedirectUrl(
 }
 
 export function buildSignInUrlWithRedirect(targetPath: string): string {
-  const safePath = targetPath.startsWith('/') && !targetPath.startsWith('//')
-    ? targetPath
-    : '/merchant/redeem';
+  const safePath =
+    targetPath.startsWith('/') && !targetPath.startsWith('//') && !targetPath.startsWith('/\\')
+      ? targetPath
+      : '/merchant/redeem';
   return `/sign-in?redirect_url=${encodeURIComponent(safePath)}`;
 }

@@ -9,8 +9,10 @@ import {
 } from '@/lib/bridge/campaign-config';
 import {
   computeNextEligibleAt,
+  evaluateCustomerClaimAvailability,
   evaluateParticipationEligibility,
   type BridgeParticipationPolicy,
+  type CustomerClaimAvailability,
   type EligibilityDecision,
   type ExistingRewardSummary,
 } from '@/lib/bridge/cooldown';
@@ -167,6 +169,7 @@ export type IssueServerRewardResult =
       reward: CustomerIssuedRewardTicket;
       existingRewards: CustomerIssuedRewardTicket[];
       cooldown: EligibilityDecision;
+      claimAvailability: CustomerClaimAvailability;
       campaign: ServerCampaignPublicSummary;
     }
   | {
@@ -752,6 +755,7 @@ export async function getCustomerCampaignSessionState(
     campaignSlug: string;
     sessionTokenHash: string | null;
     now?: Date;
+    allowSyntheticPreview?: boolean;
   }
 ): Promise<
   | {
@@ -761,6 +765,7 @@ export async function getCustomerCampaignSessionState(
       existingRewards: CustomerIssuedRewardTicket[];
       activeReward: CustomerIssuedRewardTicket | null;
       cooldown: EligibilityDecision;
+      claimAvailability: CustomerClaimAvailability;
     }
   | { found: false }
 > {
@@ -867,6 +872,21 @@ export async function getCustomerCampaignSessionState(
       existingRewards: toCooldownSummaries(tickets),
     });
 
+    const isRandomizedCampaign =
+      camp.experience_template === 'mystery-lantern' || rewardDefs.rows.length > 1;
+    const randomizedBlocked =
+      isRandomizedCampaign && !camp.allow_randomized_live && !params.allowSyntheticPreview;
+
+    const claimAvailability = evaluateCustomerClaimAvailability({
+      campaignStatus: camp.campaign_status,
+      startsAtIso: summary.startsAtIso,
+      endsAtIso: summary.endsAtIso,
+      now,
+      inventoryExhausted: !anyAvailable,
+      randomizedBlocked,
+      cooldown,
+    });
+
     // Prefer the most recent available/unexpired reward if present, otherwise most recent reward
     const activeReward =
       tickets.find((t) => t.effectiveStatus === 'available') ?? tickets[0] ?? null;
@@ -878,6 +898,7 @@ export async function getCustomerCampaignSessionState(
       existingRewards: tickets,
       activeReward,
       cooldown,
+      claimAvailability,
     };
   });
 }
@@ -1040,6 +1061,32 @@ export async function issueServerReward(
     if (!eligibility.canClaimNew && existingTickets.length > 0) {
       const restored =
         existingTickets.find((t) => t.effectiveStatus === 'available') ?? existingTickets[0];
+      const totalIssuedNow = allRewardsRes.rows.reduce((s, r) => s + Number(r.issued_count), 0);
+      const capHitNow =
+        camp.campaign_issuance_cap !== null &&
+        camp.campaign_issuance_cap !== undefined &&
+        totalIssuedNow >= Number(camp.campaign_issuance_cap);
+      const anyLeftNow =
+        !capHitNow &&
+        allRewardsRes.rows.some((r) => {
+          const unitExp = r.is_price_discount
+            ? Number(r.discount_cents)
+            : Number(r.physical_cogs_cents);
+          return (
+            Number(r.issued_count) < Number(r.max_inventory) &&
+            Number(camp.committed_exposure_cents) + unitExp <=
+              Number(camp.max_promotional_exposure_cents)
+          );
+        });
+      const claimAvailability = evaluateCustomerClaimAvailability({
+        campaignStatus: camp.campaign_status,
+        startsAtIso: summary.startsAtIso,
+        endsAtIso: summary.endsAtIso,
+        now,
+        inventoryExhausted: !anyLeftNow,
+        randomizedBlocked: false,
+        cooldown: eligibility,
+      });
       return {
         ok: true,
         newlyIssued: false,
@@ -1047,6 +1094,7 @@ export async function issueServerReward(
         reward: restored,
         existingRewards: existingTickets,
         cooldown: eligibility,
+        claimAvailability,
         campaign: summary,
       };
     }
@@ -1239,6 +1287,37 @@ export async function issueServerReward(
       existingRewards: toCooldownSummaries(updatedTickets),
     });
 
+    const newCommittedExposure = Number(expUpdate.rows[0].committed_exposure_cents);
+    const totalIssuedAfter = allRewardsRes.rows.reduce(
+      (s, r) => s + (r.id === chosen.id ? Number(invUpdate.rows[0].issued_count) : Number(r.issued_count)),
+      0
+    );
+    const capHitAfter =
+      camp.campaign_issuance_cap !== null &&
+      camp.campaign_issuance_cap !== undefined &&
+      totalIssuedAfter >= Number(camp.campaign_issuance_cap);
+    const anyLeftAfter =
+      !capHitAfter &&
+      allRewardsRes.rows.some((r) => {
+        const countAfter = r.id === chosen.id ? Number(invUpdate.rows[0].issued_count) : Number(r.issued_count);
+        const unitExp = r.is_price_discount
+          ? Number(r.discount_cents)
+          : Number(r.physical_cogs_cents);
+        return (
+          countAfter < Number(r.max_inventory) &&
+          newCommittedExposure + unitExp <= Number(camp.max_promotional_exposure_cents)
+        );
+      });
+    const claimAvailability = evaluateCustomerClaimAvailability({
+      campaignStatus: camp.campaign_status,
+      startsAtIso: summary.startsAtIso,
+      endsAtIso: summary.endsAtIso,
+      now,
+      inventoryExhausted: !anyLeftAfter,
+      randomizedBlocked: false,
+      cooldown: updatedCooldown,
+    });
+
     return {
       ok: true,
       newlyIssued: true,
@@ -1246,6 +1325,7 @@ export async function issueServerReward(
       reward: newTicket,
       existingRewards: updatedTickets,
       cooldown: updatedCooldown,
+      claimAvailability,
       campaign: summary,
     };
   });

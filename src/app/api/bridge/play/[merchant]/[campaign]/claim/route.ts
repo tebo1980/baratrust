@@ -145,6 +145,7 @@ export async function POST(
         reward: activeReward,
         existingRewards: enrichedRewards,
         cooldown: result.cooldown,
+        claimAvailability: result.claimAvailability,
         campaign: result.campaign,
       },
       {

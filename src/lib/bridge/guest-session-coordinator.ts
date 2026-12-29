@@ -482,13 +482,25 @@ export async function acquireCrossTabLock(
 }
 
 /**
- * Universal pre-claim verification decision helper (Phase 3F.3.2 / EDGE-2A & EDGE-2B).
+ * Universal pre-claim verification decision helper (Phase 3F.3.2 / EDGE-2A & EDGE-2B,
+ * refined in Phase 3F.9.2 for legitimate post-cooldown repeat claims).
+ *
  * Applies identically across ALL coordination modes (Web Locks, localStorage fallback,
  * storage unavailable, and previously established sessions) without trusting a cached boolean.
+ *
+ * CRITICAL (Phase 3F.9.2):
+ * - When `hasActiveReward` is true AND `canClaimAnother` is NOT true (e.g., an unredeemed
+ *   available reward exists, cooldown is active, campaign is unavailable, or one-per-campaign
+ *   limit was reached), returns `'restore_existing'` so duplicate claims never occur.
+ * - When `canClaimAnother` is explicitly `true` (server-authoritative `claimAvailability.canClaim`
+ *   confirms prior reward is terminal/non-blocking, cooldown expired, campaign is active, and
+ *   inventory is available), a terminal prior reward MUST NOT trap the customer in a
+ *   `'restore_existing'` reload loop — cookie verification proceeds normally to `'proceed_to_claim'`.
  */
 export function evaluatePreClaimSessionVerification(input: {
   probeSucceeded: boolean;
   hasActiveReward: boolean;
+  canClaimAnother?: boolean;
   guestCookieEstablished: boolean;
   alreadyAttemptedReinit: boolean;
 }):
@@ -500,7 +512,7 @@ export function evaluatePreClaimSessionVerification(input: {
   if (!input.probeSucceeded) {
     return 'block_verify_error';
   }
-  if (input.hasActiveReward) {
+  if (input.hasActiveReward && !input.canClaimAnother) {
     return 'restore_existing';
   }
   if (input.guestCookieEstablished) {
@@ -523,6 +535,7 @@ export function decideClaimActionAfterLockFailure(input: {
   failureReason: CrossTabLockFailure['reason'];
   probeSucceeded?: boolean;
   hasActiveRewardAfterSessionCheck: boolean;
+  canClaimAnother?: boolean;
   guestCookieEstablished: boolean;
 }):
   | 'restore_existing'
@@ -533,7 +546,7 @@ export function decideClaimActionAfterLockFailure(input: {
   if (input.probeSucceeded === false) {
     return 'block_verify_error';
   }
-  if (input.hasActiveRewardAfterSessionCheck) {
+  if (input.hasActiveRewardAfterSessionCheck && !input.canClaimAnother) {
     return 'restore_existing';
   }
   if (input.failureReason === 'contended_timeout') {

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
+import { isBridgeSyntheticPreviewsEnabled } from '@/lib/bridge/campaign-config';
 import {
   BRIDGE_GUEST_SESSION_COOKIE,
   createSignedGuestSessionToken,
@@ -54,6 +55,7 @@ export async function GET(
       campaignSlug: context.params.campaign,
       sessionTokenHash: verified.valid ? verified.sessionTokenHash : null,
       now,
+      allowSyntheticPreview: isBridgeSyntheticPreviewsEnabled(),
     });
 
     if (!state.found) {
@@ -83,6 +85,7 @@ export async function GET(
         activeReward,
         existingRewards: enrichedRewards,
         cooldown: state.cooldown,
+        claimAvailability: state.claimAvailability,
       },
       {
         status: 200,

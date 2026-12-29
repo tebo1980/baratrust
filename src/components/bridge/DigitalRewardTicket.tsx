@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { formatCentsUsd } from '@/lib/bridge/campaign-config';
 import { copyTextToClipboard } from '@/lib/bridge/client-safety';
-import { formatCountdownMmSs } from '@/lib/bridge/cooldown';
+import { formatCooldownRemainingReadable } from '@/lib/bridge/cooldown';
 import type { EffectiveTicketStatus } from '@/lib/bridge/transactions';
 
 export interface DigitalRewardTicketProps {
@@ -29,6 +29,7 @@ export interface DigitalRewardTicketProps {
   serverNowIso?: string | null;
   isRefreshingStatus?: boolean;
   onRefreshStatus?: () => void;
+  onCooldownElapsed?: () => void;
   onReplayAnimation?: () => void;
   extraAction?: React.ReactNode;
 }
@@ -114,6 +115,7 @@ export default function DigitalRewardTicket({
   serverNowIso,
   isRefreshingStatus = false,
   onRefreshStatus,
+  onCooldownElapsed,
   onReplayAnimation,
   extraAction,
 }: DigitalRewardTicketProps) {
@@ -121,6 +123,8 @@ export default function DigitalRewardTicket({
   const [savingImage, setSavingImage] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [remainingCooldownSec, setRemainingCooldownSec] = useState<number>(0);
+  const onCooldownElapsedRef = useRef(onCooldownElapsed);
+  onCooldownElapsedRef.current = onCooldownElapsed;
 
   // Live local ticking countdown anchored to serverNowIso (or client clock)
   useEffect(() => {
@@ -129,11 +133,23 @@ export default function DigitalRewardTicket({
       return;
     }
     const targetMs = Date.parse(cooldownNextEligibleAtIso);
+    if (!Number.isFinite(targetMs)) {
+      setRemainingCooldownSec(0);
+      return;
+    }
     const serverOffsetMs = serverNowIso ? Date.parse(serverNowIso) - Date.now() : 0;
+    let hadPositive = false;
+    let notifiedElapsed = false;
 
     const tick = () => {
       const approxNowMs = Date.now() + serverOffsetMs;
       const diffSec = Math.max(0, Math.ceil((targetMs - approxNowMs) / 1000));
+      if (diffSec > 0) {
+        hadPositive = true;
+      } else if (hadPositive && !notifiedElapsed) {
+        notifiedElapsed = true;
+        onCooldownElapsedRef.current?.();
+      }
       setRemainingCooldownSec(diffSec);
     };
 
@@ -144,6 +160,9 @@ export default function DigitalRewardTicket({
 
   const statusInfo = STATUS_META[status];
   const expiryReadable = formatExpiryReadable(expiresAtIso, businessTimezone);
+  const nextEligibleReadable = cooldownNextEligibleAtIso
+    ? formatExpiryReadable(cooldownNextEligibleAtIso, businessTimezone)
+    : null;
 
   const handleCopyCode = async () => {
     const result = await copyTextToClipboard(
@@ -340,8 +359,21 @@ export default function DigitalRewardTicket({
                 data-testid="bridge-cooldown-countdown"
                 className="font-mono font-bold text-slate-900"
               >
-                {formatCountdownMmSs(remainingCooldownSec)}
+                {formatCooldownRemainingReadable(remainingCooldownSec)}
               </span>
+              {nextEligibleReadable && (
+                <>
+                  {' '}
+                  (next eligible:{' '}
+                  <span
+                    data-testid="bridge-cooldown-next-eligible"
+                    className="font-semibold text-slate-900"
+                  >
+                    {nextEligibleReadable}
+                  </span>
+                  )
+                </>
+              )}
               .
             </p>
           )}

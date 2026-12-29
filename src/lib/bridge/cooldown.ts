@@ -173,6 +173,168 @@ export function formatCountdownMmSs(remainingSeconds: number): string {
 }
 
 /**
+ * Human-readable remaining cooldown formatter that handles multi-day cooldowns cleanly
+ * (e.g. `2d 04:15:30` for weekly campaigns, `23:59:12` for 24h, `04:59` for short demos).
+ */
+export function formatCooldownRemainingReadable(remainingSeconds: number): string {
+  const safe = Math.max(0, Math.ceil(remainingSeconds));
+  const days = Math.floor(safe / 86_400);
+  const remAfterDays = safe % 86_400;
+  if (days > 0) {
+    const hrs = Math.floor(remAfterDays / 3600);
+    const mins = Math.floor((remAfterDays % 3600) / 60);
+    const secs = remAfterDays % 60;
+    return `${days}d ${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return formatCountdownMmSs(safe);
+}
+
+export type CustomerClaimAvailabilityStatus =
+  | 'eligible'
+  | 'outstanding_reward_active'
+  | 'cooldown_active'
+  | 'one_per_campaign_reached'
+  | 'campaign_paused'
+  | 'campaign_ended'
+  | 'inventory_exhausted'
+  | 'campaign_unavailable';
+
+export interface CustomerClaimAvailability {
+  canClaim: boolean;
+  status: CustomerClaimAvailabilityStatus;
+  nextEligibleAtIso: string | null;
+  remainingCooldownSeconds: number;
+  headline: string;
+  message: string;
+}
+
+/**
+ * Pure server-authoritative synthesis combining per-session participation eligibility
+ * with campaign lifecycle, date boundaries, inventory/exposure limits, and randomized guards.
+ */
+export function evaluateCustomerClaimAvailability(input: {
+  campaignStatus: string;
+  startsAtIso: string;
+  endsAtIso: string;
+  now: Date;
+  inventoryExhausted: boolean;
+  randomizedBlocked?: boolean;
+  cooldown: EligibilityDecision;
+}): CustomerClaimAvailability {
+  const {
+    campaignStatus,
+    startsAtIso,
+    endsAtIso,
+    now,
+    inventoryExhausted,
+    randomizedBlocked = false,
+    cooldown,
+  } = input;
+
+  // 1. Permanent per-campaign limit always takes precedence for returning participants
+  if (cooldown.reason === 'one_per_campaign_reached') {
+    return {
+      canClaim: false,
+      status: 'one_per_campaign_reached',
+      nextEligibleAtIso: null,
+      remainingCooldownSeconds: 0,
+      headline: 'One Reward Per Campaign',
+      message:
+        'This promotion is limited to one reward per participant, and you have already received your permitted reward.',
+    };
+  }
+
+  // 2. Active unredeemed reward blocks duplicate issuance when allowMultipleOutstanding is false
+  if (cooldown.reason === 'outstanding_reward_active') {
+    return {
+      canClaim: false,
+      status: 'outstanding_reward_active',
+      nextEligibleAtIso: null,
+      remainingCooldownSeconds: 0,
+      headline: 'Current Pass Active',
+      message: 'Your current pass is still saved and ready to redeem before claiming another.',
+    };
+  }
+
+  // 3. Active cooldown timer blocks subsequent claim until nextEligibleAtIso
+  if (cooldown.reason === 'cooldown_active') {
+    return {
+      canClaim: false,
+      status: 'cooldown_active',
+      nextEligibleAtIso: cooldown.nextEligibleAtIso,
+      remainingCooldownSeconds: cooldown.remainingCooldownSeconds,
+      headline: 'Cooldown Active',
+      message: cooldown.friendlyMessage,
+    };
+  }
+
+  // 4. Campaign lifecycle, schedule date range, randomized gate, and inventory/exposure checks
+  if (campaignStatus === 'paused') {
+    return {
+      canClaim: false,
+      status: 'campaign_paused',
+      nextEligibleAtIso: null,
+      remainingCooldownSeconds: 0,
+      headline: 'Campaign Temporarily Paused',
+      message:
+        'New reward claims are temporarily paused by the business. Any previously issued pass remains visible above.',
+    };
+  }
+
+  const nowMs = now.getTime();
+  const startsMs = Date.parse(startsAtIso);
+  const endsMs = Date.parse(endsAtIso);
+  const outsideDateRange =
+    (Number.isFinite(startsMs) && nowMs < startsMs) ||
+    (Number.isFinite(endsMs) && nowMs >= endsMs);
+
+  if (campaignStatus === 'ended' || outsideDateRange) {
+    return {
+      canClaim: false,
+      status: 'campaign_ended',
+      nextEligibleAtIso: null,
+      remainingCooldownSeconds: 0,
+      headline: 'Promotional Window Ended',
+      message:
+        'This promotional campaign has concluded or is outside its scheduled dates and is no longer issuing new passes.',
+    };
+  }
+
+  if (campaignStatus !== 'active' || randomizedBlocked) {
+    return {
+      canClaim: false,
+      status: 'campaign_unavailable',
+      nextEligibleAtIso: null,
+      remainingCooldownSeconds: 0,
+      headline: 'Campaign Unavailable',
+      message: 'This promotional campaign is not currently accepting new reward claims.',
+    };
+  }
+
+  if (inventoryExhausted) {
+    return {
+      canClaim: false,
+      status: 'inventory_exhausted',
+      nextEligibleAtIso: null,
+      remainingCooldownSeconds: 0,
+      headline: 'All Promotional Passes Claimed',
+      message:
+        'All passes for this promotional window have been claimed. Any previously issued pass remains visible above.',
+    };
+  }
+
+  // 5. Eligible to claim a new reward!
+  return {
+    canClaim: true,
+    status: 'eligible',
+    nextEligibleAtIso: null,
+    remainingCooldownSeconds: 0,
+    headline: 'Ready for Your Next Offer',
+    message: cooldown.friendlyMessage,
+  };
+}
+
+/**
  * Evaluates whether a returning session can claim a new reward at `now`,
  * preserving existing unexpired rewards and producing customer-friendly messaging.
  */

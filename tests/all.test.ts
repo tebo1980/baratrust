@@ -33,3 +33,4 @@ import './bridge-phase3f92-repeat-claim-cooldown.test';
 import './bridge-code-scan-pass2.test';
 import './bridge-phase3f95-location-and-rounding.test';
 import './bridge-phase3f96-restricted-owner.test';
+import './bridge-phase3f98-camera-and-redeemed-qr.test';

@@ -8,8 +8,10 @@ import {
   classifyCameraStartError,
   decodeQrFromImageData,
   initializeCameraSession,
+  resolveNextSwitchCameraTarget,
   stopMediaStreamTracks,
   type CameraErrorKind,
+  type CameraFacingMode,
   type NativeQrDetectorLike,
   type QrDecodePass,
 } from '@/lib/bridge/qr-scanner-engine';
@@ -67,32 +69,61 @@ async function createNativeQrDetector(): Promise<NativeQrDetectorLike | null> {
 }
 
 async function acquireCameraStreamWithFallback(
-  preferredDeviceId: string | null
+  preferredDeviceId: string | null,
+  preferredFacingMode: 'environment' | 'user' | null = null
 ): Promise<MediaStream> {
-  const attempts: MediaStreamConstraints[] = preferredDeviceId
-    ? [
-        {
-          video: {
-            deviceId: { exact: preferredDeviceId },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
-          audio: false,
+  const attempts: MediaStreamConstraints[] = [];
+
+  if (preferredDeviceId) {
+    attempts.push(
+      {
+        video: {
+          deviceId: { exact: preferredDeviceId },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
         },
-        { video: { deviceId: { exact: preferredDeviceId } }, audio: false },
-      ]
-    : [
-        {
-          video: {
-            facingMode: { ideal: 'environment' },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
-          audio: false,
+        audio: false,
+      },
+      { video: { deviceId: { exact: preferredDeviceId } }, audio: false }
+    );
+  }
+
+  if (preferredFacingMode) {
+    attempts.push(
+      {
+        video: {
+          facingMode: { exact: preferredFacingMode },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
         },
-        { video: { facingMode: 'environment' }, audio: false },
-        { video: true, audio: false },
-      ];
+        audio: false,
+      },
+      {
+        video: {
+          facingMode: { ideal: preferredFacingMode },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      },
+      { video: { facingMode: preferredFacingMode }, audio: false }
+    );
+  }
+
+  if (!preferredDeviceId && !preferredFacingMode) {
+    attempts.push(
+      {
+        video: {
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      },
+      { video: { facingMode: 'environment' }, audio: false },
+      { video: true, audio: false }
+    );
+  }
 
   let lastErr: unknown = null;
   for (const constraints of attempts) {
@@ -143,6 +174,7 @@ export default function QrCameraScanner({
   );
   const [videoDevices, setVideoDevices] = useState<Array<{ deviceId: string; label: string }>>([]);
   const [activeDeviceId, setActiveDeviceId] = useState<string | null>(null);
+  const [activeFacingMode, setActiveFacingMode] = useState<CameraFacingMode>('unknown');
   const [activeSessionGen, setActiveSessionGen] = useState<number>(0);
   const [torchSupported, setTorchSupported] = useState<boolean>(false);
   const [torchOn, setTorchOn] = useState<boolean>(false);
@@ -168,6 +200,9 @@ export default function QrCameraScanner({
   const requestingRef = useRef(false);
   const requestingGenRef = useRef(0);
   const mountedRef = useRef(true);
+  const videoDevicesRef = useRef<Array<{ deviceId: string; label: string }>>([]);
+  const activeDeviceIdRef = useRef<string | null>(null);
+  const activeFacingModeRef = useRef<CameraFacingMode>('unknown');
   const frameCountRef = useRef(0);
   const consecutiveErrorsRef = useRef(0);
   const onDecodedRef = useRef(onDecoded);
@@ -374,12 +409,23 @@ export default function QrCameraScanner({
   );
 
   const startCamera = useCallback(
-    async (explicitDeviceId?: string | null, options?: { supersede?: boolean }) => {
+    async (
+      explicitDeviceId?: string | null,
+      options?: { supersede?: boolean; preferredFacingMode?: 'environment' | 'user' | null }
+    ) => {
       if (requestingRef.current && !options?.supersede) return;
 
       // Supersede any existing active or in-flight session via monotonic generation counter
       clearTimersAndStream();
       const gen = lifecycleGuardRef.current.beginSession();
+
+      // Immediately update intent refs when switching so a fast follow-up press never reads stale state
+      if (explicitDeviceId !== undefined) {
+        activeDeviceIdRef.current = explicitDeviceId ?? null;
+      }
+      if (options?.preferredFacingMode) {
+        activeFacingModeRef.current = options.preferredFacingMode;
+      }
 
       setErrorMessage(null);
       setPreviewStalled(false);
@@ -416,6 +462,7 @@ export default function QrCameraScanner({
           generation: gen,
           guard: lifecycleGuardRef.current,
           explicitDeviceId: explicitDeviceId ?? null,
+          preferredFacingMode: options?.preferredFacingMode ?? null,
           acquireStream: acquireCameraStreamWithFallback,
           enumerateVideoDevices: async () => {
             if (typeof navigator.mediaDevices.enumerateDevices !== 'function') return [];
@@ -434,8 +481,14 @@ export default function QrCameraScanner({
           return;
         }
 
-        const { stream, devices, resolvedDeviceId, resolvedLabel, torchSupported: hasTorch } =
-          initResult;
+        const {
+          stream,
+          devices,
+          resolvedDeviceId,
+          resolvedFacingMode,
+          resolvedLabel,
+          torchSupported: hasTorch,
+        } = initResult;
 
         // Secondary DEF-010 mount guard before attaching stream
         if (!guardPendingCameraStream(stream, mountedRef.current && lifecycleGuardRef.current.isCurrent(gen)).attached) {
@@ -463,8 +516,13 @@ export default function QrCameraScanner({
         );
         streamRef.current = stream;
         activeRef.current = true;
-        setVideoDevices(devices.map((d) => ({ deviceId: d.deviceId, label: d.label })));
+        const normalizedDevices = devices.map((d) => ({ deviceId: d.deviceId, label: d.label }));
+        videoDevicesRef.current = normalizedDevices;
+        activeDeviceIdRef.current = resolvedDeviceId;
+        activeFacingModeRef.current = resolvedFacingMode;
+        setVideoDevices(normalizedDevices);
         setActiveDeviceId(resolvedDeviceId);
+        setActiveFacingMode(resolvedFacingMode);
         setActiveSessionGen(gen);
         setTorchSupported(hasTorch);
         setTorchOn(false);
@@ -574,13 +632,16 @@ export default function QrCameraScanner({
   }, [cameraState, activeSessionGen, runDecodeTick]);
 
   const handleSwitchCamera = () => {
-    if (videoDevices.length < 2) return;
-    const currentIdx = videoDevices.findIndex((d) => d.deviceId === activeDeviceId);
-    const nextIdx = (currentIdx + 1) % videoDevices.length;
-    const nextDevice = videoDevices[nextIdx];
-    if (nextDevice) {
-      void startCamera(nextDevice.deviceId, { supersede: true });
-    }
+    const target = resolveNextSwitchCameraTarget({
+      devices: videoDevicesRef.current.length > 0 ? videoDevicesRef.current : videoDevices,
+      activeDeviceId: activeDeviceIdRef.current ?? activeDeviceId,
+      activeFacingMode: activeFacingModeRef.current,
+    });
+    if (!target) return;
+    void startCamera(target.deviceId, {
+      supersede: true,
+      preferredFacingMode: target.targetFacingMode,
+    });
   };
 
   const handleToggleTorch = async () => {
@@ -716,6 +777,14 @@ export default function QrCameraScanner({
               <button
                 type="button"
                 data-testid="bridge-switch-camera-btn"
+                data-active-facing={activeFacingMode}
+                aria-label={
+                  activeFacingMode === 'environment'
+                    ? 'Switch to front camera'
+                    : activeFacingMode === 'user'
+                      ? 'Switch to rear camera'
+                      : 'Switch camera'
+                }
                 onClick={handleSwitchCamera}
                 className="min-h-[44px] flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
               >

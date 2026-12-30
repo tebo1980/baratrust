@@ -528,14 +528,19 @@ export function evaluateModeledEconomics(
       ? round2((estimatedCampaignProfitCents / totalCampaignCostCents) * 100)
       : null;
 
-  const breakEvenIncrementalRevenueCents =
+  const exactBreakEvenIncrementalRevenueCents =
     contributionMarginBps > 0
-      ? Math.round((totalCampaignCostCents * 10000) / contributionMarginBps)
+      ? (totalCampaignCostCents * 10000) / contributionMarginBps
+      : null;
+
+  const breakEvenIncrementalRevenueCents =
+    exactBreakEvenIncrementalRevenueCents !== null
+      ? Math.round(exactBreakEvenIncrementalRevenueCents)
       : null;
 
   const breakEvenIncrementalityPercent =
-    preDiscountRevenueCents > 0 && breakEvenIncrementalRevenueCents !== null
-      ? round2((breakEvenIncrementalRevenueCents / preDiscountRevenueCents) * 100)
+    preDiscountRevenueCents > 0 && exactBreakEvenIncrementalRevenueCents !== null
+      ? round2((exactBreakEvenIncrementalRevenueCents / preDiscountRevenueCents) * 100)
       : null;
 
   const breakEvenExceedsAssociatedRevenue =
@@ -586,6 +591,7 @@ export function evaluateModeledEconomics(
   let structuralBreakEvenAnalysis: StructuralBreakEvenAnalysis | null = null;
   if (
     breakEvenExceedsAssociatedRevenue &&
+    exactBreakEvenIncrementalRevenueCents !== null &&
     breakEvenIncrementalRevenueCents !== null &&
     contributionMarginBps > 0 &&
     volumeDependentBreakEven !== null
@@ -601,18 +607,18 @@ export function evaluateModeledEconomics(
         : null;
     const additionalQualifyingRevenueNeededAt100PctCents = Math.max(
       0,
-      breakEvenIncrementalRevenueCents - preDiscountRevenueCents
+      Math.round(exactBreakEvenIncrementalRevenueCents - preDiscountRevenueCents)
     );
     const requiredTotalRevenueAtBaseline60PctCents = Math.round(
-      (breakEvenIncrementalRevenueCents * 10000) / 6000
+      (exactBreakEvenIncrementalRevenueCents * 10000) / 6000
     );
     const additionalRevenueNeededAtBaseline60PctCents = Math.max(
       0,
-      requiredTotalRevenueAtBaseline60PctCents - preDiscountRevenueCents
+      Math.round((exactBreakEvenIncrementalRevenueCents * 10000) / 6000 - preDiscountRevenueCents)
     );
     const requiredAvgTransactionAt100PctCents =
       recorded.completedTransactionCount > 0
-        ? Math.round(breakEvenIncrementalRevenueCents / recorded.completedTransactionCount)
+        ? Math.round(exactBreakEvenIncrementalRevenueCents / recorded.completedTransactionCount)
         : null;
     const maxSustainableCampaignCostAt100PctCents = modeledContributionAt100PctCents;
     const maxSustainableCampaignCostAtBaseline60PctCents = Math.round(

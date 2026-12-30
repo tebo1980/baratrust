@@ -8,7 +8,10 @@ import {
   isValidIanaTimezone,
   type BridgeCampaignStatus,
 } from '@/lib/bridge/campaign-config';
-import { appendBridgeAuditEventTx } from '@/lib/bridge/transactions';
+import {
+  appendBridgeAuditEventTx,
+  BridgeAuthorizationError,
+} from '@/lib/bridge/transactions';
 import {
   loadMerchantDashboardAnalyticsTx,
   type MerchantDashboardAnalyticsPayload,
@@ -706,6 +709,7 @@ export async function transitionCampaignLifecycle(
   params: {
     campaignId: string;
     merchantId?: string;
+    scopedLocationId?: string | null;
     action: 'approve_and_activate' | 'schedule' | 'pause' | 'resume' | 'emergency_stop' | 'end' | 'archive';
     reason?: string;
     existingRewardPolicyOnStop?: 'honor_issued_valid' | 'suspend_all_redemptions';
@@ -715,10 +719,11 @@ export async function transitionCampaignLifecycle(
     const campRes = await tx.query<{
       id: string;
       merchant_id: string;
+      location_id: string;
       status: BridgeCampaignStatus;
       name: string;
     }>(
-      `SELECT id, merchant_id, status, name
+      `SELECT id, merchant_id, location_id, status, name
          FROM bridge_campaigns
         WHERE id = $1 AND ($2::uuid IS NULL OR merchant_id = $2::uuid)
         FOR UPDATE`,
@@ -726,6 +731,11 @@ export async function transitionCampaignLifecycle(
     );
     const camp = campRes.rows[0];
     if (!camp) throw new Error('Campaign not found or access denied.');
+    if (params.scopedLocationId && camp.location_id !== params.scopedLocationId) {
+      throw new BridgeAuthorizationError(
+        'Cross-location campaign modification is not permitted for location-restricted staff.'
+      );
+    }
 
     let nextStatus: BridgeCampaignStatus;
     if (params.action === 'approve_and_activate' || params.action === 'resume') {
@@ -936,6 +946,7 @@ export async function manageMerchantStaffAccess(
   actorUserId: string,
   params: {
     merchantId: string;
+    scopedLocationId?: string | null;
     action: 'upsert_member' | 'revoke_member' | 'reactivate_member';
     membershipId?: string;
     email?: string;
@@ -947,6 +958,26 @@ export async function manageMerchantStaffAccess(
   return withBridgeTransaction(adapter, async (tx) => {
     if (params.action === 'revoke_member' || params.action === 'reactivate_member') {
       if (!params.membershipId) throw new Error('membershipId is required.');
+      const targetRes = await tx.query<{
+        id: string;
+        user_id: string;
+        role: string;
+        location_id: string | null;
+      }>(
+        `SELECT id, user_id, role, location_id
+           FROM bridge_staff_memberships
+          WHERE id = $1 AND merchant_id = $2
+          FOR UPDATE`,
+        [params.membershipId, params.merchantId]
+      );
+      const target = targetRes.rows[0];
+      if (!target) throw new Error('Staff membership not found for this merchant.');
+      if (params.scopedLocationId && target.location_id !== params.scopedLocationId) {
+        throw new BridgeAuthorizationError(
+          'Cross-location staff modification is not permitted for location-restricted accounts.'
+        );
+      }
+
       const isActive = params.action === 'reactivate_member';
       const res = await tx.query<{ id: string; user_id: string; role: string }>(
         `UPDATE bridge_staff_memberships
@@ -972,6 +1003,13 @@ export async function manageMerchantStaffAccess(
 
     if (!params.email || !params.displayName || !params.role) {
       throw new Error('email, displayName, and role are required.');
+    }
+    if (params.scopedLocationId) {
+      if (params.role === 'merchant_owner' || params.locationId !== params.scopedLocationId) {
+        throw new BridgeAuthorizationError(
+          'Location-restricted accounts can only assign non-owner staff to their own assigned location.'
+        );
+      }
     }
     const cleanEmail = params.email.trim().toLowerCase();
     const cleanDisplayName = params.displayName.trim();
@@ -999,6 +1037,23 @@ export async function manageMerchantStaffAccess(
 
     let userId: string;
     if (existingByEmail.rows[0]) {
+      if (params.scopedLocationId) {
+        const existingMem = await tx.query<{ location_id: string | null }>(
+          `SELECT location_id
+             FROM bridge_staff_memberships
+            WHERE merchant_id = $1 AND user_id = $2
+            LIMIT 1`,
+          [params.merchantId, existingByEmail.rows[0].id]
+        );
+        if (
+          existingMem.rows[0] &&
+          existingMem.rows[0].location_id !== params.scopedLocationId
+        ) {
+          throw new BridgeAuthorizationError(
+            'Cannot modify an existing staff membership scoped to another location or all locations.'
+          );
+        }
+      }
       const updatedUser = await tx.query<{ id: string }>(
         `UPDATE bridge_users
             SET display_name = $2,
@@ -1527,6 +1582,7 @@ async function loadStoredReportByIdTx(
     id: string;
     merchant_id: string;
     campaign_id: string;
+    campaign_location_id: string | null;
     version_number: number;
     status: 'draft' | 'approved' | 'superseded';
     reporting_period_start: Date | string;
@@ -1541,7 +1597,8 @@ async function loadStoredReportByIdTx(
     created_at: Date | string;
     updated_at: Date | string;
   }>(
-    `SELECT rp.id, rp.merchant_id, rp.campaign_id, rp.version_number, rp.status,
+    `SELECT rp.id, rp.merchant_id, rp.campaign_id, c.location_id AS campaign_location_id,
+            rp.version_number, rp.status,
             rp.reporting_period_start, rp.reporting_period_end,
             rp.frozen_snapshot_json, rp.bi_assessment_json, rp.operator_commentary_json,
             rp.is_fictional_test_data,
@@ -1549,6 +1606,7 @@ async function loadStoredReportByIdTx(
             au.display_name AS approved_by_name,
             rp.approved_at, rp.created_at, rp.updated_at
        FROM bridge_campaign_reports rp
+       JOIN bridge_campaigns c ON c.id = rp.campaign_id AND c.merchant_id = rp.merchant_id
        JOIN bridge_users cu ON cu.id = rp.created_by_user_id
        LEFT JOIN bridge_users au ON au.id = rp.approved_by_user_id
       WHERE rp.id = $1 AND ($2::uuid IS NULL OR rp.merchant_id = $2::uuid)`,
@@ -1576,6 +1634,7 @@ async function loadStoredReportByIdTx(
     id: r.id,
     merchantId: r.merchant_id,
     campaignId: r.campaign_id,
+    campaignLocationId: r.campaign_location_id ?? null,
     versionNumber: Number(r.version_number),
     status: r.status,
     reportingPeriodStartIso: new Date(r.reporting_period_start).toISOString(),
@@ -1614,7 +1673,7 @@ export async function loadStoredCampaignReport(
 export async function listCampaignReportsForMerchant(
   adapter: BridgeTransactionAdapter,
   merchantId: string,
-  options?: { campaignId?: string | null; includeDrafts?: boolean }
+  options?: { campaignId?: string | null; locationId?: string | null; includeDrafts?: boolean }
 ) {
   return withBridgeTransaction(adapter, async (tx) => {
     const res = await tx.query<{
@@ -1647,8 +1706,14 @@ export async function listCampaignReportsForMerchant(
         WHERE rp.merchant_id = $1
           AND ($2::uuid IS NULL OR rp.campaign_id = $2::uuid)
           AND ($3::boolean = true OR rp.status IN ('approved', 'superseded'))
+          AND ($4::uuid IS NULL OR c.location_id = $4::uuid)
         ORDER BY rp.created_at DESC`,
-      [merchantId, options?.campaignId ?? null, options?.includeDrafts ?? false]
+      [
+        merchantId,
+        options?.campaignId ?? null,
+        options?.includeDrafts ?? false,
+        options?.locationId ?? null,
+      ]
     );
     return res.rows.map((r) => {
       const isFictional = Boolean(r.is_fictional_test_data);

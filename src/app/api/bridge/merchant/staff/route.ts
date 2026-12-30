@@ -13,6 +13,7 @@ import {
   resolveServerBridgeStaffSession,
 } from '@/lib/bridge/server-auth';
 import { manageMerchantStaffAccess } from '@/lib/bridge/operator-service';
+import { BridgeAuthorizationError } from '@/lib/bridge/transactions';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,10 +44,20 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Invalid merchantId format.' }, { status: 400 });
   }
 
+  const requestedLocationId = url.searchParams.get('locationId')?.trim() || null;
+  if (requestedLocationId && !UUID_REGEX.test(requestedLocationId)) {
+    return NextResponse.json({ error: 'Invalid locationId format.' }, { status: 400 });
+  }
+
   const authz = authorizeBridgeOperation({
     principal: session.principal,
     permission: 'staff:manage_own',
     targetMerchantId: merchantId,
+    targetLocationId:
+      requestedLocationId ??
+      (merchantId === session.activeMerchantId
+        ? (session.activeLocationId ?? undefined)
+        : undefined),
   });
   if (!authz.allowed) {
     return NextResponse.json(
@@ -74,12 +85,17 @@ export async function GET(req: Request) {
            JOIN bridge_users u ON u.id = sm.user_id
            LEFT JOIN bridge_locations l ON l.id = sm.location_id AND l.merchant_id = sm.merchant_id
           WHERE sm.merchant_id = $1
+            AND ($2::uuid IS NULL OR sm.location_id = $2::uuid)
           ORDER BY sm.role ASC, u.display_name ASC`,
-        [merchantId]
+        [merchantId, authz.scopedLocationId]
       );
       const locRes = await tx.query<{ id: string; name: string }>(
-        `SELECT id, name FROM bridge_locations WHERE merchant_id = $1 ORDER BY created_at ASC`,
-        [merchantId]
+        `SELECT id, name
+           FROM bridge_locations
+          WHERE merchant_id = $1
+            AND ($2::uuid IS NULL OR id = $2::uuid)
+          ORDER BY created_at ASC`,
+        [merchantId, authz.scopedLocationId]
       );
       return {
         locations: locRes.rows,
@@ -130,10 +146,20 @@ export async function POST(req: Request) {
   }
   const merchantId = merchantCheck.value;
 
+  const locCheck = validateOptionalUuid(body.locationId, 'locationId');
+  if (!locCheck.ok) {
+    return NextResponse.json({ error: locCheck.error }, { status: 400 });
+  }
+
   const authz = authorizeBridgeOperation({
     principal: session.principal,
     permission: 'staff:manage_own',
     targetMerchantId: merchantId,
+    targetLocationId:
+      locCheck.value ??
+      (merchantId === session.activeMerchantId
+        ? (session.activeLocationId ?? undefined)
+        : undefined),
   });
   if (!authz.allowed) {
     return NextResponse.json(
@@ -163,11 +189,6 @@ export async function POST(req: Request) {
     validatedMembershipId = memCheck.value;
   }
 
-  const locCheck = validateOptionalUuid(body.locationId, 'locationId');
-  if (!locCheck.ok) {
-    return NextResponse.json({ error: locCheck.error }, { status: 400 });
-  }
-
   if (
     action === 'upsert_member' &&
     body.role !== 'merchant_owner' &&
@@ -183,6 +204,7 @@ export async function POST(req: Request) {
   try {
     const res = await manageMerchantStaffAccess(adapter, session.bridgeUserId, {
       merchantId,
+      scopedLocationId: authz.scopedLocationId,
       action,
       membershipId: validatedMembershipId,
       email: typeof body.email === 'string' ? body.email : undefined,
@@ -197,6 +219,12 @@ export async function POST(req: Request) {
     });
     return NextResponse.json({ ok: true, result: res });
   } catch (err) {
+    if (err instanceof BridgeAuthorizationError) {
+      return NextResponse.json(
+        { error: err.message, reason: 'cross_location_denied' },
+        { status: 403 }
+      );
+    }
     const safe = sanitizeBridgeApiError(err, 'Staff update failed.', 'BRIDGE_MERCHANT_STAFF_POST');
     return NextResponse.json({ error: safe.error }, { status: safe.status });
   }

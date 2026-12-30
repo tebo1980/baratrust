@@ -80,10 +80,7 @@ export async function GET(
     principal: session.principal,
     permission: 'report:view_financials',
     targetMerchantId: report.merchantId,
-    targetLocationId:
-      report.merchantId === session.activeMerchantId
-        ? (session.activeLocationId ?? undefined)
-        : undefined,
+    targetLocationId: report.campaignLocationId ?? undefined,
   });
   if (!authz.allowed) {
     return NextResponse.json(

@@ -716,7 +716,7 @@ test('Pass 2 Fix #1 & API guards (contract checks): Staging TEST_ENV bypass bloc
     'utf8'
   );
   assert.ok(pdfRouteSrc.includes('m.isActive && m.merchantId === report.merchantId'));
-  assert.ok(pdfRouteSrc.includes('report.merchantId === session.activeMerchantId'));
+  assert.ok(pdfRouteSrc.includes('targetLocationId: report.campaignLocationId ?? undefined'));
 
   const pulseRouteSrc = fs.readFileSync(
     path.join(root, 'src/app/api/bridge/merchant/pulse-export/route.ts'),

@@ -118,6 +118,7 @@ export interface StoredBridgeCampaignReport {
   id: string;
   merchantId: string;
   campaignId: string;
+  campaignLocationId?: string | null;
   versionNumber: number;
   status: 'draft' | 'approved' | 'superseded';
   reportingPeriodStartIso: string;

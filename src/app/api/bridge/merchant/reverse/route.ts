@@ -63,11 +63,16 @@ export async function POST(req: Request) {
     );
   }
 
-  // Strictly enforces elevated permission (`merchant_owner` or `baratrust_admin` ONLY!)
+  // Strictly enforces elevated permission (`merchant_owner`, `merchant_manager`, or `baratrust_admin`)
+  // and preserves location isolation for location-restricted memberships.
   const authz = authorizeBridgeOperation({
     principal: staffSession.principal,
     permission: 'transaction:reverse',
     targetMerchantId,
+    targetLocationId:
+      targetMerchantId === staffSession.activeMerchantId
+        ? (staffSession.activeLocationId ?? undefined)
+        : undefined,
   });
 
   if (!authz.allowed) {
@@ -83,6 +88,7 @@ export async function POST(req: Request) {
   try {
     const reversal = await recordTransactionReversal(adapter, {
       merchantId: targetMerchantId,
+      scopedLocationId: authz.scopedLocationId,
       transactionId: parsed.data.transactionId,
       reversalType: parsed.data.reversalType,
       reason: parsed.data.reason,

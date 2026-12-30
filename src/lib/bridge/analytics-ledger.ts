@@ -335,12 +335,43 @@ function formatHourSlot(hour: number): string {
 
 export interface LoadMerchantDashboardOptions {
   merchantId: string;
+  locationId?: string | null;
   campaignId?: string | null;
   dateFromIso?: string | null;
   dateToIso?: string | null;
   datasetScope?: 'all' | 'historical_baseline_only';
   assumptionsOverride?: Partial<FinancialModelingAssumptions>;
   now?: Date;
+}
+
+/**
+ * Checks whether a specific `campaignId` belonging to `merchantId` is accessible under
+ * `scopedLocationId`. Returns `'forbidden_location'` if the campaign belongs to another
+ * location of the same merchant, `'not_found'` if not found for this merchant, or `'allowed'`.
+ */
+export async function checkCampaignLocationScope(
+  adapter: BridgeTransactionAdapter,
+  params: {
+    merchantId: string;
+    campaignId: string;
+    scopedLocationId: string | null;
+  }
+): Promise<'allowed' | 'forbidden_location' | 'not_found'> {
+  return withBridgeTransaction(adapter, async (tx) => {
+    const res = await tx.query<{ location_id: string }>(
+      `SELECT location_id
+         FROM bridge_campaigns
+        WHERE id = $1 AND merchant_id = $2
+        LIMIT 1`,
+      [params.campaignId, params.merchantId]
+    );
+    const row = res.rows[0];
+    if (!row) return 'not_found';
+    if (params.scopedLocationId && row.location_id !== params.scopedLocationId) {
+      return 'forbidden_location';
+    }
+    return 'allowed';
+  });
 }
 
 /**
@@ -365,7 +396,7 @@ export async function loadMerchantDashboardAnalyticsTx(
   tx: BridgeSqlRunner,
   options: LoadMerchantDashboardOptions & { now: Date; datasetScope: 'all' | 'historical_baseline_only' }
 ): Promise<MerchantDashboardAnalyticsPayload | null> {
-  const { merchantId, campaignId, dateFromIso, dateToIso, datasetScope, now } = options;
+  const { merchantId, locationId, campaignId, dateFromIso, dateToIso, datasetScope, now } = options;
 
   const merchantRes = await tx.query<{
     id: string;
@@ -418,8 +449,9 @@ export async function loadMerchantDashboardAnalyticsTx(
        FROM bridge_campaigns c
        LEFT JOIN bridge_campaign_configs cfg ON cfg.campaign_id = c.id AND cfg.merchant_id = c.merchant_id
       WHERE c.merchant_id = $1
+        AND ($2::uuid IS NULL OR c.location_id = $2::uuid)
       ORDER BY c.created_at ASC`,
-    [merchantId]
+    [merchantId, locationId ?? null]
   );
 
   const allCampaigns = campaignsRes.rows;

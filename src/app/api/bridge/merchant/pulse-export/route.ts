@@ -7,6 +7,7 @@ import {
 } from '@/lib/bridge/server-auth';
 import {
   buildBusinessPulseHandoffExport,
+  checkCampaignLocationScope,
   loadMerchantDashboardAnalytics,
 } from '@/lib/bridge/analytics-ledger';
 
@@ -33,6 +34,7 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const merchantId = url.searchParams.get('merchantId')?.trim() || session.activeMerchantId;
   const campaignId = url.searchParams.get('campaignId')?.trim() || null;
+  const requestedLocationId = url.searchParams.get('locationId')?.trim() || null;
 
   if (!merchantId) {
     return NextResponse.json({ error: 'merchantId is required.' }, { status: 400 });
@@ -43,15 +45,19 @@ export async function GET(req: Request) {
   if (campaignId && !UUID_REGEX.test(campaignId)) {
     return NextResponse.json({ error: 'Invalid campaignId format.' }, { status: 400 });
   }
+  if (requestedLocationId && !UUID_REGEX.test(requestedLocationId)) {
+    return NextResponse.json({ error: 'Invalid locationId format.' }, { status: 400 });
+  }
 
   const authz = authorizeBridgeOperation({
     principal: session.principal,
     permission: 'report:view_financials',
     targetMerchantId: merchantId,
     targetLocationId:
-      merchantId === session.activeMerchantId
+      requestedLocationId ??
+      (merchantId === session.activeMerchantId
         ? (session.activeLocationId ?? undefined)
-        : undefined,
+        : undefined),
   });
   if (!authz.allowed) {
     return NextResponse.json(
@@ -61,8 +67,26 @@ export async function GET(req: Request) {
   }
 
   try {
+    if (campaignId && authz.scopedLocationId) {
+      const scopeStatus = await checkCampaignLocationScope(adapter, {
+        merchantId,
+        campaignId,
+        scopedLocationId: authz.scopedLocationId,
+      });
+      if (scopeStatus === 'forbidden_location') {
+        return NextResponse.json(
+          {
+            error: 'Cross-location export access denied for location-restricted staff.',
+            reason: 'cross_location_denied',
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     const dashboard = await loadMerchantDashboardAnalytics(adapter, {
       merchantId,
+      locationId: authz.scopedLocationId,
       campaignId,
       now: resolveBridgeServerClock(req),
     });

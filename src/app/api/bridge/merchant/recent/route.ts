@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { withBridgeTransaction } from '@/db/bridge-pool';
+import { BRIDGE_UUID_REGEX } from '@/lib/bridge/api-validation';
 import { authorizeBridgeOperation } from '@/lib/bridge/auth';
 import { resolveMerchantRecentScope } from '@/lib/bridge/client-safety';
 import {
@@ -38,14 +39,20 @@ export async function GET(req: Request) {
   }
   const targetMerchantId = scope.targetMerchantId;
 
+  const requestedLocationId = url.searchParams.get('locationId')?.trim() || null;
+  if (requestedLocationId && !BRIDGE_UUID_REGEX.test(requestedLocationId)) {
+    return NextResponse.json({ error: 'Invalid locationId format.' }, { status: 400 });
+  }
+
   const authz = authorizeBridgeOperation({
     principal: staffSession.principal,
     permission: 'redemption:verify_and_redeem',
     targetMerchantId,
     targetLocationId:
-      targetMerchantId === staffSession.activeMerchantId
+      requestedLocationId ??
+      (targetMerchantId === staffSession.activeMerchantId
         ? (staffSession.activeLocationId ?? undefined)
-        : undefined,
+        : undefined),
   });
 
   if (!authz.allowed) {

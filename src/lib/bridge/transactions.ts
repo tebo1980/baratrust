@@ -316,6 +316,7 @@ export interface RecentMerchantRedemptionItem {
 
 export interface AtomicReversalInput {
   merchantId: string;
+  scopedLocationId?: string | null;
   transactionId: string;
   reversalType: 'void_recoverable' | 'refund_cogs_incurred';
   reason: string;
@@ -2133,10 +2134,11 @@ export async function recordTransactionReversal(
 
     const txRows = await tx.query<{
       id: string;
+      location_id: string;
       status: string;
       physical_cogs_cents: number;
     }>(
-      `SELECT id, status, physical_cogs_cents
+      `SELECT id, location_id, status, physical_cogs_cents
          FROM bridge_transactions
         WHERE id = $1 AND merchant_id = $2
         FOR UPDATE`,
@@ -2146,6 +2148,11 @@ export async function recordTransactionReversal(
     const row = txRows.rows[0];
     if (!row) {
       throw new Error('Transaction not found for merchant.');
+    }
+    if (input.scopedLocationId && row.location_id !== input.scopedLocationId) {
+      throw new BridgeAuthorizationError(
+        'Cross-location transaction reversal is not permitted for location-restricted staff.'
+      );
     }
     if (row.status !== 'completed') {
       throw new Error(`Cannot reverse transaction in status '${row.status}'.`);

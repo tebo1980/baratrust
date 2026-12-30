@@ -11,8 +11,12 @@ import {
   resolveBridgeServerClock,
   resolveServerBridgeStaffSession,
 } from '@/lib/bridge/server-auth';
-import { loadMerchantDashboardAnalytics } from '@/lib/bridge/analytics-ledger';
+import {
+  checkCampaignLocationScope,
+  loadMerchantDashboardAnalytics,
+} from '@/lib/bridge/analytics-ledger';
 import { transitionCampaignLifecycle } from '@/lib/bridge/operator-service';
+import { BridgeAuthorizationError } from '@/lib/bridge/transactions';
 import type { FinancialModelingAssumptions } from '@/lib/bridge/financials';
 
 export const dynamic = 'force-dynamic';
@@ -53,14 +57,20 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Invalid merchantId format.' }, { status: 400 });
   }
 
+  const requestedLocationId = url.searchParams.get('locationId')?.trim() || null;
+  if (requestedLocationId && !UUID_REGEX.test(requestedLocationId)) {
+    return NextResponse.json({ error: 'Invalid locationId format.' }, { status: 400 });
+  }
+
   const authz = authorizeBridgeOperation({
     principal: session.principal,
     permission: 'report:view_financials',
     targetMerchantId: requestedMerchantId,
     targetLocationId:
-      requestedMerchantId === session.activeMerchantId
+      requestedLocationId ??
+      (requestedMerchantId === session.activeMerchantId
         ? (session.activeLocationId ?? undefined)
-        : undefined,
+        : undefined),
   });
   if (!authz.allowed) {
     return NextResponse.json(
@@ -102,8 +112,26 @@ export async function GET(req: Request) {
   }
 
   try {
+    if (campaignId && authz.scopedLocationId) {
+      const scopeStatus = await checkCampaignLocationScope(adapter, {
+        merchantId: requestedMerchantId,
+        campaignId,
+        scopedLocationId: authz.scopedLocationId,
+      });
+      if (scopeStatus === 'forbidden_location') {
+        return NextResponse.json(
+          {
+            error: 'Cross-location dashboard access denied for location-restricted staff.',
+            reason: 'cross_location_denied',
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     const dashboard = await loadMerchantDashboardAnalytics(adapter, {
       merchantId: requestedMerchantId,
+      locationId: authz.scopedLocationId,
       campaignId,
       dateFromIso,
       dateToIso,
@@ -202,11 +230,18 @@ export async function POST(req: Request) {
     const res = await transitionCampaignLifecycle(adapter, session.bridgeUserId, {
       campaignId: campaignCheck.value,
       merchantId,
+      scopedLocationId: authz.scopedLocationId,
       action: body.action,
       reason: typeof body.reason === 'string' ? body.reason : undefined,
     });
     return NextResponse.json({ ok: true, result: res });
   } catch (err) {
+    if (err instanceof BridgeAuthorizationError) {
+      return NextResponse.json(
+        { error: err.message, reason: 'cross_location_denied' },
+        { status: 403 }
+      );
+    }
     const safe = sanitizeBridgeApiError(
       err,
       'Failed to update campaign status.',

@@ -31,3 +31,4 @@ import './bridge-phase3f9-qr-and-naming.test';
 import './bridge-phase3f91-scanner-lifecycle.test';
 import './bridge-phase3f92-repeat-claim-cooldown.test';
 import './bridge-code-scan-pass2.test';
+import './bridge-phase3f95-location-and-rounding.test';

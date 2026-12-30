@@ -4,6 +4,7 @@ import {
   getBridgeActiveDbAdapter,
   resolveServerBridgeStaffSession,
 } from '@/lib/bridge/server-auth';
+import { checkCampaignLocationScope } from '@/lib/bridge/analytics-ledger';
 import { listCampaignReportsForMerchant } from '@/lib/bridge/operator-service';
 
 export const dynamic = 'force-dynamic';
@@ -36,14 +37,20 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Invalid merchantId format.' }, { status: 400 });
   }
 
+  const requestedLocationId = url.searchParams.get('locationId')?.trim() || null;
+  if (requestedLocationId && !UUID_REGEX.test(requestedLocationId)) {
+    return NextResponse.json({ error: 'Invalid locationId format.' }, { status: 400 });
+  }
+
   const authz = authorizeBridgeOperation({
     principal: session.principal,
     permission: 'report:view_financials',
     targetMerchantId: merchantId,
     targetLocationId:
-      merchantId === session.activeMerchantId
+      requestedLocationId ??
+      (merchantId === session.activeMerchantId
         ? (session.activeLocationId ?? undefined)
-        : undefined,
+        : undefined),
   });
   if (!authz.allowed) {
     return NextResponse.json(
@@ -59,8 +66,26 @@ export async function GET(req: Request) {
   const includeDrafts = authz.effectiveRole === 'baratrust_admin';
 
   try {
+    if (campaignId && authz.scopedLocationId) {
+      const scopeStatus = await checkCampaignLocationScope(adapter, {
+        merchantId,
+        campaignId,
+        scopedLocationId: authz.scopedLocationId,
+      });
+      if (scopeStatus === 'forbidden_location') {
+        return NextResponse.json(
+          {
+            error: 'Cross-location report listing denied for location-restricted staff.',
+            reason: 'cross_location_denied',
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     const reports = await listCampaignReportsForMerchant(adapter, merchantId, {
       campaignId,
+      locationId: authz.scopedLocationId,
       includeDrafts,
     });
     return NextResponse.json(

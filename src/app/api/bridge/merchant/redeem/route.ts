@@ -112,7 +112,7 @@ export async function POST(req: Request) {
   try {
     const result = await recordAtomicRedemptionAndTransaction(adapter, {
       merchantId: targetMerchantId,
-      locationId: targetLocationId,
+      locationId: authz.scopedLocationId ?? targetLocationId,
       campaignId: parsed.data.campaignId,
       issuedRewardId: parsed.data.issuedRewardId,
       redeemedByUserId: staffSession.bridgeUserId,

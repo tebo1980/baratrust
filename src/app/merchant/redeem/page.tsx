@@ -99,10 +99,12 @@ export default async function MerchantRedeemPage({
         `SELECT rd.code_prefix AS sample_code_prefix
            FROM bridge_reward_definitions rd
            JOIN bridge_campaigns c ON c.id = rd.campaign_id
-          WHERE rd.merchant_id = $1 AND rd.is_active = true
+          WHERE rd.merchant_id = $1
+            AND rd.is_active = true
+            AND ($2::uuid IS NULL OR c.location_id = $2::uuid)
           ORDER BY (c.status = 'active') DESC, rd.created_at ASC
           LIMIT 1`,
-        [staffSession.activeMerchantId]
+        [staffSession.activeMerchantId, staffSession.activeLocationId]
       )
     );
     resolvedCodePrefix = prefixRes.rows[0]?.sample_code_prefix ?? null;

@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import Stripe from 'stripe';
 import { createAcquisitionTestHarness } from './helpers/acquisition-harness';
@@ -28,7 +31,11 @@ import { resetRateLimitStoreForTests } from '../src/lib/security/public-guard';
 
 const { DatabaseSync } = require('node:sqlite') as {
   DatabaseSync: new (p: string, opts?: { readOnly?: boolean }) => {
-    prepare(sql: string): { get(...args: unknown[]): Record<string, unknown> | undefined };
+    exec(sql: string): void;
+    prepare(sql: string): {
+      get(...args: unknown[]): Record<string, unknown> | undefined;
+      run(...args: unknown[]): unknown;
+    };
     close(): void;
   };
 };
@@ -523,6 +530,28 @@ test('Phase 1A (8, 10, 11, 12) — SMTP Failure Preserves Records & Recovers Cle
 
   const harness = await createAcquisitionTestHarness();
 
+  // Requirement 10 fixture: create a disposable SQLite Hunter database fixture so this
+  // automated suite never depends on or reads the live host Hunter operational database.
+  const disposableHunterDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'baratrust-hunter-fixture-')
+  );
+  const disposableHunterDbPath = path.join(disposableHunterDir, 'hunter.db');
+  const seedHdb = new DatabaseSync(disposableHunterDbPath);
+  try {
+    seedHdb.exec(
+      `CREATE TABLE system_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);`
+    );
+    seedHdb
+      .prepare(`INSERT INTO system_settings (key, value_json) VALUES (?, ?)`)
+      .run('global', JSON.stringify({ operationalMode: 'RESEARCH_ONLY' }));
+  } finally {
+    seedHdb.close();
+  }
+  const hunterFixtureHashBefore = crypto
+    .createHash('sha256')
+    .update(fs.readFileSync(disposableHunterDbPath))
+    .digest('hex');
+
   try {
     const stripeRoute = harness.loadRoute<StripeWebhookRoute>(
       'src/app/api/webhooks/stripe/route.ts'
@@ -661,11 +690,8 @@ test('Phase 1A (8, 10, 11, 12) — SMTP Failure Preserves Records & Recovers Cle
     const forbiddenAcq = await harness.routes.acquisition.GET();
     assert.equal(forbiddenAcq.status, 403);
 
-    // Requirement 10: BaraTrust Hunter remains in RESEARCH_ONLY
-    const hunterDbPath = path.resolve(
-      'C:/Projects/BaraTrust/baratrust-hunter/data/hunter.db'
-    );
-    const hdb = new DatabaseSync(hunterDbPath, { readOnly: true });
+    // Requirement 10: Disposable Hunter fixture remains untouched and in RESEARCH_ONLY
+    const hdb = new DatabaseSync(disposableHunterDbPath, { readOnly: true });
     try {
       const row = hdb
         .prepare("SELECT value_json FROM system_settings WHERE key = 'global'")
@@ -676,7 +702,13 @@ test('Phase 1A (8, 10, 11, 12) — SMTP Failure Preserves Records & Recovers Cle
     } finally {
       hdb.close();
     }
+    const hunterFixtureHashAfter = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(disposableHunterDbPath))
+      .digest('hex');
+    assert.equal(hunterFixtureHashAfter, hunterFixtureHashBefore);
   } finally {
+    fs.rmSync(disposableHunterDir, { recursive: true, force: true });
     console.error = origConsoleError;
     resetOperatorAlertStateForTests();
     if (prevSmtpPass === undefined) delete process.env.CPANEL_SMTP_PASS;

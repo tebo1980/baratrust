@@ -75,6 +75,14 @@ export interface BiLoyaltyInput {
   overallInvitationConversionPercent: number | null;
   /** Backwards-compatible alias for eligibleEnrollmentRatePercent. */
   conversionRatePercent: number | null;
+  /** False when campaign runs anonymously without verified identity linkage. */
+  verifiedLinkedRepeatTrackingAvailable?: boolean;
+  /** 2nd+ completed redemptions sharing an anonymous browser session in scope. */
+  sameBrowserRepeatRedemptionsCount?: number;
+  /** Net-paid sales (cents) associated with Same-Browser Repeat Redemptions. */
+  sameBrowserRepeatRevenueCents?: number;
+  /** Count of distinct anonymous browser sessions with >= 1 repeat redemption. */
+  sameBrowserRepeatSessionsCount?: number;
 }
 
 export interface BiCampaignAssessmentInput {
@@ -270,12 +278,24 @@ export function generateDeterministicCampaignAssessment(
     const classifiedTotal = rec.newCustomerCount + rec.returningCustomerCount;
     const returningSharePct =
       classifiedTotal > 0 ? round1((rec.returningCustomerCount / classifiedTotal) * 100) : null;
+    const sameBrowserRepeats = Math.max(0, Math.round(loyalty.sameBrowserRepeatRedemptionsCount ?? 0));
+    const sameBrowserRepeatRevCents = Math.max(0, Math.round(loyalty.sameBrowserRepeatRevenueCents ?? 0));
+    const verifiedLinkedAvailable =
+      loyalty.verifiedLinkedRepeatTrackingAvailable ??
+      (loyalty.loyaltyMode !== 'none' || rec.confirmedSubsequentVisitCount > 0);
+    const verifiedLinkedSentence = verifiedLinkedAvailable
+      ? `${formatPluralCount(rec.confirmedSubsequentVisitCount, 'visit')} ${rec.confirmedSubsequentVisitCount === 1 ? 'was' : 'were'} directly linked to an earlier campaign visit (${formatMoneyCents(rec.confirmedSubsequentVisitRevenueCents)} in net sales).`
+      : 'Verified identity-linked repeat visit tracking was unavailable for this anonymous campaign.';
+    const sameBrowserSentence =
+      sameBrowserRepeats > 0
+        ? ` Separately, recorded ${formatPluralCount(sameBrowserRepeats, 'Same-Browser Repeat Redemption')} (${formatMoneyCents(sameBrowserRepeatRevCents)} in associated net sales) from repeat anonymous browser sessions (reflects browser continuity only — shared devices or cleared browser storage can affect this count and it does not prove individual identity or incremental revenue).`
+        : ' Separately, 0 Same-Browser Repeat Redemptions ($0.00) were observed across anonymous browser sessions during this period.';
 
     verifiedObservations.push({
       id: 'obs_customer_mix',
       title: 'New versus returning visitors and repeat visits',
-      detail: `Staff-recorded checkouts included ${formatPluralCount(rec.newCustomerCount, 'new visitor')}, ${formatPluralCount(rec.returningCustomerCount, 'returning customer')} (${formatMoneyCents(rec.returningCustomerRevenueCents)} in net sales), and ${formatPluralCount(rec.unknownCustomerCount, 'unclassified visit')}.${returningSharePct !== null ? ` Returning customers represented ${returningSharePct}% of classified visits.` : ''} ${formatPluralCount(rec.confirmedSubsequentVisitCount, 'visit')} ${rec.confirmedSubsequentVisitCount === 1 ? 'was' : 'were'} directly linked to an earlier campaign visit (${formatMoneyCents(rec.confirmedSubsequentVisitRevenueCents)} in net sales).`,
-      supportingData: `new=${rec.newCustomerCount}; returning=${rec.returningCustomerCount}; unknown=${rec.unknownCustomerCount}; linkedSubsequent=${rec.confirmedSubsequentVisitCount}`,
+      detail: `Staff-recorded checkouts included ${formatPluralCount(rec.newCustomerCount, 'new visitor')}, ${formatPluralCount(rec.returningCustomerCount, 'returning customer')} (${formatMoneyCents(rec.returningCustomerRevenueCents)} in net sales), and ${formatPluralCount(rec.unknownCustomerCount, 'unclassified visit')}.${returningSharePct !== null ? ` Returning customers represented ${returningSharePct}% of classified visits.` : ''} ${verifiedLinkedSentence}${sameBrowserSentence}`,
+      supportingData: `new=${rec.newCustomerCount}; returning=${rec.returningCustomerCount}; unknown=${rec.unknownCustomerCount}; linkedSubsequent=${verifiedLinkedAvailable ? rec.confirmedSubsequentVisitCount : 'unavailable'}; sameBrowserRepeats=${sameBrowserRepeats}; sameBrowserRepeatRevCents=${sameBrowserRepeatRevCents}`,
       evidenceStatus: 'verified_observation',
     });
   }

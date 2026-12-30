@@ -165,9 +165,18 @@ export interface InitializeCameraSessionDeps<TStream extends MinimalMediaStreamL
   guard: CameraSessionLifecycleGuard;
   explicitDeviceId: string | null;
   preferredFacingMode?: 'environment' | 'user' | null;
+  /** When true, request opposite facingMode before falling back to an unlabeled deviceId. */
+  preferFacingModeFirst?: boolean;
+  /** Optional fallback unlabeled deviceId if facingMode request fails or fails to flip facing direction. */
+  fallbackDeviceId?: string | null;
+  /** Prior active deviceId when switching, used to detect when a facingMode request silently returned the exact same camera. */
+  previousDeviceId?: string | null;
+  /** Prior active facing direction when switching, used to verify actual acquired facingMode flipped. */
+  previousFacingMode?: CameraFacingMode | null;
   acquireStream: (
     deviceId: string | null,
-    facingMode?: 'environment' | 'user' | null
+    facingMode?: 'environment' | 'user' | null,
+    options?: { preferFacingModeFirst?: boolean }
   ) => Promise<TStream>;
   enumerateVideoDevices: () => Promise<VideoDeviceDescriptor[]>;
   applyContinuousFocus?: (track: MinimalMediaTrackLike) => Promise<void>;
@@ -199,6 +208,10 @@ export async function initializeCameraSession<TStream extends MinimalMediaStream
     guard,
     explicitDeviceId,
     preferredFacingMode = null,
+    preferFacingModeFirst = false,
+    fallbackDeviceId = null,
+    previousDeviceId = null,
+    previousFacingMode = null,
     acquireStream,
     enumerateVideoDevices,
   } = deps;
@@ -209,12 +222,78 @@ export async function initializeCameraSession<TStream extends MinimalMediaStream
       return { status: 'cancelled' };
     }
 
-    const firstStream = await acquireStream(explicitDeviceId, preferredFacingMode);
+    let firstStream: TStream;
+    try {
+      firstStream = await acquireStream(explicitDeviceId, preferredFacingMode, {
+        preferFacingModeFirst,
+      });
+    } catch (firstErr) {
+      if (!guard.isCurrent(generation)) {
+        return { status: 'cancelled' };
+      }
+      // If facingMode-first switch failed (e.g., unavailable front camera on desktop/single-facing device),
+      // try explicit fallbackDeviceId cleanly before propagating error.
+      if (preferFacingModeFirst && fallbackDeviceId && fallbackDeviceId !== explicitDeviceId) {
+        firstStream = await acquireStream(fallbackDeviceId, null, {
+          preferFacingModeFirst: false,
+        });
+      } else {
+        throw firstErr;
+      }
+    }
     if (!guard.isCurrent(generation)) {
       stopMediaStreamTracks(firstStream);
       return { status: 'cancelled' };
     }
     ownedStream = firstStream;
+
+    // Verify actual acquired facingMode when switching via facingMode-first:
+    // If browser satisfied an ideal facingMode request by silently returning the SAME facing direction
+    // (e.g., unavailable front camera fell back to rear), try distinct fallbackDeviceId cleanly.
+    if (
+      preferFacingModeFirst &&
+      preferredFacingMode &&
+      fallbackDeviceId
+    ) {
+      const initialTrack = ownedStream.getVideoTracks()[0];
+      const initialSettings = initialTrack?.getSettings?.();
+      const acquiredTrackFacing = resolveCameraFacingMode({
+        trackFacingMode: initialSettings?.facingMode,
+        label: initialTrack?.label,
+        fallbackFacingMode: null,
+      });
+      const sameDeviceAsBefore = Boolean(
+        previousDeviceId &&
+          initialSettings?.deviceId &&
+          initialSettings.deviceId === previousDeviceId
+      );
+      const failedToFlip =
+        sameDeviceAsBefore ||
+        (acquiredTrackFacing !== 'unknown' &&
+          acquiredTrackFacing !== preferredFacingMode &&
+          (!previousFacingMode || acquiredTrackFacing === previousFacingMode));
+      if (failedToFlip && initialSettings?.deviceId !== fallbackDeviceId) {
+        try {
+          const altStream = await acquireStream(fallbackDeviceId, null, {
+            preferFacingModeFirst: false,
+          });
+          if (!guard.isCurrent(generation)) {
+            stopMediaStreamTracks(altStream);
+            stopMediaStreamTracks(ownedStream);
+            ownedStream = null;
+            return { status: 'cancelled' };
+          }
+          stopMediaStreamTracks(ownedStream);
+          ownedStream = altStream;
+        } catch {
+          if (!guard.isCurrent(generation)) {
+            stopMediaStreamTracks(ownedStream);
+            ownedStream = null;
+            return { status: 'cancelled' };
+          }
+        }
+      }
+    }
 
     // Step 2: Enumerate devices post-permission (may take >50ms on Android multi-lens devices)
     let devices: VideoDeviceDescriptor[] = [];
@@ -231,13 +310,18 @@ export async function initializeCameraSession<TStream extends MinimalMediaStream
 
     // Step 3: On initial auto-select (neither explicit device nor explicit front/rear toggle),
     // switch once to preferred main rear camera if browser opened an ultrawide/telephoto/front lens.
+    if (!ownedStream) {
+      return { status: 'cancelled' };
+    }
     const currentTrack = ownedStream.getVideoTracks()[0];
     const currentDevId = currentTrack?.getSettings?.()?.deviceId || null;
-    if (!explicitDeviceId && preferredFacingMode !== 'user' && devices.length > 1) {
+    if (!explicitDeviceId && !preferFacingModeFirst && preferredFacingMode !== 'user' && devices.length > 1) {
       const preferredId = selectPreferredRearCameraId(devices);
       if (preferredId && currentDevId && preferredId !== currentDevId) {
         try {
-          const betterStream = await acquireStream(preferredId, 'environment');
+          const betterStream = await acquireStream(preferredId, 'environment', {
+            preferFacingModeFirst: false,
+          });
           if (!guard.isCurrent(generation)) {
             stopMediaStreamTracks(betterStream);
             stopMediaStreamTracks(ownedStream);
@@ -688,19 +772,24 @@ export function selectPreferredFrontCameraId(
 export interface NextSwitchCameraTarget {
   deviceId: string | null;
   targetFacingMode: 'environment' | 'user' | null;
+  /** True when active facingMode is known on unlabeled cameras so opposite facingMode is requested first. */
+  preferFacingModeFirst?: boolean;
+  /** Distinct unlabeled deviceId fallback if opposite facingMode is unavailable on the device. */
+  fallbackDeviceId?: string | null;
 }
 
 /**
- * Deterministically resolves the target camera for a single press of "Switch Camera" (Phase 3F.9.8).
+ * Deterministically resolves the target camera for a single press of "Switch Camera" (Phase 3F.9.8 & 3F.9.9).
  *
- * Fixes the multi-lens double-press defect on Android phones (e.g., Samsung Galaxy S25 Ultra
- * exposing 3–4 rear lenses + 1 front lens):
- * - When both rear and front cameras are present, a single press ALWAYS flips directly between
- *   the preferred primary rear camera (`environment`) and the preferred front camera (`user`),
- *   instead of stepping silently through secondary rear ultrawide/telephoto lenses.
- * - When cameras are unlabeled or share a single facing (e.g., dual USB desktop webcams),
- *   a single press deterministically selects a different `deviceId !== activeDeviceId` so a
- *   press never wastes an action re-selecting the already active camera.
+ * - Case 1 (Labeled rear + front cameras, e.g. Samsung Galaxy S25 Ultra): 1 press flips directly
+ *   between `selectPreferredRearCameraId()` (`environment`) and `selectPreferredFrontCameraId()` (`user`),
+ *   avoiding secondary rear ultrawide/telephoto hops.
+ * - Case 2 (Unlabeled / missing-label cameras with KNOWN active `facingMode`): prioritizes requesting
+ *   the opposite `facingMode` FIRST (`preferFacingModeFirst: true`) rather than blindly stepping across
+ *   multiple unlabeled rear camera IDs, while supplying a distinct `fallbackDeviceId` in case the
+ *   opposite facing camera is unavailable.
+ * - Case 3 (Unlabeled cameras with unknown facingMode): advances deterministically to a distinct
+ *   `deviceId !== activeDeviceId` so Press #1 never wastes an action re-selecting the active camera.
  */
 export function resolveNextSwitchCameraTarget(params: {
   devices: readonly VideoDeviceDescriptor[];
@@ -722,7 +811,7 @@ export function resolveNextSwitchCameraTarget(params: {
   const preferredRearId = selectPreferredRearCameraId(videoInputs);
   const preferredFrontId = selectPreferredFrontCameraId(videoInputs);
 
-  // Case 1: Both rear and front cameras exist -> 1 press flips directly Rear <-> Front!
+  // Case 1: Both labeled rear and labeled front cameras exist -> 1 press flips directly Rear <-> Front!
   if (preferredRearId && preferredFrontId && preferredRearId !== preferredFrontId) {
     if (currentFacing === 'user') {
       return { deviceId: preferredRearId, targetFacingMode: 'environment' };
@@ -730,41 +819,50 @@ export function resolveNextSwitchCameraTarget(params: {
     if (currentFacing === 'environment') {
       return { deviceId: preferredFrontId, targetFacingMode: 'user' };
     }
-    // Facing unknown: flip away from whichever preferred lens is currently active
     if (params.activeDeviceId === preferredFrontId) {
       return { deviceId: preferredRearId, targetFacingMode: 'environment' };
     }
     return { deviceId: preferredFrontId, targetFacingMode: 'user' };
   }
 
-  // Case 2: At least 2 devices (unlabeled or single-facing multi-webcam) -> strictly pick a different deviceId
+  // Compute next distinct unlabeled deviceId (for fallback or unknown-facing cycling)
+  let nextDistinctDeviceId: string | null = null;
+  let nextDistinctLabelFacing: CameraFacingMode = 'unknown';
   if (videoInputs.length >= 2) {
     const currentIdx = params.activeDeviceId
       ? videoInputs.findIndex((d) => d.deviceId === params.activeDeviceId)
       : -1;
-    // If current device is matched, advance by 1; if unmatched, prefer index 1 over index 0
-    // (browsers typically default to index 0 when deviceId is omitted) so press #1 visibly switches.
     const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % videoInputs.length : 1;
     const nextDev = videoInputs[nextIdx];
-    const oppositeFacing: 'environment' | 'user' | null =
-      currentFacing === 'environment'
-        ? 'user'
-        : currentFacing === 'user'
-          ? 'environment'
-          : null;
-    const nextLabelFacing = resolveCameraFacingMode({ label: nextDev.label });
+    nextDistinctDeviceId = nextDev.deviceId;
+    nextDistinctLabelFacing = resolveCameraFacingMode({ label: nextDev.label });
+  }
+
+  // Case 2: Active facingMode is KNOWN, but front/rear labels are missing/unlabeled ->
+  // prioritize requesting the opposite facingMode FIRST before blindly cycling through unlabeled IDs!
+  if (currentFacing === 'environment' || currentFacing === 'user') {
+    const oppositeFacing: 'environment' | 'user' =
+      currentFacing === 'environment' ? 'user' : 'environment';
+    if (nextDistinctDeviceId) {
+      return {
+        deviceId: null,
+        targetFacingMode: oppositeFacing,
+        preferFacingModeFirst: true,
+        fallbackDeviceId: nextDistinctDeviceId,
+      };
+    }
     return {
-      deviceId: nextDev.deviceId,
-      targetFacingMode: nextLabelFacing !== 'unknown' ? nextLabelFacing : oppositeFacing,
+      deviceId: null,
+      targetFacingMode: oppositeFacing,
     };
   }
 
-  // Case 3: Browser hid secondary deviceIds in enumerateDevices() but reported active facingMode
-  if (currentFacing === 'environment') {
-    return { deviceId: null, targetFacingMode: 'user' };
-  }
-  if (currentFacing === 'user') {
-    return { deviceId: null, targetFacingMode: 'environment' };
+  // Case 3: Active facingMode is unknown, >= 2 unlabeled cameras -> strictly pick a distinct deviceId
+  if (nextDistinctDeviceId) {
+    return {
+      deviceId: nextDistinctDeviceId,
+      targetFacingMode: nextDistinctLabelFacing !== 'unknown' ? nextDistinctLabelFacing : null,
+    };
   }
 
   return null;

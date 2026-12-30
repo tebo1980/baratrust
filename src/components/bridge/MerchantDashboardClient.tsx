@@ -838,7 +838,20 @@ export default function MerchantDashboardClient({
                     mutedText={mutedText}
                     label="Customer mix & repeats"
                     value={`${rec.newCustomerCount} new · ${rec.returningCustomerCount} ret.`}
-                    sub={`${formatPluralCount(rec.confirmedSubsequentVisitCount, 'linked repeat visit')} (${formatMoneyCents(rec.confirmedSubsequentVisitRevenueCents)})`}
+                    sub={
+                      (() => {
+                        const sbCount = dashboard.loyalty.sameBrowserRepeatRedemptionsCount ?? 0;
+                        const sbRev = dashboard.loyalty.sameBrowserRepeatRevenueCents ?? 0;
+                        const linkedAvail =
+                          dashboard.loyalty.verifiedLinkedRepeatTrackingAvailable ??
+                          (dashboard.loyalty.loyaltyMode !== 'none' ||
+                            rec.confirmedSubsequentVisitCount > 0);
+                        const linkedText = linkedAvail
+                          ? `${formatPluralCount(rec.confirmedSubsequentVisitCount, 'verified linked repeat')} (${formatMoneyCents(rec.confirmedSubsequentVisitRevenueCents)})`
+                          : 'Verified linked repeats: unavailable';
+                        return `${formatPluralCount(sbCount, 'same-browser repeat')} (${formatMoneyCents(sbRev)}) · ${linkedText}`;
+                      })()
+                    }
                     badge="VERIFIED"
                   />
                 </div>
@@ -1405,16 +1418,68 @@ export default function MerchantDashboardClient({
                     </p>
                     <p className={`text-xs ${mutedText}`}>Rewards preserved · {dashboard.loyalty.firstTimeVisitorsEnrolled} first-time enrollees</p>
                   </div>
-                  <div className={`rounded-xl border p-3.5 ${subCardBg}`}>
-                    <p className={`text-[11px] font-bold uppercase ${mutedText}`}>Confirmed Repeat Visits</p>
+                  <div
+                    data-testid="bridge-same-browser-repeat-card"
+                    className={`rounded-xl border p-3.5 ${subCardBg}`}
+                  >
+                    <p className={`text-[11px] font-bold uppercase ${mutedText}`}>
+                      Same-Browser Repeat Redemptions
+                    </p>
                     <p className="mt-1 text-lg font-extrabold">
-                      {dashboard.loyalty.confirmedSubsequentVisitsCount}
+                      {dashboard.loyalty.sameBrowserRepeatRedemptionsCount ?? 0}
                     </p>
                     <p className={`text-xs ${mutedText}`}>
-                      {formatMoneyCents(dashboard.loyalty.confirmedSubsequentVisitsRevenueCents)} repeat sales
+                      {formatMoneyCents(dashboard.loyalty.sameBrowserRepeatRevenueCents ?? 0)} associated net sales · anonymous browser continuity only
+                    </p>
+                  </div>
+                  <div
+                    data-testid="bridge-verified-linked-repeat-card"
+                    className={`rounded-xl border p-3.5 ${subCardBg}`}
+                  >
+                    <p className={`text-[11px] font-bold uppercase ${mutedText}`}>
+                      Verified Linked Repeat Visits
+                    </p>
+                    {(dashboard.loyalty.verifiedLinkedRepeatTrackingAvailable ??
+                      (dashboard.loyalty.loyaltyMode !== 'none' ||
+                        dashboard.loyalty.confirmedSubsequentVisitsCount > 0)) ? (
+                      <>
+                        <p className="mt-1 text-lg font-extrabold">
+                          {dashboard.loyalty.confirmedSubsequentVisitsCount}
+                        </p>
+                        <p className={`text-xs ${mutedText}`}>
+                          {formatMoneyCents(dashboard.loyalty.confirmedSubsequentVisitsRevenueCents)} linked repeat sales
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="mt-1 text-lg font-extrabold">Unavailable</p>
+                        <p className={`text-xs ${mutedText}`}>
+                          Anonymous campaign — no verified customer identity linkage enabled
+                        </p>
+                      </>
+                    )}
+                  </div>
+                  <div className={`rounded-xl border p-3.5 ${subCardBg}`}>
+                    <p className={`text-[11px] font-bold uppercase ${mutedText}`}>
+                      Staff-Classified Returning
+                    </p>
+                    <p className="mt-1 text-lg font-extrabold">
+                      {rec.returningCustomerCount}
+                    </p>
+                    <p className={`text-xs ${mutedText}`}>
+                      {formatMoneyCents(rec.returningCustomerRevenueCents)} net · {rec.newCustomerCount} new · {rec.unknownCustomerCount} unclassified
                     </p>
                   </div>
                 </div>
+
+                {dashboard.loyalty.sameBrowserRepeatCaveatNote && (
+                  <p
+                    data-testid="bridge-same-browser-repeat-caveat"
+                    className={`rounded-xl border p-3.5 text-xs ${subCardBg} ${mutedText}`}
+                  >
+                    <strong>Same-Browser Repeat Caveat:</strong> {dashboard.loyalty.sameBrowserRepeatCaveatNote}
+                  </p>
+                )}
 
                 <p className={`rounded-xl border p-3.5 text-xs ${subCardBg} ${mutedText}`}>
                   <strong>Measurement Boundary:</strong> {dashboard.loyalty.identityLimitationNote}

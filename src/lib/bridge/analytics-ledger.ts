@@ -6,6 +6,8 @@ import {
 import {
   calculateOperatorCampaignEconomics,
   computeCampaignFinancialSummary,
+  computeSameBrowserRepeatRedemptions,
+  SAME_BROWSER_REPEAT_CAVEAT_NOTE,
   type FinancialLedgerReversalInput,
   type FinancialLedgerTransactionInput,
   type FinancialModelingAssumptions,
@@ -107,6 +109,16 @@ export interface LoyaltyDashboardSummary {
   returningVisitorsCount: number;
   confirmedSubsequentVisitsCount: number;
   confirmedSubsequentVisitsRevenueCents: number;
+  /** False when the campaign runs anonymously without verified identity linkage (distinguishes unavailable tracking from a measured zero). */
+  verifiedLinkedRepeatTrackingAvailable?: boolean;
+  /** 2nd+ completed redemptions sharing an anonymous browser session within the authorized scope. */
+  sameBrowserRepeatRedemptionsCount?: number;
+  /** Associated net-paid revenue (cents) for Same-Browser Repeat Redemptions. */
+  sameBrowserRepeatRevenueCents?: number;
+  /** Count of distinct anonymous browser sessions with >= 1 repeat redemption in scope. */
+  sameBrowserRepeatSessionsCount?: number;
+  /** Plain-language caveat explaining shared-device, storage, identity, and incrementality limits. */
+  sameBrowserRepeatCaveatNote?: string;
   identityLimitationNote: string;
 }
 
@@ -185,6 +197,9 @@ export interface BusinessPulseHandoffExport {
     customerBillDiscountsCents: number;
     recordedPhysicalFulfillmentCostCents: number;
     confirmedSubsequentVisits: number;
+    verifiedLinkedRepeatTrackingAvailable?: boolean;
+    sameBrowserRepeatRedemptionsCount?: number;
+    sameBrowserRepeatRevenueCents?: number;
     loyaltyInvitations: number;
     loyaltyEligibleNonMembers: number;
     loyaltyAccepted: number;
@@ -545,6 +560,7 @@ export async function loadMerchantDashboardAnalyticsTx(
           campaign_id: string;
           campaign_name: string;
           issued_reward_id: string;
+          session_id: string | null;
           reward_definition_id: string;
           manual_code: string;
           reward_title: string;
@@ -562,7 +578,7 @@ export async function loadMerchantDashboardAnalyticsTx(
           transaction_at: Date | string;
         }>(
           `SELECT t.id, t.campaign_id, c.name AS campaign_name,
-                  r.issued_reward_id, ir.reward_definition_id, ir.manual_code,
+                  r.issued_reward_id, ir.session_id, ir.reward_definition_id, ir.manual_code,
                   COALESCE(rd.title, ir.snapshot_title) AS reward_title,
                   t.subtotal_cents, t.discount_cents, t.net_paid_cents, t.physical_cogs_cents,
                   t.party_size, t.customer_type, t.linked_prior_visit_tx_id,
@@ -588,6 +604,37 @@ export async function loadMerchantDashboardAnalyticsTx(
           ]
         )
       : { rows: [] };
+
+  // For date-filtered reporting, identify sessions with a qualifying completed redemption
+  // strictly BEFORE `dateFromIso` within the exact same authorized merchant/location/campaign/dataset scope.
+  const priorCompletedSessionsRes =
+    scopedIds.length > 0 && dateFromIso
+      ? await tx.query<{ session_id: string }>(
+          `SELECT DISTINCT ir.session_id
+             FROM bridge_transactions t
+             JOIN bridge_redemptions r ON r.id = t.redemption_id AND r.merchant_id = t.merchant_id
+             JOIN bridge_issued_rewards ir ON ir.id = r.issued_reward_id AND ir.merchant_id = t.merchant_id
+            WHERE t.merchant_id = $1
+              AND t.campaign_id = ANY($2::uuid[])
+              AND t.status = 'completed'
+              AND t.transaction_at < $3::timestamptz
+              AND ($4::boolean = false OR t.is_historical_baseline = true)`,
+          [merchantId, scopedIds, dateFromIso, datasetScope === 'historical_baseline_only']
+        )
+      : { rows: [] };
+
+  const sameBrowserRepeats = computeSameBrowserRepeatRedemptions({
+    transactions: txRes.rows.map((r) => ({
+      id: r.id,
+      sessionId: r.session_id,
+      status: r.status,
+      subtotalCents: Number(r.subtotal_cents),
+      discountCents: Number(r.discount_cents),
+      netPaidCents: Number(r.net_paid_cents),
+      transactionAtIso: toIso(r.transaction_at),
+    })),
+    priorCompletedSessionIds: priorCompletedSessionsRes.rows.map((r) => r.session_id),
+  });
 
   // Fetch reversals for those transactions
   const txIds = txRes.rows.map((r) => r.id);
@@ -930,6 +977,8 @@ export async function loadMerchantDashboardAnalyticsTx(
   });
 
   const loyaltyMode = (primaryCamp?.loyalty_mode ?? 'none') as LoyaltyDashboardSummary['loyaltyMode'];
+  const verifiedLinkedRepeatTrackingAvailable =
+    loyaltyMode !== 'none' || financials.recorded.confirmedSubsequentVisitCount > 0;
 
   const loyaltySummary: LoyaltyDashboardSummary = {
     loyaltyMode,
@@ -945,8 +994,13 @@ export async function loadMerchantDashboardAnalyticsTx(
     returningVisitorsCount: financials.recorded.returningCustomerCount,
     confirmedSubsequentVisitsCount: financials.recorded.confirmedSubsequentVisitCount,
     confirmedSubsequentVisitsRevenueCents: financials.recorded.confirmedSubsequentVisitRevenueCents,
+    verifiedLinkedRepeatTrackingAvailable,
+    sameBrowserRepeatRedemptionsCount: sameBrowserRepeats.sameBrowserRepeatRedemptionsCount,
+    sameBrowserRepeatRevenueCents: sameBrowserRepeats.sameBrowserRepeatRevenueCents,
+    sameBrowserRepeatSessionsCount: sameBrowserRepeats.sameBrowserRepeatSessionsCount,
+    sameBrowserRepeatCaveatNote: SAME_BROWSER_REPEAT_CAVEAT_NOTE,
     identityLimitationNote:
-      'Anonymous guest participation cannot guarantee cross-device identity continuity. First-time loyalty enrollments are never counted as returning visits; confirmed subsequent visits require explicit prior-visit linkage.',
+      'Anonymous guest participation cannot guarantee cross-device identity continuity. First-time loyalty enrollments are never counted as returning visits; verified linked repeat visits require explicit prior-visit or identity linkage, while Same-Browser Repeat Redemptions measures anonymous repeat browser activity separately.',
   };
 
   const totalViews = scopedCampaigns.reduce(
@@ -1022,6 +1076,10 @@ export async function loadMerchantDashboardAnalyticsTx(
         eligibleEnrollmentRatePercent: loyaltySummary.eligibleEnrollmentRatePercent,
         overallInvitationConversionPercent: loyaltySummary.overallInvitationConversionPercent,
         conversionRatePercent: loyaltySummary.eligibleEnrollmentRatePercent,
+        verifiedLinkedRepeatTrackingAvailable: loyaltySummary.verifiedLinkedRepeatTrackingAvailable,
+        sameBrowserRepeatRedemptionsCount: loyaltySummary.sameBrowserRepeatRedemptionsCount,
+        sameBrowserRepeatRevenueCents: loyaltySummary.sameBrowserRepeatRevenueCents,
+        sameBrowserRepeatSessionsCount: loyaltySummary.sameBrowserRepeatSessionsCount,
       },
     },
     now
@@ -1190,6 +1248,14 @@ export function buildBusinessPulseHandoffExport(
       recordedPhysicalFulfillmentCostCents:
         dashboard.financials.recorded.recordedPhysicalFulfillmentCostCents,
       confirmedSubsequentVisits: dashboard.loyalty.confirmedSubsequentVisitsCount,
+      verifiedLinkedRepeatTrackingAvailable:
+        dashboard.loyalty.verifiedLinkedRepeatTrackingAvailable ??
+        (dashboard.loyalty.loyaltyMode !== 'none' ||
+          dashboard.loyalty.confirmedSubsequentVisitsCount > 0),
+      sameBrowserRepeatRedemptionsCount:
+        dashboard.loyalty.sameBrowserRepeatRedemptionsCount ?? 0,
+      sameBrowserRepeatRevenueCents:
+        dashboard.loyalty.sameBrowserRepeatRevenueCents ?? 0,
       loyaltyInvitations: dashboard.loyalty.invitations,
       loyaltyEligibleNonMembers: dashboard.loyalty.eligibleNonMembers,
       loyaltyAccepted: dashboard.loyalty.accepted,

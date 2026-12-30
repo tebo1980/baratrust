@@ -193,6 +193,18 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
 
   const objectiveLabel = formatBusinessObjectiveLabel(snap.scope.businessObjective);
   const statusLabel = formatCampaignStatusLabel(snap.scope.campaignStatus);
+  const sameBrowserRepeatCount = snap.loyalty.sameBrowserRepeatRedemptionsCount ?? 0;
+  const sameBrowserRepeatRevCents = snap.loyalty.sameBrowserRepeatRevenueCents ?? 0;
+  const verifiedLinkedAvailable =
+    snap.loyalty.verifiedLinkedRepeatTrackingAvailable ??
+    (snap.loyalty.loyaltyMode !== 'none' || snap.loyalty.confirmedSubsequentVisitsCount > 0);
+  const verifiedLinkedLine = verifiedLinkedAvailable
+    ? `${snap.loyalty.confirmedSubsequentVisitsCount} visit${snap.loyalty.confirmedSubsequentVisitsCount === 1 ? '' : 's'} linked to an earlier campaign visit (${formatMoneyCents(snap.loyalty.confirmedSubsequentVisitsRevenueCents)} net sales).`
+    : 'Unavailable (anonymous participation — no verified customer identity linkage enabled).';
+  const sameBrowserCaveat =
+    snap.loyalty.sameBrowserRepeatCaveatNote ||
+    'Same-Browser Repeat Redemptions counts second and subsequent completed redemptions sharing an anonymous browser session. Shared devices, cleared browser storage, private browsing, or switching devices can affect this figure; it does not prove verified individual identity or incremental revenue.';
+
   const loyaltyModeLabel = formatLoyaltyModeLabel(snap.loyalty.loyaltyMode);
   const reportTimezone = snap.scope.businessTimezone || 'America/Kentucky/Louisville';
 
@@ -755,10 +767,11 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
   <h2>4. Customer Mix, Repeat Visits &amp; Optional Loyalty</h2>
   <div class="two-col">
     <div class="note-box">
-      <h3>New vs. Returning Customers (Verified Checkouts)</h3>
+      <h3>Customer Mix &amp; Repeat Redemptions</h3>
       <ul class="clean" style="margin-bottom:0;">
-        <li><strong>New visitors:</strong> ${rec.newCustomerCount} · <strong>Returning customers:</strong> ${rec.returningCustomerCount} (${esc(formatMoneyCents(rec.returningCustomerRevenueCents))} net sales) · <strong>Not classified:</strong> ${rec.unknownCustomerCount}</li>
-        <li><strong>Confirmed repeat campaign visits:</strong> ${snap.loyalty.confirmedSubsequentVisitsCount} visit${snap.loyalty.confirmedSubsequentVisitsCount === 1 ? '' : 's'} linked to an earlier campaign visit (${esc(formatMoneyCents(snap.loyalty.confirmedSubsequentVisitsRevenueCents))} net sales).</li>
+        <li><strong>Staff-classified checkouts:</strong> ${rec.newCustomerCount} new · ${rec.returningCustomerCount} returning (${esc(formatMoneyCents(rec.returningCustomerRevenueCents))} net sales) · ${rec.unknownCustomerCount} not classified</li>
+        <li><strong>Same-Browser Repeat Redemptions (Anonymous):</strong> ${sameBrowserRepeatCount} repeat redemption${sameBrowserRepeatCount === 1 ? '' : 's'} (${esc(formatMoneyCents(sameBrowserRepeatRevCents))} associated net sales). <em>Reflects same-browser session continuity only — does not prove individual identity or incremental revenue.</em></li>
+        <li><strong>Verified linked repeat visits:</strong> ${esc(verifiedLinkedLine)}</li>
       </ul>
     </div>
     <div class="note-box">
@@ -821,6 +834,7 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
     <em>Actual customer payments (net-paid sales)</em> equal pre-discount order subtotals minus customer bill discounts.
     <em>Counterfactual Modeled Profit (Model B)</em> applies the assumed pre-promotion profit margin to estimated incremental pre-discount sales and deducts 100% of customer bill discounts once (explicitly accounting for both incremental-visit discounts and displaced full-price revenue on non-incremental visits — never double-counted) alongside physical reward fulfillment costs and campaign fees.
     ${esc(snap.funnel.uniqueParticipantsLimitationNote)}
+    ${esc(sameBrowserCaveat)}
     ${comm.limitationsDisclosure ? ` ${esc(comm.limitationsDisclosure)}` : ''}
   </div>
 

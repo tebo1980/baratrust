@@ -70,11 +70,37 @@ async function createNativeQrDetector(): Promise<NativeQrDetectorLike | null> {
 
 async function acquireCameraStreamWithFallback(
   preferredDeviceId: string | null,
-  preferredFacingMode: 'environment' | 'user' | null = null
+  preferredFacingMode: 'environment' | 'user' | null = null,
+  options?: { preferFacingModeFirst?: boolean }
 ): Promise<MediaStream> {
   const attempts: MediaStreamConstraints[] = [];
 
-  if (preferredDeviceId) {
+  const pushFacingAttempts = () => {
+    if (!preferredFacingMode) return;
+    attempts.push(
+      {
+        video: {
+          facingMode: { exact: preferredFacingMode },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      },
+      { video: { facingMode: { exact: preferredFacingMode } }, audio: false },
+      {
+        video: {
+          facingMode: { ideal: preferredFacingMode },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      },
+      { video: { facingMode: preferredFacingMode }, audio: false }
+    );
+  };
+
+  const pushDeviceAttempts = () => {
+    if (!preferredDeviceId) return;
     attempts.push(
       {
         video: {
@@ -86,28 +112,14 @@ async function acquireCameraStreamWithFallback(
       },
       { video: { deviceId: { exact: preferredDeviceId } }, audio: false }
     );
-  }
+  };
 
-  if (preferredFacingMode) {
-    attempts.push(
-      {
-        video: {
-          facingMode: { exact: preferredFacingMode },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        },
-        audio: false,
-      },
-      {
-        video: {
-          facingMode: { ideal: preferredFacingMode },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        },
-        audio: false,
-      },
-      { video: { facingMode: preferredFacingMode }, audio: false }
-    );
+  if (options?.preferFacingModeFirst) {
+    pushFacingAttempts();
+    pushDeviceAttempts();
+  } else {
+    pushDeviceAttempts();
+    pushFacingAttempts();
   }
 
   if (!preferredDeviceId && !preferredFacingMode) {
@@ -411,7 +423,14 @@ export default function QrCameraScanner({
   const startCamera = useCallback(
     async (
       explicitDeviceId?: string | null,
-      options?: { supersede?: boolean; preferredFacingMode?: 'environment' | 'user' | null }
+      options?: {
+        supersede?: boolean;
+        preferredFacingMode?: 'environment' | 'user' | null;
+        preferFacingModeFirst?: boolean;
+        fallbackDeviceId?: string | null;
+        previousDeviceId?: string | null;
+        previousFacingMode?: CameraFacingMode | null;
+      }
     ) => {
       if (requestingRef.current && !options?.supersede) return;
 
@@ -463,6 +482,10 @@ export default function QrCameraScanner({
           guard: lifecycleGuardRef.current,
           explicitDeviceId: explicitDeviceId ?? null,
           preferredFacingMode: options?.preferredFacingMode ?? null,
+          preferFacingModeFirst: options?.preferFacingModeFirst ?? false,
+          fallbackDeviceId: options?.fallbackDeviceId ?? null,
+          previousDeviceId: options?.previousDeviceId ?? null,
+          previousFacingMode: options?.previousFacingMode ?? null,
           acquireStream: acquireCameraStreamWithFallback,
           enumerateVideoDevices: async () => {
             if (typeof navigator.mediaDevices.enumerateDevices !== 'function') return [];
@@ -632,15 +655,22 @@ export default function QrCameraScanner({
   }, [cameraState, activeSessionGen, runDecodeTick]);
 
   const handleSwitchCamera = () => {
+    const previousDevice = activeDeviceIdRef.current ?? activeDeviceId;
+    const previousFacing = activeFacingModeRef.current;
     const target = resolveNextSwitchCameraTarget({
       devices: videoDevicesRef.current.length > 0 ? videoDevicesRef.current : videoDevices,
-      activeDeviceId: activeDeviceIdRef.current ?? activeDeviceId,
-      activeFacingMode: activeFacingModeRef.current,
+      activeDeviceId: previousDevice,
+      activeFacingMode: previousFacing,
     });
     if (!target) return;
     void startCamera(target.deviceId, {
       supersede: true,
       preferredFacingMode: target.targetFacingMode,
+      preferFacingModeFirst:
+        target.preferFacingModeFirst ?? (target.deviceId === null && Boolean(target.targetFacingMode)),
+      fallbackDeviceId: target.fallbackDeviceId ?? null,
+      previousDeviceId: previousDevice,
+      previousFacingMode: previousFacing,
     });
   };
 
@@ -773,7 +803,9 @@ export default function QrCameraScanner({
           </p>
 
           <div className="mt-3 flex flex-wrap gap-2">
-            {videoDevices.length > 1 && (
+            {(videoDevices.length > 1 ||
+              activeFacingMode === 'environment' ||
+              activeFacingMode === 'user') && (
               <button
                 type="button"
                 data-testid="bridge-switch-camera-btn"

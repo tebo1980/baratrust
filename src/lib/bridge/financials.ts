@@ -25,6 +25,93 @@
  * 6. Zero-denominator conditions return `null` (never NaN or Infinity).
  */
 
+export interface SameBrowserRepeatTransactionInput {
+  id: string;
+  sessionId?: string | null;
+  status: 'completed' | 'voided' | 'refunded' | string;
+  subtotalCents: number;
+  discountCents: number;
+  netPaidCents?: number;
+  transactionAtIso: string;
+}
+
+export interface SameBrowserRepeatSummary {
+  /** Number of 2nd+ completed redemptions sharing a valid anonymous browser session. */
+  sameBrowserRepeatRedemptionsCount: number;
+  /** Net-paid sales (cents) associated with those 2nd+ completed redemptions. */
+  sameBrowserRepeatRevenueCents: number;
+  /** Count of distinct anonymous browser sessions that recorded >= 1 repeat redemption in scope. */
+  sameBrowserRepeatSessionsCount: number;
+}
+
+export const SAME_BROWSER_REPEAT_CAVEAT_NOTE =
+  'Same-Browser Repeat Redemptions counts second and subsequent completed redemptions sharing an anonymous browser session. Shared devices, cleared browser storage, private browsing, or switching devices can affect this figure; it does not prove verified individual identity or incremental revenue.';
+
+/**
+ * Deterministically computes "Same-Browser Repeat Redemptions" within an authorized
+ * merchant/location/campaign/dataset scope.
+ *
+ * Rules:
+ * - Includes ONLY `status === 'completed'` transactions with a non-empty `sessionId`.
+ * - Excludes voided, refunded, and incomplete transactions.
+ * - Orders deterministically by completion timestamp (`transactionAtIso`), breaking ties
+ *   by transaction `id` ascending.
+ * - Honors `priorCompletedSessionIds` (sessions with >= 1 qualifying completed redemption
+ *   strictly before `dateFromIso` within the same authorized scope) so date-filtered reports
+ *   accurately recognize subsequent visits whose initial visit fell outside the filter window.
+ */
+export function computeSameBrowserRepeatRedemptions(params: {
+  transactions: readonly SameBrowserRepeatTransactionInput[];
+  priorCompletedSessionIds?: ReadonlySet<string> | readonly string[];
+}): SameBrowserRepeatSummary {
+  const seenSessions = new Set<string>();
+  if (params.priorCompletedSessionIds) {
+    for (const rawId of params.priorCompletedSessionIds) {
+      const cleaned = typeof rawId === 'string' ? rawId.trim() : '';
+      if (cleaned) seenSessions.add(cleaned);
+    }
+  }
+
+  const completed = params.transactions
+    .filter((tx) => tx.status === 'completed' && typeof tx.sessionId === 'string' && tx.sessionId.trim().length > 0)
+    .map((tx) => {
+      const parsedMs = Date.parse(tx.transactionAtIso);
+      const subtotal = Math.max(0, Math.round(tx.subtotalCents));
+      const discount = Math.max(0, Math.min(subtotal, Math.round(tx.discountCents)));
+      const netPaid =
+        typeof tx.netPaidCents === 'number' && Number.isFinite(tx.netPaidCents)
+          ? Math.max(0, Math.round(tx.netPaidCents))
+          : Math.max(0, subtotal - discount);
+      return {
+        id: tx.id,
+        sessionId: tx.sessionId!.trim(),
+        netPaidCents: netPaid,
+        timeMs: Number.isFinite(parsedMs) ? parsedMs : 0,
+      };
+    })
+    .sort((a, b) => (a.timeMs !== b.timeMs ? a.timeMs - b.timeMs : a.id.localeCompare(b.id)));
+
+  let sameBrowserRepeatRedemptionsCount = 0;
+  let sameBrowserRepeatRevenueCents = 0;
+  const repeatSessions = new Set<string>();
+
+  for (const tx of completed) {
+    if (seenSessions.has(tx.sessionId)) {
+      sameBrowserRepeatRedemptionsCount += 1;
+      sameBrowserRepeatRevenueCents += tx.netPaidCents;
+      repeatSessions.add(tx.sessionId);
+    } else {
+      seenSessions.add(tx.sessionId);
+    }
+  }
+
+  return {
+    sameBrowserRepeatRedemptionsCount,
+    sameBrowserRepeatRevenueCents,
+    sameBrowserRepeatSessionsCount: repeatSessions.size,
+  };
+}
+
 export interface FinancialLedgerTransactionInput {
   id: string;
   subtotalCents: number;

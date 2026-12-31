@@ -847,7 +847,7 @@ export function renderMerchantReportHtml(report: StoredBridgeCampaignReport): st
           : `Human-reviewed and approved by ${esc(report.approvedByName)} on ${esc(fmtDateShort(report.approvedAtIso || report.updatedAtIso, reportTimezone))}`
         : 'Draft — Pending Intentional BaraTrust Human Review Approval'
     }</div>
-    <div><strong>Locked Modeling Assumptions:</strong> ${active.assumptions.incrementalityPercent}% assumed additional sales · ${active.assumptions.contributionMarginPercent}% profit margin · ${esc(formatMoneyCents(active.assumptions.campaignFeeCents))} campaign fee</div>
+    <div><strong>Locked Modeling Assumptions:</strong> ${active.assumptions.incrementalityPercent}% assumed additional sales · ${active.assumptions.contributionMarginPercent}% profit margin · ${esc(formatMoneyCents(active.assumptions.campaignFeeCents))} campaign fee${active.assumptions.usesFulfillmentCostOverride ? ` · ${esc(formatMoneyCents(active.assumptions.physicalFulfillmentCostCents))} fulfillment cost override` : ''}</div>
     <div><strong>Traceability:</strong> Report v${report.versionNumber} · Period ${esc(fmtDateShort(report.reportingPeriodStartIso, reportTimezone))} – ${esc(fmtDateShort(report.reportingPeriodEndIso, reportTimezone))}</div>
   </div>
 </body>

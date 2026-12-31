@@ -18,7 +18,7 @@ import {
   aggregateDailyToWeeklyPerformance,
   BRIDGE_WEEK_START_CONVENTION,
   getMerchantLocalCalendarParts,
-  resolveLocalDateBoundaryToUtcIso,
+  resolveBridgeDateRangeBoundaries,
   type WeeklyLedgerBucket,
 } from '@/lib/bridge/calendar';
 import {
@@ -483,22 +483,15 @@ export async function loadMerchantDashboardAnalyticsTx(
   const primaryCamp = scopedCampaigns[0] ?? allCampaigns[0] ?? null;
   const businessTimezone = primaryCamp?.business_timezone || 'America/Kentucky/Louisville';
 
-  // Resolve bare YYYY-MM-DD calendar filters in the merchant's IANA business timezone
-  // (so evening local transactions align identically with Daily Campaign Performance).
-  // Full ISO timestamps (containing 'T') pass through verbatim for exact-instant callers.
-  const YMD_ONLY = /^\d{4}-\d{2}-\d{2}$/;
-  const resolvedDateFromIso =
-    dateFromIso && YMD_ONLY.test(dateFromIso.trim())
-      ? resolveLocalDateBoundaryToUtcIso(dateFromIso.trim(), 'start_of_day', businessTimezone)
-      : (dateFromIso ?? null);
-  const resolvedDateToIso =
-    dateToIso && YMD_ONLY.test(dateToIso.trim())
-      ? new Date(
-          Date.parse(
-            resolveLocalDateBoundaryToUtcIso(dateToIso.trim(), 'end_of_day', businessTimezone)
-          ) + 999
-        ).toISOString()
-      : (dateToIso ?? null);
+  // Strictly validate and resolve bare YYYY-MM-DD calendar filters in the merchant's IANA
+  // business timezone (so evening local transactions align identically with Daily Campaign
+  // Performance), while preserving valid exact-instant ISO timestamps and rejecting inverted ranges.
+  const { dateFromIso: resolvedDateFromIso, dateToIso: resolvedDateToIso } =
+    resolveBridgeDateRangeBoundaries({
+      dateFromRaw: dateFromIso,
+      dateToRaw: dateToIso,
+      timeZone: businessTimezone,
+    });
 
   // Fetch reward definitions
   const rewardDefsRes =

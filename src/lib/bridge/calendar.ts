@@ -242,3 +242,165 @@ export function resolveLocalDateBoundaryToUtcIso(
 
   return new Date(guessUtcMs).toISOString();
 }
+
+const STRICT_YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const STRICT_ISO_TIMESTAMP_RE =
+  /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-](\d{2}):(\d{2}))$/i;
+
+export class BridgeDateRangeValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BridgeDateRangeValidationError';
+  }
+}
+
+/**
+ * Verifies a Gregorian civil calendar date (Y, M, D) without JS Date rollover.
+ * Rejects invalid dates like 2026-02-29, 2026-02-31, 2026-04-31, and 2100-02-29,
+ * while accepting valid leap days such as 2024-02-29, 2028-02-29, and 2000-02-29.
+ */
+export function isValidStrictCalendarYmd(year: number, month: number, day: number): boolean {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) {
+    return false;
+  }
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return (
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() + 1 === month &&
+    check.getUTCDate() === day
+  );
+}
+
+/**
+ * Strictly validates all supported Bridge date and timestamp inputs:
+ * - Bare civil calendar date: `YYYY-MM-DD`
+ * - ISO-8601 timestamp with explicit UTC (`Z`) or numeric offset (`+HH:MM` / `-HH:MM`)
+ *
+ * Unlike `Date.parse()`, rejects impossible rollover dates inside full timestamps
+ * (such as `2026-02-31T00:00:00Z` or `2026-02-29T12:00:00-05:00`), out-of-range
+ * clock fields, and out-of-range timezone offsets.
+ */
+export function isValidStrictIsoDateOrTimestamp(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+
+  const ymdMatch = STRICT_YMD_RE.exec(trimmed);
+  if (ymdMatch) {
+    return isValidStrictCalendarYmd(
+      Number.parseInt(ymdMatch[1], 10),
+      Number.parseInt(ymdMatch[2], 10),
+      Number.parseInt(ymdMatch[3], 10)
+    );
+  }
+
+  const tsMatch = STRICT_ISO_TIMESTAMP_RE.exec(trimmed);
+  if (!tsMatch) return false;
+
+  const year = Number.parseInt(tsMatch[1], 10);
+  const month = Number.parseInt(tsMatch[2], 10);
+  const day = Number.parseInt(tsMatch[3], 10);
+  if (!isValidStrictCalendarYmd(year, month, day)) {
+    return false;
+  }
+
+  const hour = Number.parseInt(tsMatch[4], 10);
+  const minute = Number.parseInt(tsMatch[5], 10);
+  const second = tsMatch[6] !== undefined ? Number.parseInt(tsMatch[6], 10) : 0;
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) {
+    return false;
+  }
+
+  const tzPart = tsMatch[8];
+  if (tzPart.toUpperCase() !== 'Z') {
+    const tzHour = Number.parseInt(tsMatch[9], 10);
+    const tzMinute = Number.parseInt(tsMatch[10], 10);
+    if (tzHour < 0 || tzHour > 14 || tzMinute < 0 || tzMinute > 59) {
+      return false;
+    }
+    if (tzHour * 60 + tzMinute > 14 * 60) {
+      return false;
+    }
+  }
+
+  const normalized = trimmed.replace(' ', 'T');
+  return !Number.isNaN(Date.parse(normalized));
+}
+
+/**
+ * Checks whether a pair of valid date/timestamp strings is unconditionally inverted
+ * (before merchant-local timezone resolution is needed):
+ * - Both bare YYYY-MM-DD and `to < from`
+ * - Both full timestamps and `Date.parse(to) < Date.parse(from)`
+ */
+export function hasObviouslyInvertedDateRange(
+  dateFromRaw: string | null | undefined,
+  dateToRaw: string | null | undefined
+): boolean {
+  const fromTrim = dateFromRaw?.trim() || '';
+  const toTrim = dateToRaw?.trim() || '';
+  if (!fromTrim || !toTrim) return false;
+
+  const fromIsYmd = STRICT_YMD_RE.test(fromTrim);
+  const toIsYmd = STRICT_YMD_RE.test(toTrim);
+  if (fromIsYmd && toIsYmd) {
+    return toTrim < fromTrim;
+  }
+  if (!fromIsYmd && !toIsYmd) {
+    const fromMs = Date.parse(fromTrim.replace(' ', 'T'));
+    const toMs = Date.parse(toTrim.replace(' ', 'T'));
+    return Number.isFinite(fromMs) && Number.isFinite(toMs) && toMs < fromMs;
+  }
+  return false;
+}
+
+/**
+ * Validates and resolves optional `dateFromRaw` / `dateToRaw` filters into exact UTC
+ * ISO-8601 bounds using the merchant's IANA `timeZone` for bare `YYYY-MM-DD` dates
+ * while preserving exact-instant timestamps verbatim.
+ *
+ * Throws `BridgeDateRangeValidationError` on invalid calendar dates/timestamps or
+ * inverted ranges (`resolvedDateTo < resolvedDateFrom`).
+ */
+export function resolveBridgeDateRangeBoundaries(input: {
+  dateFromRaw?: string | null;
+  dateToRaw?: string | null;
+  timeZone: string;
+}): { dateFromIso: string | null; dateToIso: string | null } {
+  const fromTrim = input.dateFromRaw?.trim() || null;
+  const toTrim = input.dateToRaw?.trim() || null;
+
+  if (fromTrim && !isValidStrictIsoDateOrTimestamp(fromTrim)) {
+    throw new BridgeDateRangeValidationError('Invalid dateFrom timestamp format.');
+  }
+  if (toTrim && !isValidStrictIsoDateOrTimestamp(toTrim)) {
+    throw new BridgeDateRangeValidationError('Invalid dateTo timestamp format.');
+  }
+
+  const resolvedDateFromIso = fromTrim
+    ? STRICT_YMD_RE.test(fromTrim)
+      ? resolveLocalDateBoundaryToUtcIso(fromTrim, 'start_of_day', input.timeZone)
+      : new Date(Date.parse(fromTrim.replace(' ', 'T'))).toISOString()
+    : null;
+
+  const resolvedDateToIso = toTrim
+    ? STRICT_YMD_RE.test(toTrim)
+      ? new Date(
+          Date.parse(resolveLocalDateBoundaryToUtcIso(toTrim, 'end_of_day', input.timeZone)) + 999
+        ).toISOString()
+      : new Date(Date.parse(toTrim.replace(' ', 'T'))).toISOString()
+    : null;
+
+  if (resolvedDateFromIso && resolvedDateToIso) {
+    if (Date.parse(resolvedDateToIso) < Date.parse(resolvedDateFromIso)) {
+      throw new BridgeDateRangeValidationError('dateTo cannot be earlier than dateFrom.');
+    }
+  }
+
+  return {
+    dateFromIso: resolvedDateFromIso,
+    dateToIso: resolvedDateToIso,
+  };
+}

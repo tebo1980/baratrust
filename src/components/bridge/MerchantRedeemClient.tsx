@@ -665,9 +665,18 @@ export default function MerchantRedeemClient({
                 {lookingUp && (
                   <div
                     role="status"
-                    className="rounded-2xl border border-slate-200 bg-white p-5 text-center text-sm font-bold text-[#143B2E]"
+                    data-testid="merchant-lookup-pending"
+                    className="flex flex-col items-center justify-center gap-2.5 rounded-2xl border border-slate-200 bg-white p-5 text-center text-sm font-bold text-[#143B2E] sm:flex-row sm:justify-between"
                   >
-                    Verifying reward with server…
+                    <span>Verifying reward with server…</span>
+                    <button
+                      type="button"
+                      data-testid="merchant-cancel-lookup-btn"
+                      onClick={handleNextCustomer}
+                      className="min-h-[38px] rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                    >
+                      Cancel
+                    </button>
                   </div>
                 )}
 

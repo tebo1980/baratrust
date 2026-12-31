@@ -5,6 +5,11 @@ import {
   sanitizeBridgeApiError,
   validateRequiredUuid,
 } from '@/lib/bridge/api-validation';
+import {
+  BridgeDateRangeValidationError,
+  hasObviouslyInvertedDateRange,
+  isValidStrictIsoDateOrTimestamp,
+} from '@/lib/bridge/calendar';
 import { authorizeBridgeOperation } from '@/lib/bridge/auth';
 import {
   getBridgeActiveDbAdapter,
@@ -71,15 +76,21 @@ export async function POST(req: Request) {
         typeof body.reportingPeriodEndIso === 'string' && body.reportingPeriodEndIso.trim()
           ? body.reportingPeriodEndIso.trim()
           : undefined;
-      if (reportingPeriodStartIso && Number.isNaN(Date.parse(reportingPeriodStartIso))) {
+      if (reportingPeriodStartIso && !isValidStrictIsoDateOrTimestamp(reportingPeriodStartIso)) {
         return NextResponse.json(
           { error: 'Invalid reportingPeriodStartIso timestamp format.' },
           { status: 400 }
         );
       }
-      if (reportingPeriodEndIso && Number.isNaN(Date.parse(reportingPeriodEndIso))) {
+      if (reportingPeriodEndIso && !isValidStrictIsoDateOrTimestamp(reportingPeriodEndIso)) {
         return NextResponse.json(
           { error: 'Invalid reportingPeriodEndIso timestamp format.' },
+          { status: 400 }
+        );
+      }
+      if (hasObviouslyInvertedDateRange(reportingPeriodStartIso, reportingPeriodEndIso)) {
+        return NextResponse.json(
+          { error: 'Reporting period end date cannot be earlier than start date.' },
           { status: 400 }
         );
       }
@@ -159,6 +170,9 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ error: `Unsupported report action: ${action}` }, { status: 400 });
   } catch (err) {
+    if (err instanceof BridgeDateRangeValidationError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
     const safe = sanitizeBridgeApiError(err, 'Report action failed.', 'BRIDGE_OPERATOR_REPORTS_POST');
     return NextResponse.json({ error: safe.error }, { status: safe.status });
   }

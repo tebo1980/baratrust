@@ -23,6 +23,12 @@ import {
   buildSignInUrlWithRedirect,
   sanitizeBridgeSignInRedirectUrl,
 } from '../src/lib/bridge/auth-redirect';
+import {
+  BridgeDateRangeValidationError,
+  hasObviouslyInvertedDateRange,
+  isValidStrictIsoDateOrTimestamp,
+  resolveBridgeDateRangeBoundaries,
+} from '../src/lib/bridge/calendar';
 import { evaluateCustomerClaimAvailability } from '../src/lib/bridge/cooldown';
 import { hashBridgeToken } from '../src/lib/bridge/codes';
 import { resolveMerchantRecentScope } from '../src/lib/bridge/client-safety';
@@ -534,6 +540,7 @@ test('AUD-005: Report HTML Page 2 expense table reconciles to exact active total
   assert.ok(html.includes('Reward Fulfillment Cost (What-If Override · Recorded: $0.00)'));
   assert.ok(html.includes('>$50.00</td>'));
   assert.ok(html.includes('<strong>$569.00</strong>'));
+  assert.ok(html.includes('$50.00 fulfillment cost override'));
 });
 
 test('AUD-006 (DB behavioral): Date-filtered dashboard resolves YYYY-MM-DD in merchant local timezone, counts active returning sessions, and never counts later-voided passes as active redeemed', async () => {
@@ -944,4 +951,180 @@ test('AUD-009 (DB + schema + UI safeguard): Complimentary physical rewards rejec
   );
   assert.ok(opClientSrc.includes('if (enteredMaxExpCents < requiredMaxExpCents)'));
   assert.ok(!opClientSrc.includes('const maxExpCents = Math.max('));
+});
+
+test('AUD-010 (Strict calendar & timestamp validation): Rejects rollover timestamps (2026-02-31T00:00:00Z), invalid leap days, bad offsets, and inverted ranges while preserving valid leap years, offsets, local boundaries, and DST transitions', async () => {
+  // 1. Invalid calendar dates & rollover timestamps (all rejected, never silently normalized to March)
+  for (const invalid of [
+    '2026-02-31',
+    '2026-02-31T00:00:00Z',
+    '2026-02-31T23:59:59.999Z',
+    '2026-02-31T12:00:00-05:00',
+    '2026-02-29',
+    '2026-02-29T00:00:00Z',
+    '2026-02-29T12:30:00-05:00',
+    '2100-02-29',
+    '2100-02-29T00:00:00Z',
+    '2026-04-31',
+    '2026-04-31T10:00:00Z',
+    '2026-13-01T00:00:00Z',
+    '2026-00-10T00:00:00Z',
+    '2026-05-05T24:00:00Z',
+    '2026-05-05T12:60:00Z',
+    '2026-05-05T12:00:60Z',
+    '2026-05-05T12:00:00+25:00',
+    '2026-05-05T12:00:00+14:30',
+    '2026-05-05T12:00:00-15:00',
+    '2026-05-05T12:00:00', // missing explicit Z or offset
+    'not-a-date',
+    '',
+  ]) {
+    assert.equal(
+      isValidStrictIsoDateOrTimestamp(invalid),
+      false,
+      `Expected invalid date/timestamp to be rejected: ${invalid}`
+    );
+  }
+
+  // 2. Valid bare dates, valid leap years, UTC timestamps, fractional seconds, and timezone offsets
+  for (const valid of [
+    '2024-02-29',
+    '2024-02-29T12:00:00Z',
+    '2028-02-29',
+    '2028-02-29T23:59:59.999-05:00',
+    '2000-02-29',
+    '2000-02-29T00:00:00+00:00',
+    '2026-12-29',
+    '2026-12-29T00:00:00Z',
+    '2026-12-29T23:59:59.999Z',
+    '2026-06-15T18:30:00-04:00',
+    '2026-01-15T18:30:00-05:00',
+    '2026-05-05T09:15:00+05:30',
+    '2026-05-05T09:15:00+14:00',
+    '2026-05-05T09:15:00-12:00',
+  ]) {
+    assert.equal(
+      isValidStrictIsoDateOrTimestamp(valid),
+      true,
+      `Expected valid date/timestamp to be accepted: ${valid}`
+    );
+  }
+
+  // 3. DST spring-forward (2026-03-08: 23-hour day in America/Kentucky/Louisville)
+  const springForward = resolveBridgeDateRangeBoundaries({
+    dateFromRaw: '2026-03-08',
+    dateToRaw: '2026-03-08',
+    timeZone: 'America/Kentucky/Louisville',
+  });
+  assert.equal(springForward.dateFromIso, '2026-03-08T05:00:00.000Z'); // 00:00:00 EST (-05:00)
+  assert.equal(springForward.dateToIso, '2026-03-09T03:59:59.999Z');   // 23:59:59.999 EDT (-04:00)
+  assert.equal(
+    Date.parse(springForward.dateToIso!) - Date.parse(springForward.dateFromIso!) + 1,
+    23 * 60 * 60 * 1000
+  );
+
+  // 4. DST fall-back (2026-11-01: 25-hour day in America/Kentucky/Louisville)
+  const fallBack = resolveBridgeDateRangeBoundaries({
+    dateFromRaw: '2026-11-01',
+    dateToRaw: '2026-11-01',
+    timeZone: 'America/Kentucky/Louisville',
+  });
+  assert.equal(fallBack.dateFromIso, '2026-11-01T04:00:00.000Z'); // 00:00:00 EDT (-04:00)
+  assert.equal(fallBack.dateToIso, '2026-11-02T04:59:59.999Z');   // 23:59:59.999 EST (-05:00)
+  assert.equal(
+    Date.parse(fallBack.dateToIso!) - Date.parse(fallBack.dateFromIso!) + 1,
+    25 * 60 * 60 * 1000
+  );
+
+  // 5. Inverted date ranges (bare YYYY-MM-DD, full ISO timestamps, and mixed bare+timestamp in local TZ)
+  assert.equal(hasObviouslyInvertedDateRange('2026-12-30', '2026-12-29'), true);
+  assert.equal(hasObviouslyInvertedDateRange('2026-12-29', '2026-12-29'), false);
+  assert.equal(
+    hasObviouslyInvertedDateRange('2026-12-30T00:00:00Z', '2026-12-29T23:59:59Z'),
+    true
+  );
+  // Same instant in different offsets is NOT inverted: 2026-12-29T19:00:00-05:00 === 2026-12-30T00:00:00Z
+  assert.equal(
+    hasObviouslyInvertedDateRange('2026-12-29T19:00:00-05:00', '2026-12-30T00:00:00Z'),
+    false
+  );
+  assert.throws(
+    () =>
+      resolveBridgeDateRangeBoundaries({
+        dateFromRaw: '2026-12-30',
+        dateToRaw: '2026-12-29',
+        timeZone: 'America/Kentucky/Louisville',
+      }),
+    BridgeDateRangeValidationError
+  );
+  // Mixed: dateFrom='2026-12-29' (starts 05:00Z) and dateTo='2026-12-29T04:00:00Z' (before 05:00Z) -> inverted!
+  assert.throws(
+    () =>
+      resolveBridgeDateRangeBoundaries({
+        dateFromRaw: '2026-12-29',
+        dateToRaw: '2026-12-29T04:00:00Z',
+        timeZone: 'America/Kentucky/Louisville',
+      }),
+    BridgeDateRangeValidationError
+  );
+  // Rollover timestamp inside resolveBridgeDateRangeBoundaries throws BridgeDateRangeValidationError
+  assert.throws(
+    () =>
+      resolveBridgeDateRangeBoundaries({
+        dateFromRaw: '2026-02-31T00:00:00Z',
+        dateToRaw: null,
+        timeZone: 'America/Kentucky/Louisville',
+      }),
+    BridgeDateRangeValidationError
+  );
+
+  // 6. DB behavioral: loadMerchantDashboardAnalytics rejects invalid rollover timestamp and inverted range
+  const { db, adapter } = await createAuditedPglite();
+  try {
+    const m = (
+      await db.query<{ id: string }>(
+        `INSERT INTO bridge_merchants (slug, business_name, tagline, primary_color, accent_color, surface_color, status)
+         VALUES ('aud10-m', 'AUD10 Merchant', 'QA', '#143B2E', '#D97706', '#FAF7F0', 'active') RETURNING id`
+      )
+    ).rows[0];
+    const l = (
+      await db.query<{ id: string }>(
+        `INSERT INTO bridge_locations (merchant_id, name, address_line, city, state, postal_code, business_timezone, is_active)
+         VALUES ($1, 'Main', '1 St', 'Louisville', 'KY', '40202', 'America/Kentucky/Louisville', true) RETURNING id`,
+        [m.id]
+      )
+    ).rows[0];
+    await db.query(
+      `INSERT INTO bridge_campaigns (merchant_id, location_id, slug, name, experience_template, status, business_timezone, starts_at, ends_at, max_promotional_exposure_cents)
+       VALUES ($1, $2, 'aud10-c', 'AUD10 Camp', 'guaranteed-offer', 'active', 'America/Kentucky/Louisville', '2026-01-01T00:00:00Z', '2027-01-01T00:00:00Z', 50000)`,
+      [m.id, l.id]
+    );
+
+    await assert.rejects(
+      () =>
+        loadMerchantDashboardAnalytics(adapter, {
+          merchantId: m.id,
+          dateFromIso: '2026-02-31T00:00:00Z',
+        }),
+      BridgeDateRangeValidationError
+    );
+    await assert.rejects(
+      () =>
+        loadMerchantDashboardAnalytics(adapter, {
+          merchantId: m.id,
+          dateFromIso: '2026-12-30',
+          dateToIso: '2026-12-29',
+        }),
+      BridgeDateRangeValidationError
+    );
+    // Valid leap-year timestamp succeeds cleanly
+    const leapOk = await loadMerchantDashboardAnalytics(adapter, {
+      merchantId: m.id,
+      dateFromIso: '2024-02-29T00:00:00-05:00',
+      dateToIso: '2028-02-29T23:59:59-05:00',
+    });
+    assert.ok(leapOk !== null);
+  } finally {
+    await db.close();
+  }
 });

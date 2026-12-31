@@ -4,6 +4,11 @@ import {
   type BridgeTransactionAdapter,
 } from '@/db/bridge-pool';
 import {
+  BridgeDateRangeValidationError,
+  hasObviouslyInvertedDateRange,
+  isValidStrictIsoDateOrTimestamp,
+} from '@/lib/bridge/calendar';
+import {
   canTransitionCampaignStatus,
   isValidIanaTimezone,
   type BridgeCampaignStatus,
@@ -1296,6 +1301,25 @@ export async function createCampaignReportDraft(
   }
 ): Promise<StoredBridgeCampaignReport> {
   const now = params.now ?? new Date();
+  if (
+    params.reportingPeriodStartIso &&
+    !isValidStrictIsoDateOrTimestamp(params.reportingPeriodStartIso)
+  ) {
+    throw new BridgeDateRangeValidationError('Invalid reportingPeriodStartIso timestamp format.');
+  }
+  if (
+    params.reportingPeriodEndIso &&
+    !isValidStrictIsoDateOrTimestamp(params.reportingPeriodEndIso)
+  ) {
+    throw new BridgeDateRangeValidationError('Invalid reportingPeriodEndIso timestamp format.');
+  }
+  if (
+    hasObviouslyInvertedDateRange(params.reportingPeriodStartIso, params.reportingPeriodEndIso)
+  ) {
+    throw new BridgeDateRangeValidationError(
+      'Reporting period end date cannot be earlier than start date.'
+    );
+  }
   return withBridgeTransaction(adapter, async (tx) => {
     const dashboard = await loadMerchantDashboardAnalyticsTx(tx, {
       merchantId: params.merchantId,

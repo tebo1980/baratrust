@@ -5,6 +5,11 @@ import {
   sanitizeBridgeApiError,
   validateRequiredUuid,
 } from '@/lib/bridge/api-validation';
+import {
+  BridgeDateRangeValidationError,
+  hasObviouslyInvertedDateRange,
+  isValidStrictIsoDateOrTimestamp,
+} from '@/lib/bridge/calendar';
 import { authorizeBridgeOperation } from '@/lib/bridge/auth';
 import {
   getBridgeActiveDbAdapter,
@@ -85,26 +90,14 @@ export async function GET(req: Request) {
   }
   const dateFromIso = url.searchParams.get('dateFrom')?.trim() || null;
   const dateToIso = url.searchParams.get('dateTo')?.trim() || null;
-  const isValidDateInput = (raw: string): boolean => {
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
-    if (m) {
-      const y = Number(m[1]);
-      const mo = Number(m[2]);
-      const d = Number(m[3]);
-      const check = new Date(Date.UTC(y, mo - 1, d));
-      return (
-        check.getUTCFullYear() === y &&
-        check.getUTCMonth() + 1 === mo &&
-        check.getUTCDate() === d
-      );
-    }
-    return !Number.isNaN(Date.parse(raw));
-  };
-  if (dateFromIso && !isValidDateInput(dateFromIso)) {
+  if (dateFromIso && !isValidStrictIsoDateOrTimestamp(dateFromIso)) {
     return NextResponse.json({ error: 'Invalid dateFrom timestamp format.' }, { status: 400 });
   }
-  if (dateToIso && !isValidDateInput(dateToIso)) {
+  if (dateToIso && !isValidStrictIsoDateOrTimestamp(dateToIso)) {
     return NextResponse.json({ error: 'Invalid dateTo timestamp format.' }, { status: 400 });
+  }
+  if (hasObviouslyInvertedDateRange(dateFromIso, dateToIso)) {
+    return NextResponse.json({ error: 'dateTo cannot be earlier than dateFrom.' }, { status: 400 });
   }
   const datasetScope =
     url.searchParams.get('datasetScope') === 'historical_baseline_only'
@@ -178,6 +171,9 @@ export async function GET(req: Request) {
       { headers: { 'Cache-Control': 'no-store, max-age=0' } }
     );
   } catch (err) {
+    if (err instanceof BridgeDateRangeValidationError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
     console.error('[BRIDGE_MERCHANT_DASHBOARD_ERROR]', err);
     return NextResponse.json({ error: 'Failed to load merchant dashboard.' }, { status: 500 });
   }

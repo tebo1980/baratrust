@@ -77,26 +77,37 @@ export function resolveCampaignPreviewContext(input: {
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * DEF-002: Resolves target merchant scope for `/api/bridge/merchant/recent`.
- * - Non-admin staff can NEVER override their assigned merchant (`403`).
- * - Verified BaraTrust Operators (`isBaratrustAdmin === true`) can scope to any
- *   valid UUID `?merchantId=`.
+ * DEF-002 / AUD-003: Resolves target merchant scope for `/api/bridge/merchant/recent`.
+ * - Rejects malformed non-UUID `merchantId` parameters with HTTP 400 instead of silently ignoring them.
+ * - Non-admin staff can access their active merchant or any additional active merchant membership
+ *   passed in `authorizedMerchantIds`; any other merchant is rejected with HTTP 403.
+ * - Verified BaraTrust Operators (`isBaratrustAdmin === true`) can scope to any valid UUID `?merchantId=`.
  */
 export function resolveMerchantRecentScope(input: {
   isBaratrustAdmin: boolean;
   activeMerchantId: string | null;
+  authorizedMerchantIds?: readonly string[];
   requestedMerchantIdRaw: string | null | undefined;
 }):
   | { ok: true; targetMerchantId: string }
-  | { ok: false; status: 403; error: string } {
+  | { ok: false; status: 400 | 403; error: string } {
   const trimmed = input.requestedMerchantIdRaw?.trim() || null;
-  const requestedMerchantId = trimmed && UUID_PATTERN.test(trimmed) ? trimmed : null;
+  if (trimmed && !UUID_PATTERN.test(trimmed)) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Invalid merchantId format.',
+    };
+  }
+  const requestedMerchantId = trimmed;
 
-  if (
-    requestedMerchantId &&
-    !input.isBaratrustAdmin &&
-    requestedMerchantId !== input.activeMerchantId
-  ) {
+  const isAuthorizedForRequested =
+    !requestedMerchantId ||
+    input.isBaratrustAdmin ||
+    requestedMerchantId === input.activeMerchantId ||
+    Boolean(input.authorizedMerchantIds?.includes(requestedMerchantId));
+
+  if (!isAuthorizedForRequested) {
     return {
       ok: false,
       status: 403,
@@ -104,8 +115,7 @@ export function resolveMerchantRecentScope(input: {
     };
   }
 
-  const targetMerchantId =
-    (input.isBaratrustAdmin ? requestedMerchantId : null) ?? input.activeMerchantId;
+  const targetMerchantId = requestedMerchantId ?? input.activeMerchantId;
   if (!targetMerchantId) {
     return {
       ok: false,

@@ -122,6 +122,7 @@ export default function MerchantRedeemClient({
 
   const subtotalInputRef = useRef<HTMLInputElement | null>(null);
   const merchantScopeVersionRef = useRef(0);
+  const lookupSeqRef = useRef(0);
 
   const selectedOperatorMerchant = operatorMerchantOptions.find(
     (m) => m.id === selectedMerchantId
@@ -167,6 +168,7 @@ export default function MerchantRedeemClient({
     if (!trimmed) return;
 
     const scopeVersion = merchantScopeVersionRef.current;
+    const lookupSeq = ++lookupSeqRef.current;
     setLookingUp(true);
     setLookupError(null);
     setConfirmError(null);
@@ -188,7 +190,7 @@ export default function MerchantRedeemClient({
         }),
       });
       const data = await res.json();
-      if (scopeVersion !== merchantScopeVersionRef.current) return;
+      if (scopeVersion !== merchantScopeVersionRef.current || lookupSeq !== lookupSeqRef.current) return;
       if (!res.ok) {
         setLookupResult(null);
         setLookupError(data.error || 'Unable to verify reward code.');
@@ -204,13 +206,13 @@ export default function MerchantRedeemClient({
         }, 60);
       }
     } catch {
-      if (scopeVersion !== merchantScopeVersionRef.current) return;
+      if (scopeVersion !== merchantScopeVersionRef.current || lookupSeq !== lookupSeqRef.current) return;
       setLookupResult(null);
       setLookupError(
         'Connection interrupted while verifying reward. Offline redemption is not enabled — check internet connection and retry.'
       );
     } finally {
-      if (scopeVersion === merchantScopeVersionRef.current) {
+      if (scopeVersion === merchantScopeVersionRef.current && lookupSeq === lookupSeqRef.current) {
         setLookingUp(false);
       }
     }
@@ -235,6 +237,16 @@ export default function MerchantRedeemClient({
     if (subtotalCents < lookupResult.reward.minSpendCents) {
       setConfirmError(
         `Subtotal must be at least ${formatCentsUsd(lookupResult.reward.minSpendCents)} pre-discount to qualify for this reward.`
+      );
+      return;
+    }
+
+    const rewardDiscountCents = lookupResult.reward.isPriceDiscount
+      ? lookupResult.reward.discountCents
+      : 0;
+    if (rewardDiscountCents > subtotalCents) {
+      setConfirmError(
+        `Pre-discount subtotal must be at least ${formatCentsUsd(rewardDiscountCents)} so the promotional discount does not exceed the purchase total.`
       );
       return;
     }
@@ -286,6 +298,8 @@ export default function MerchantRedeemClient({
   };
 
   const handleNextCustomer = () => {
+    lookupSeqRef.current += 1;
+    setLookingUp(false);
     setReceipt(null);
     setLookupResult(null);
     setLookupError(null);

@@ -35,3 +35,4 @@ import './bridge-phase3f95-location-and-rounding.test';
 import './bridge-phase3f96-restricted-owner.test';
 import './bridge-phase3f98-camera-and-redeemed-qr.test';
 import './bridge-phase3f99-repeat-and-camera.test';
+import './bridge-phase3f11-audit.test';

@@ -192,8 +192,8 @@ export default function MerchantDashboardClient({
       const qs = new URLSearchParams();
       qs.set('merchantId', merchantId);
       if (campaignId) qs.set('campaignId', campaignId);
-      if (dateFrom) qs.set('dateFrom', `${dateFrom}T00:00:00Z`);
-      if (dateTo) qs.set('dateTo', `${dateTo}T23:59:59Z`);
+      if (dateFrom) qs.set('dateFrom', dateFrom);
+      if (dateTo) qs.set('dateTo', dateTo);
       if (datasetScope === 'historical_baseline_only') {
         qs.set('datasetScope', 'historical_baseline_only');
       }

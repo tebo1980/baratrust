@@ -593,10 +593,33 @@ export default function MerchantCampaignPreviewClient({
                 message:
                   data.error || 'This campaign is temporarily paused by the business.',
               });
-            } else if (
-              data.reason === 'campaign_inactive' ||
-              data.reason === 'campaign_not_in_date_range'
-            ) {
+            } else if (data.reason === 'campaign_not_in_date_range') {
+              const startsMs = Date.parse(config.campaign.startsAtIso);
+              const beforeStart = Number.isFinite(startsMs) && Date.now() < startsMs;
+              if (beforeStart) {
+                setClaimAvailability({
+                  canClaim: false,
+                  status: 'campaign_not_started',
+                  nextEligibleAtIso: config.campaign.startsAtIso,
+                  remainingCooldownSeconds: Math.max(0, Math.ceil((startsMs - Date.now()) / 1000)),
+                  headline: 'Promotion Starts Soon',
+                  message:
+                    data.error ||
+                    'This promotional campaign has not started yet. Check back once the scheduled launch window opens.',
+                });
+              } else {
+                setCampaignStatus('ended');
+                setClaimAvailability({
+                  canClaim: false,
+                  status: 'campaign_ended',
+                  nextEligibleAtIso: null,
+                  remainingCooldownSeconds: 0,
+                  headline: 'Promotional Window Ended',
+                  message:
+                    data.error || 'This campaign is outside its active promotional dates.',
+                });
+              }
+            } else if (data.reason === 'campaign_inactive') {
               setCampaignStatus('ended');
               setClaimAvailability({
                 canClaim: false,
@@ -605,7 +628,7 @@ export default function MerchantCampaignPreviewClient({
                 remainingCooldownSeconds: 0,
                 headline: 'Promotional Window Ended',
                 message:
-                  data.error || 'This campaign is outside its active promotional dates.',
+                  data.error || 'This campaign is no longer active.',
               });
             }
             if (
@@ -1044,10 +1067,11 @@ export default function MerchantCampaignPreviewClient({
                     );
                   }
 
-                  // State 4: Campaign paused, ended/outside date range, unavailable, or inventory exhausted
+                  // State 4: Campaign paused, not started, ended/outside date range, unavailable, or inventory exhausted
                   if (
                     isTerminalTicket &&
                     (effectiveAvailability.status === 'campaign_paused' ||
+                      effectiveAvailability.status === 'campaign_not_started' ||
                       effectiveAvailability.status === 'campaign_ended' ||
                       effectiveAvailability.status === 'inventory_exhausted' ||
                       effectiveAvailability.status === 'campaign_unavailable')
@@ -1109,6 +1133,24 @@ export default function MerchantCampaignPreviewClient({
                 here automatically.
               </p>
             </div>
+          ) : claimAvailability?.status === 'campaign_not_started' ? (
+            <div
+              role="status"
+              data-testid="bridge-campaign-not-started-notice"
+              className="rounded-3xl border border-amber-300 bg-white p-6 text-center text-slate-900 shadow-sm"
+            >
+              <p className="text-base font-bold text-slate-900">Promotion Starts Soon</p>
+              <p className="mt-1.5 text-sm text-slate-600">
+                This promotional campaign for {config.merchant.businessName} opens on{' '}
+                <strong>
+                  {formatEligibleDateTime(
+                    config.campaign.startsAtIso,
+                    config.location.businessTimezone
+                  )}
+                </strong>
+                . Check back then to claim your pass.
+              </p>
+            </div>
           ) : campaignStatus === 'ended' || claimAvailability?.status === 'campaign_ended' ? (
             <div
               role="status"
@@ -1119,6 +1161,17 @@ export default function MerchantCampaignPreviewClient({
               <p className="mt-1.5 text-sm text-slate-600">
                 This promotional campaign has concluded for new participants. Previously issued
                 passes remain visible here according to their expiration timestamp.
+              </p>
+            </div>
+          ) : claimAvailability?.status === 'campaign_unavailable' ? (
+            <div
+              role="status"
+              data-testid="bridge-campaign-unavailable-notice"
+              className="rounded-3xl border border-slate-300 bg-white p-6 text-center text-slate-900 shadow-sm"
+            >
+              <p className="text-base font-bold text-slate-900">Campaign Unavailable</p>
+              <p className="mt-1.5 text-sm text-slate-600">
+                {claimAvailability.message}
               </p>
             </div>
           ) : inventoryExhausted ? (

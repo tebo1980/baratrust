@@ -195,6 +195,7 @@ export type CustomerClaimAvailabilityStatus =
   | 'cooldown_active'
   | 'one_per_campaign_reached'
   | 'campaign_paused'
+  | 'campaign_not_started'
   | 'campaign_ended'
   | 'inventory_exhausted'
   | 'campaign_unavailable';
@@ -284,11 +285,10 @@ export function evaluateCustomerClaimAvailability(input: {
   const nowMs = now.getTime();
   const startsMs = Date.parse(startsAtIso);
   const endsMs = Date.parse(endsAtIso);
-  const outsideDateRange =
-    (Number.isFinite(startsMs) && nowMs < startsMs) ||
-    (Number.isFinite(endsMs) && nowMs >= endsMs);
+  const beforeStart = Number.isFinite(startsMs) && nowMs < startsMs;
+  const afterEnd = Number.isFinite(endsMs) && nowMs >= endsMs;
 
-  if (campaignStatus === 'ended' || outsideDateRange) {
+  if (campaignStatus === 'ended' || afterEnd) {
     return {
       canClaim: false,
       status: 'campaign_ended',
@@ -296,7 +296,19 @@ export function evaluateCustomerClaimAvailability(input: {
       remainingCooldownSeconds: 0,
       headline: 'Promotional Window Ended',
       message:
-        'This promotional campaign has concluded or is outside its scheduled dates and is no longer issuing new passes.',
+        'This promotional campaign has concluded and is no longer issuing new passes.',
+    };
+  }
+
+  if (beforeStart) {
+    return {
+      canClaim: false,
+      status: 'campaign_not_started',
+      nextEligibleAtIso: startsAtIso,
+      remainingCooldownSeconds: Math.max(0, Math.ceil((startsMs - nowMs) / 1000)),
+      headline: 'Promotion Starts Soon',
+      message:
+        'This promotional campaign has not started yet. Check back once the scheduled launch window opens.',
     };
   }
 

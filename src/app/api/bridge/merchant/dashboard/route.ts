@@ -85,10 +85,25 @@ export async function GET(req: Request) {
   }
   const dateFromIso = url.searchParams.get('dateFrom')?.trim() || null;
   const dateToIso = url.searchParams.get('dateTo')?.trim() || null;
-  if (dateFromIso && Number.isNaN(Date.parse(dateFromIso))) {
+  const isValidDateInput = (raw: string): boolean => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+    if (m) {
+      const y = Number(m[1]);
+      const mo = Number(m[2]);
+      const d = Number(m[3]);
+      const check = new Date(Date.UTC(y, mo - 1, d));
+      return (
+        check.getUTCFullYear() === y &&
+        check.getUTCMonth() + 1 === mo &&
+        check.getUTCDate() === d
+      );
+    }
+    return !Number.isNaN(Date.parse(raw));
+  };
+  if (dateFromIso && !isValidDateInput(dateFromIso)) {
     return NextResponse.json({ error: 'Invalid dateFrom timestamp format.' }, { status: 400 });
   }
-  if (dateToIso && Number.isNaN(Date.parse(dateToIso))) {
+  if (dateToIso && !isValidDateInput(dateToIso)) {
     return NextResponse.json({ error: 'Invalid dateTo timestamp format.' }, { status: 400 });
   }
   const datasetScope =

@@ -428,15 +428,28 @@ export default function OperatorConsoleClient({
       return;
     }
 
-    const discountCents = Math.round(parsedDiscount * 100);
-    const cogsCents = Math.round(parsedCogs * 100);
+    const discountCents = wRewardIsDiscount ? Math.round(parsedDiscount * 100) : 0;
+    const cogsCents = wRewardIsDiscount ? 0 : Math.round(parsedCogs * 100);
     const retailCents = Math.round(parsedRetail * 100);
     const minSpendCents = Math.round(parsedMinSpend * 100);
     const maxInv = Math.max(1, Math.round(parsedMaxInv));
-    const maxExpCents = Math.max(
-      Math.round(parsedMaxExp * 100),
-      (wRewardIsDiscount ? discountCents : cogsCents) * maxInv
-    );
+    const enteredMaxExpCents = Math.round(parsedMaxExp * 100);
+    const unitExposureCents = wRewardIsDiscount ? discountCents : cogsCents;
+    const requiredMaxExpCents = unitExposureCents * maxInv;
+
+    if (wRewardIsDiscount && discountCents <= 0) {
+      setErrorMsg('Price-discount rewards require a positive bill discount amount.');
+      return;
+    }
+
+    if (enteredMaxExpCents < requiredMaxExpCents) {
+      setErrorMsg(
+        `Maximum Promotional Exposure ($${(enteredMaxExpCents / 100).toFixed(2)}) is below the configured reward inventory maximum ($${(requiredMaxExpCents / 100).toFixed(2)} = ${maxInv} × $${(unitExposureCents / 100).toFixed(2)}). Increase the exposure cap or reduce inventory.`
+      );
+      return;
+    }
+
+    const maxExpCents = enteredMaxExpCents;
 
     const selectedLocation = data?.merchants
       .find((m) => m.id === wMerchantId)
@@ -1286,7 +1299,15 @@ export default function OperatorConsoleClient({
                       <span className={muted}>Reward Type</span>
                       <select
                         value={wRewardIsDiscount ? 'discount' : 'physical'}
-                        onChange={(e) => setWRewardIsDiscount(e.target.value === 'discount')}
+                        onChange={(e) => {
+                          const isDiscount = e.target.value === 'discount';
+                          setWRewardIsDiscount(isDiscount);
+                          if (isDiscount) {
+                            setWRewardCogsDollars('0');
+                          } else {
+                            setWRewardDiscountDollars('0');
+                          }
+                        }}
                         className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                       >
                         <option value="discount">Bill Discount (Physical COGS = $0)</option>

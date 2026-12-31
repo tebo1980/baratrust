@@ -26,7 +26,7 @@ export function sanitizeBridgeSignInRedirectUrl(
   if (!rawRedirectUrl) return fallback;
 
   const trimmed = rawRedirectUrl.trim();
-  if (!trimmed) return fallback;
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return fallback;
 
   let candidatePath: string | null = null;
 
@@ -86,7 +86,10 @@ export function sanitizeBridgeSignInRedirectUrl(
 
 export function buildSignInUrlWithRedirect(targetPath: string): string {
   const safePath =
-    targetPath.startsWith('/') && !targetPath.startsWith('//') && !targetPath.startsWith('/\\')
+    targetPath.startsWith('/') &&
+    !targetPath.startsWith('//') &&
+    !targetPath.startsWith('/\\') &&
+    !/[\u0000-\u001F\u007F]/.test(targetPath)
       ? targetPath
       : '/merchant/redeem';
   return `/sign-in?redirect_url=${encodeURIComponent(safePath)}`;

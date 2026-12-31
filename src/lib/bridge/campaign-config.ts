@@ -62,6 +62,13 @@ export const bridgeRewardConfigSchema = z
         message: 'Price-discount rewards must specify a positive discountCents amount.',
       });
     }
+    if (!reward.isPriceDiscount && reward.discountCents !== 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['discountCents'],
+        message: 'Refined Option A: Complimentary physical-item rewards must have discountCents === 0.',
+      });
+    }
   });
 
 export const bridgeMerchantCampaignConfigSchema = z

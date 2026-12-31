@@ -123,6 +123,14 @@ export const campaignRewardInputSchema = z
         message: 'Price-discount rewards require a positive discountCents value.',
       });
     }
+    if (!r.isPriceDiscount && r.discountCents !== 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['discountCents'],
+        message:
+          'Complimentary physical-item rewards must have discountCents = 0 to prevent unintended bill discounts and double counting.',
+      });
+    }
   });
 
 export const createGuidedCampaignSchema = z
@@ -410,15 +418,23 @@ export async function createGuidedCampaign(
 ) {
   const input = createGuidedCampaignSchema.parse(rawInput);
   return withBridgeTransaction(adapter, async (tx) => {
-    const locRes = await tx.query<{ id: string; is_active: boolean }>(
-      `SELECT id, is_active
-         FROM bridge_locations
-        WHERE id = $1 AND merchant_id = $2`,
+    const locRes = await tx.query<{
+      id: string;
+      is_active: boolean;
+      merchant_status: string;
+    }>(
+      `SELECT l.id, l.is_active, m.status AS merchant_status
+         FROM bridge_locations l
+         JOIN bridge_merchants m ON m.id = l.merchant_id
+        WHERE l.id = $1 AND l.merchant_id = $2`,
       [input.locationId, input.merchantId]
     );
     const location = locRes.rows[0];
     if (!location) {
       throw new Error('Selected location does not belong to this merchant.');
+    }
+    if (location.merchant_status !== 'active') {
+      throw new Error('Cannot create a campaign for an inactive merchant.');
     }
     if (!location.is_active) {
       throw new Error('Cannot create a campaign for an inactive merchant location.');
@@ -563,16 +579,31 @@ export async function duplicateCampaignAsDraft(
   newSlug: string,
   newName: string
 ) {
-  if (!SLUG_RE.test(newSlug)) {
+  const cleanSlug = newSlug.trim();
+  const cleanName = newName.trim();
+  if (!SLUG_RE.test(cleanSlug)) {
     throw new Error('Duplicate campaign slug must be lowercase kebab-case.');
+  }
+  if (cleanName.length < 2 || cleanName.length > 120) {
+    throw new Error('Duplicate campaign name must be between 2 and 120 characters.');
   }
   return withBridgeTransaction(adapter, async (tx) => {
     const srcRes = await tx.query<Record<string, unknown>>(
-      `SELECT * FROM bridge_campaigns WHERE id = $1`,
+      `SELECT c.*, m.status AS merchant_status, l.is_active AS location_active
+         FROM bridge_campaigns c
+         JOIN bridge_merchants m ON m.id = c.merchant_id
+         JOIN bridge_locations l ON l.id = c.location_id AND l.merchant_id = c.merchant_id
+        WHERE c.id = $1`,
       [sourceCampaignId]
     );
     const src = srcRes.rows[0];
     if (!src) throw new Error('Source campaign not found.');
+    if (src.merchant_status !== 'active') {
+      throw new Error('Cannot duplicate a campaign belonging to an inactive merchant.');
+    }
+    if (!src.location_active) {
+      throw new Error('Cannot duplicate a campaign belonging to an inactive location.');
+    }
 
     const cfgRes = await tx.query<Record<string, unknown>>(
       `SELECT * FROM bridge_campaign_configs WHERE campaign_id = $1`,
@@ -600,8 +631,8 @@ export async function duplicateCampaignAsDraft(
       [
         src.merchant_id,
         src.location_id,
-        newSlug,
-        newName,
+        cleanSlug,
+        cleanName,
         src.description ?? '',
         src.business_objective ?? 'increase_slow_period_traffic',
         src.experience_template,
@@ -722,11 +753,19 @@ export async function transitionCampaignLifecycle(
       location_id: string;
       status: BridgeCampaignStatus;
       name: string;
+      experience_template: string;
+      allow_randomized_live: boolean;
+      merchant_status: string;
+      location_active: boolean;
     }>(
-      `SELECT id, merchant_id, location_id, status, name
-         FROM bridge_campaigns
-        WHERE id = $1 AND ($2::uuid IS NULL OR merchant_id = $2::uuid)
-        FOR UPDATE`,
+      `SELECT c.id, c.merchant_id, c.location_id, c.status, c.name,
+              c.experience_template, c.allow_randomized_live,
+              m.status AS merchant_status, l.is_active AS location_active
+         FROM bridge_campaigns c
+         JOIN bridge_merchants m ON m.id = c.merchant_id
+         JOIN bridge_locations l ON l.id = c.location_id AND l.merchant_id = c.merchant_id
+        WHERE c.id = $1 AND ($2::uuid IS NULL OR c.merchant_id = $2::uuid)
+        FOR UPDATE OF c`,
       [params.campaignId, params.merchantId ?? null]
     );
     const camp = campRes.rows[0];
@@ -748,6 +787,20 @@ export async function transitionCampaignLifecycle(
       nextStatus = 'ended';
     } else {
       nextStatus = 'archived';
+    }
+
+    if (nextStatus === 'active') {
+      if (camp.merchant_status !== 'active') {
+        throw new Error('Cannot activate or resume a campaign for an inactive merchant.');
+      }
+      if (!camp.location_active) {
+        throw new Error('Cannot activate or resume a campaign for an inactive location.');
+      }
+      if (camp.experience_template === 'mystery-lantern' && !camp.allow_randomized_live) {
+        throw new Error(
+          'Randomized mystery-lantern campaigns cannot be activated unless allowRandomizedLive is explicitly enabled.'
+        );
+      }
     }
 
     if (params.action !== 'emergency_stop' && camp.status !== nextStatus && !canTransitionCampaignStatus(camp.status, nextStatus)) {
@@ -1268,6 +1321,13 @@ export async function createCampaignReportDraft(
     const camp = dashboard.availableCampaigns.find((c) => c.id === params.campaignId);
     const periodStart = params.reportingPeriodStartIso || camp?.startsAtIso || now.toISOString();
     const periodEnd = params.reportingPeriodEndIso || now.toISOString();
+    if (
+      params.reportingPeriodStartIso &&
+      params.reportingPeriodEndIso &&
+      Date.parse(periodEnd) < Date.parse(periodStart)
+    ) {
+      throw new Error('Reporting period end date cannot be earlier than start date.');
+    }
 
     const isFictional = params.isFictionalTestData ?? true;
     const commentary: OperatorReportCommentary = {

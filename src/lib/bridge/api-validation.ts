@@ -67,14 +67,32 @@ function extractPgCode(error: unknown): string | null {
   return typeof code === 'string' && PG_SQLSTATE_REGEX.test(code) ? code : null;
 }
 
+export const DEFAULT_BRIDGE_MAX_JSON_BYTES = 64 * 1024;
+
 /**
- * Safely parses a JSON request body without leaking SyntaxError stack details.
+ * Safely parses a bounded JSON request body without leaking SyntaxError stack details
+ * and rejects oversized request payloads with HTTP 413.
  */
 export async function parseJsonRequestBody(
-  req: Request
-): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; status: 400; error: string }> {
+  req: Request,
+  maxBytes = DEFAULT_BRIDGE_MAX_JSON_BYTES
+): Promise<
+  | { ok: true; body: Record<string, unknown> }
+  | { ok: false; status: 400 | 413; error: string }
+> {
+  const contentLengthHeader = req.headers.get('content-length');
+  if (contentLengthHeader) {
+    const declared = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return { ok: false, status: 413, error: 'Request payload is too large.' };
+    }
+  }
   try {
-    const parsed = await req.json();
+    const raw = await req.text();
+    if (Buffer.byteLength(raw, 'utf8') > maxBytes) {
+      return { ok: false, status: 413, error: 'Request payload is too large.' };
+    }
+    const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { ok: false, status: 400, error: 'Request body must be a JSON object.' };
     }

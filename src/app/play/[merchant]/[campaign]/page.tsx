@@ -88,6 +88,7 @@ async function loadCampaignConfigFromLocalDb(
           AND c.slug = $2
           AND c.status IN ('active', 'paused', 'ended')
           AND m.status = 'active'
+          AND l.is_active = true
         LIMIT 1`,
       [merchantSlug, campaignSlug]
     );

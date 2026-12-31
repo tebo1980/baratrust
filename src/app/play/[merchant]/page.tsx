@@ -86,6 +86,7 @@ async function loadPrimaryCampaignConfigFromDb(
         WHERE m.slug = $1
           AND c.status IN ('active', 'paused', 'ended')
           AND m.status = 'active'
+          AND l.is_active = true
         ORDER BY c.is_primary_for_merchant DESC, (c.status = 'active') DESC, c.created_at DESC
         LIMIT 1`,
       [merchantSlug]

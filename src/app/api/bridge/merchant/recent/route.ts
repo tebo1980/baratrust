@@ -32,6 +32,9 @@ export async function GET(req: Request) {
   const scope = resolveMerchantRecentScope({
     isBaratrustAdmin: staffSession.principal.isBaratrustAdmin,
     activeMerchantId: staffSession.activeMerchantId,
+    authorizedMerchantIds: staffSession.principal.memberships
+      .filter((m) => m.isActive && m.revokedAt === null)
+      .map((m) => m.merchantId),
     requestedMerchantIdRaw: url.searchParams.get('merchantId'),
   });
   if (!scope.ok) {

@@ -70,7 +70,7 @@ export async function GET(
   if (
     !isAdmin &&
     !session.principal.memberships.some(
-      (m) => m.isActive && m.merchantId === report.merchantId
+      (m) => m.isActive && m.merchantId === report.merchantId && m.revokedAt === null
     )
   ) {
     return NextResponse.json({ error: 'Report not found or access denied.' }, { status: 404 });

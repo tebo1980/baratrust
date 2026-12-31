@@ -18,6 +18,7 @@ import {
   aggregateDailyToWeeklyPerformance,
   BRIDGE_WEEK_START_CONVENTION,
   getMerchantLocalCalendarParts,
+  resolveLocalDateBoundaryToUtcIso,
   type WeeklyLedgerBucket,
 } from '@/lib/bridge/calendar';
 import {
@@ -482,6 +483,23 @@ export async function loadMerchantDashboardAnalyticsTx(
   const primaryCamp = scopedCampaigns[0] ?? allCampaigns[0] ?? null;
   const businessTimezone = primaryCamp?.business_timezone || 'America/Kentucky/Louisville';
 
+  // Resolve bare YYYY-MM-DD calendar filters in the merchant's IANA business timezone
+  // (so evening local transactions align identically with Daily Campaign Performance).
+  // Full ISO timestamps (containing 'T') pass through verbatim for exact-instant callers.
+  const YMD_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+  const resolvedDateFromIso =
+    dateFromIso && YMD_ONLY.test(dateFromIso.trim())
+      ? resolveLocalDateBoundaryToUtcIso(dateFromIso.trim(), 'start_of_day', businessTimezone)
+      : (dateFromIso ?? null);
+  const resolvedDateToIso =
+    dateToIso && YMD_ONLY.test(dateToIso.trim())
+      ? new Date(
+          Date.parse(
+            resolveLocalDateBoundaryToUtcIso(dateToIso.trim(), 'end_of_day', businessTimezone)
+          ) + 999
+        ).toISOString()
+      : (dateToIso ?? null);
+
   // Fetch reward definitions
   const rewardDefsRes =
     scopedIds.length > 0
@@ -522,33 +540,39 @@ export async function loadMerchantDashboardAnalyticsTx(
               AND campaign_id = ANY($2::uuid[])
               AND ($3::timestamptz IS NULL OR created_at >= $3::timestamptz)
               AND ($4::timestamptz IS NULL OR created_at <= $4::timestamptz)`,
-          [merchantId, scopedIds, dateFromIso ?? null, dateToIso ?? null]
+          [merchantId, scopedIds, resolvedDateFromIso, resolvedDateToIso]
         )
       : { rows: [] };
 
-  // Fetch issued rewards
+  // Fetch issued rewards (with linked transaction status so date-filtered views never count
+  // later-voided/refunded passes as active redemptions, and session_id for returning-session accuracy)
   const issuedRes =
     scopedIds.length > 0
       ? await tx.query<{
           id: string;
           campaign_id: string;
+          session_id: string | null;
           reward_definition_id: string;
           status: 'issued' | 'redeemed' | 'expired' | 'cancelled';
+          linked_tx_status: 'completed' | 'voided' | 'refunded' | null;
           snapshot_is_price_discount: boolean;
           snapshot_discount_cents: number;
           snapshot_physical_cogs_cents: number;
           issued_at: Date | string;
           expires_at: Date | string;
         }>(
-          `SELECT id, campaign_id, reward_definition_id, status,
-                  snapshot_is_price_discount, snapshot_discount_cents,
-                  snapshot_physical_cogs_cents, issued_at, expires_at
-             FROM bridge_issued_rewards
-            WHERE merchant_id = $1
-              AND campaign_id = ANY($2::uuid[])
-              AND ($3::timestamptz IS NULL OR issued_at >= $3::timestamptz)
-              AND ($4::timestamptz IS NULL OR issued_at <= $4::timestamptz)`,
-          [merchantId, scopedIds, dateFromIso ?? null, dateToIso ?? null]
+          `SELECT ir.id, ir.campaign_id, ir.session_id, ir.reward_definition_id, ir.status,
+                  t.status AS linked_tx_status,
+                  ir.snapshot_is_price_discount, ir.snapshot_discount_cents,
+                  ir.snapshot_physical_cogs_cents, ir.issued_at, ir.expires_at
+             FROM bridge_issued_rewards ir
+             LEFT JOIN bridge_redemptions r ON r.issued_reward_id = ir.id AND r.merchant_id = ir.merchant_id
+             LEFT JOIN bridge_transactions t ON t.redemption_id = r.id AND t.merchant_id = ir.merchant_id
+            WHERE ir.merchant_id = $1
+              AND ir.campaign_id = ANY($2::uuid[])
+              AND ($3::timestamptz IS NULL OR ir.issued_at >= $3::timestamptz)
+              AND ($4::timestamptz IS NULL OR ir.issued_at <= $4::timestamptz)`,
+          [merchantId, scopedIds, resolvedDateFromIso, resolvedDateToIso]
         )
       : { rows: [] };
 
@@ -598,17 +622,17 @@ export async function loadMerchantDashboardAnalyticsTx(
           [
             merchantId,
             scopedIds,
-            dateFromIso ?? null,
-            dateToIso ?? null,
+            resolvedDateFromIso,
+            resolvedDateToIso,
             datasetScope === 'historical_baseline_only',
           ]
         )
       : { rows: [] };
 
   // For date-filtered reporting, identify sessions with a qualifying completed redemption
-  // strictly BEFORE `dateFromIso` within the exact same authorized merchant/location/campaign/dataset scope.
+  // strictly BEFORE `resolvedDateFromIso` within the exact same authorized merchant/location/campaign/dataset scope.
   const priorCompletedSessionsRes =
-    scopedIds.length > 0 && dateFromIso
+    scopedIds.length > 0 && resolvedDateFromIso
       ? await tx.query<{ session_id: string }>(
           `SELECT DISTINCT ir.session_id
              FROM bridge_transactions t
@@ -619,7 +643,7 @@ export async function loadMerchantDashboardAnalyticsTx(
               AND t.status = 'completed'
               AND t.transaction_at < $3::timestamptz
               AND ($4::boolean = false OR t.is_historical_baseline = true)`,
-          [merchantId, scopedIds, dateFromIso, datasetScope === 'historical_baseline_only']
+          [merchantId, scopedIds, resolvedDateFromIso, datasetScope === 'historical_baseline_only']
         )
       : { rows: [] };
 
@@ -666,7 +690,7 @@ export async function loadMerchantDashboardAnalyticsTx(
               AND campaign_id = ANY($2::uuid[])
               AND ($3::timestamptz IS NULL OR created_at >= $3::timestamptz)
               AND ($4::timestamptz IS NULL OR created_at <= $4::timestamptz)`,
-          [merchantId, scopedIds, dateFromIso ?? null, dateToIso ?? null]
+          [merchantId, scopedIds, resolvedDateFromIso, resolvedDateToIso]
         )
       : { rows: [] };
 
@@ -798,9 +822,9 @@ export async function loadMerchantDashboardAnalyticsTx(
     if (stat) stat.issued += 1;
 
     if (ir.status === 'redeemed') {
-      const linkedTxStatus = txStatusByIssuedRewardId.get(ir.id);
+      const linkedTxStatus = ir.linked_tx_status ?? txStatusByIssuedRewardId.get(ir.id);
       if (linkedTxStatus === 'voided' || linkedTxStatus === 'refunded') {
-        // Voided/refunded redemptions remain audited in rewardsReversed, NOT active redeemed counts (DEF-003)
+        // Voided/refunded redemptions remain audited in rewardsReversed, NOT active redeemed counts (DEF-003 / AUD-006)
         totalReversedRewards += 1;
         if (stat) stat.reversed += 1;
       } else {
@@ -1019,8 +1043,20 @@ export async function loadMerchantDashboardAnalyticsTx(
     (a, b) => a.weekdayIndex - b.weekdayIndex || a.hourStart - b.hourStart
   );
 
+  // Unique active browser sessions in scope: union of sessions created in window plus
+  // any returning sessions that issued or redeemed rewards inside the filtered window (AUD-006).
+  const activeSessionIds = new Set<string>();
+  for (const s of sessionsRes.rows) activeSessionIds.add(s.id);
+  for (const ir of issuedRes.rows) {
+    if (ir.session_id) activeSessionIds.add(ir.session_id);
+  }
+  for (const t of txRes.rows) {
+    if (t.session_id) activeSessionIds.add(t.session_id);
+  }
+  const uniqueActiveParticipantsCount = activeSessionIds.size;
+
   const campaignViewsAvailable =
-    totalViews > 0 || (sessionsRes.rows.length === 0 && totalIssuedCount === 0);
+    totalViews > 0 || (uniqueActiveParticipantsCount === 0 && totalIssuedCount === 0);
   const completedVisitRatePercent =
     totalIssuedCount > 0
       ? Math.round((financials.recorded.completedTransactionCount / totalIssuedCount) * 1000) / 10
@@ -1038,7 +1074,7 @@ export async function loadMerchantDashboardAnalyticsTx(
         scopedCampaigns.length === 1 && primaryCamp ? primaryCamp.status : 'multi_campaign',
       businessObjective: primaryCamp?.business_objective ?? 'increase_slow_period_traffic',
       viewsCount: campaignViewsAvailable ? totalViews : null,
-      uniqueParticipants: sessionsRes.rows.length,
+      uniqueParticipants: uniqueActiveParticipantsCount,
       rewardsIssued: totalIssuedCount,
       rewardsRedeemed: totalRedeemedRewards,
       rewardsExpired: totalExpiredRewards,
@@ -1124,7 +1160,7 @@ export async function loadMerchantDashboardAnalyticsTx(
     funnel: {
       campaignViews: totalViews,
       campaignViewsAvailable,
-      uniqueParticipants: sessionsRes.rows.length,
+      uniqueParticipants: uniqueActiveParticipantsCount,
       uniqueParticipantsLimitationNote:
         'Estimated from distinct anonymous browser sessions; clearing browser storage, private browsing, or switching devices may create additional sessions.',
       rewardsIssued: totalIssuedCount,

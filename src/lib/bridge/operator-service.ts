@@ -7,6 +7,7 @@ import {
   BridgeDateRangeValidationError,
   hasObviouslyInvertedDateRange,
   isValidStrictIsoDateOrTimestamp,
+  resolveBridgeDateRangeBoundaries,
 } from '@/lib/bridge/calendar';
 import {
   canTransitionCampaignStatus,
@@ -1321,15 +1322,28 @@ export async function createCampaignReportDraft(
     );
   }
   return withBridgeTransaction(adapter, async (tx) => {
-    const dashboard = await loadMerchantDashboardAnalyticsTx(tx, {
-      merchantId: params.merchantId,
-      campaignId: params.campaignId,
-      dateFromIso: params.reportingPeriodStartIso ?? null,
-      dateToIso: params.reportingPeriodEndIso ?? null,
-      assumptionsOverride: params.assumptionsOverride,
-      datasetScope: 'all',
-      now,
-    });
+    let dashboard: MerchantDashboardAnalyticsPayload | null;
+    try {
+      dashboard = await loadMerchantDashboardAnalyticsTx(tx, {
+        merchantId: params.merchantId,
+        campaignId: params.campaignId,
+        dateFromIso: params.reportingPeriodStartIso ?? null,
+        dateToIso: params.reportingPeriodEndIso ?? null,
+        assumptionsOverride: params.assumptionsOverride,
+        datasetScope: 'all',
+        now,
+      });
+    } catch (err) {
+      if (
+        err instanceof BridgeDateRangeValidationError &&
+        err.message === 'dateTo cannot be earlier than dateFrom.'
+      ) {
+        throw new BridgeDateRangeValidationError(
+          'Reporting period end date cannot be earlier than start date.'
+        );
+      }
+      throw err;
+    }
     if (!dashboard) {
       throw new Error('Campaign not found for report generation.');
     }
@@ -1343,15 +1357,13 @@ export async function createCampaignReportDraft(
     const versionNumber = Number(verRes.rows[0].next_ver);
 
     const camp = dashboard.availableCampaigns.find((c) => c.id === params.campaignId);
-    const periodStart = params.reportingPeriodStartIso || camp?.startsAtIso || now.toISOString();
-    const periodEnd = params.reportingPeriodEndIso || now.toISOString();
-    if (
-      params.reportingPeriodStartIso &&
-      params.reportingPeriodEndIso &&
-      Date.parse(periodEnd) < Date.parse(periodStart)
-    ) {
-      throw new Error('Reporting period end date cannot be earlier than start date.');
-    }
+    const resolvedPeriod = resolveBridgeDateRangeBoundaries({
+      dateFromRaw: params.reportingPeriodStartIso ?? null,
+      dateToRaw: params.reportingPeriodEndIso ?? null,
+      timeZone: dashboard.scope.businessTimezone,
+    });
+    const periodStart = resolvedPeriod.dateFromIso || camp?.startsAtIso || now.toISOString();
+    const periodEnd = resolvedPeriod.dateToIso || now.toISOString();
 
     const isFictional = params.isFictionalTestData ?? true;
     const commentary: OperatorReportCommentary = {

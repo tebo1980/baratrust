@@ -206,6 +206,10 @@ export function generateDeterministicCampaignAssessment(
     Math.round(input.minRedemptionsReviewGuideline ?? DEFAULT_MIN_REDEMPTIONS_REVIEW_GUIDELINE)
   );
   const completedCount = rec.completedTransactionCount;
+  const sameBrowserRepeatsCount = Math.max(
+    0,
+    Math.round(loyalty.sameBrowserRepeatRedemptionsCount ?? 0)
+  );
   const redemptionRatePct =
     input.rewardsIssued > 0 ? round1((input.rewardsRedeemed / input.rewardsIssued) * 100) : null;
   const sufficientEvidence = completedCount >= minGuideline;
@@ -436,9 +440,13 @@ export function generateDeterministicCampaignAssessment(
       input.viewsCount === null
         ? ', particularly because campaign page view tracking is unavailable for this period'
         : '';
+    const sameBrowserRepeatPhrase =
+      sameBrowserRepeatsCount > 0
+        ? `, including ${formatPluralCount(sameBrowserRepeatsCount, 'same-browser repeat redemption')}`
+        : '';
     mostImportantFinding =
       input.rewardsIssued > 0
-        ? `${formatPluralCount(input.rewardsIssued, 'customer')} claimed a reward, and ${completedCount} ${completedCount === 1 ? 'has' : 'have'} redeemed in store so far (${formatMoneyCents(rec.actualNetPaidCents)} net collected on ${formatMoneyCents(rec.preDiscountSubtotalCents)} pre-discount sales). Activity volume is still too small to draw conclusions about offer economics, distribution reach, or redemption follow-through${viewTrackingNote}.`
+        ? `${formatPluralCount(input.rewardsIssued, 'reward')} ${input.rewardsIssued === 1 ? 'was' : 'were'} claimed across ${formatPluralCount(input.uniqueParticipants, 'anonymous browser session')}, with ${formatPluralCount(completedCount, 'completed redemption')} in store so far${sameBrowserRepeatPhrase} (${formatMoneyCents(rec.actualNetPaidCents)} net collected on ${formatMoneyCents(rec.preDiscountSubtotalCents)} pre-discount sales). Activity volume is still too small to draw conclusions about offer economics, distribution reach, or redemption follow-through${viewTrackingNote}.`
         : input.viewsCount === null
           ? 'No rewards have been claimed or redeemed yet, and campaign page view tracking is unavailable for this period. Activity is still too early to diagnose distribution reach or evaluate commercial results.'
           : `No rewards have been claimed or redeemed yet (${formatPluralCount(input.viewsCount, 'campaign view')} recorded). Activity is still too early to evaluate commercial results; confirm campaign visibility before drawing conclusions.`;
@@ -580,7 +588,7 @@ export function generateDeterministicCampaignAssessment(
       potentialOpportunities.push({
         id: 'opp_weak_redemption',
         title: 'Strong online claims but low in-store redemption rate',
-        detail: `${input.rewardsIssued} customers claimed a reward online, yet only ${redemptionRatePct}% redeemed it in store. Eligible hours, expiration length, or reminder cadence may be limiting follow-through.`,
+        detail: `${formatPluralCount(input.rewardsIssued, 'reward')} ${input.rewardsIssued === 1 ? 'was' : 'were'} claimed online (across ${formatPluralCount(input.uniqueParticipants, 'anonymous browser session')}), yet only ${redemptionRatePct}% resulted in an in-store redemption. Eligible hours, expiration length, or reminder cadence may be limiting follow-through.`,
         supportingData: `issued=${input.rewardsIssued}; redeemed=${input.rewardsRedeemed}; ratePct=${redemptionRatePct}`,
         evidenceStatus: 'testable_hypothesis',
       });

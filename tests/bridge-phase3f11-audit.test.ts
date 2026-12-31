@@ -1128,3 +1128,304 @@ test('AUD-010 (Strict calendar & timestamp validation): Rejects rollover timesta
     await db.close();
   }
 });
+
+test('AUD-011 (Merchant report customer-count accuracy): Riverview 3-redemption fixture and weak-redemption BI never equate anonymous reward claims to distinct customers', async () => {
+  const { db, adapter } = await createAuditedPglite();
+  try {
+    const admin = (
+      await db.query<{ id: string }>(
+        `INSERT INTO bridge_users (clerk_user_id, email, display_name, is_baratrust_admin)
+         VALUES ('clerk_aud11_op', 'aud11@baratrust.com', 'Audit 11 Op', true) RETURNING id`
+      )
+    ).rows[0];
+    const m = (
+      await db.query<{ id: string }>(
+        `INSERT INTO bridge_merchants (slug, business_name, tagline, primary_color, accent_color, surface_color, status)
+         VALUES ('aud11-riverview', 'Riverview Links & Sim Lounge', 'QA', '#143B2E', '#D97706', '#FAF7F0', 'active') RETURNING id`
+      )
+    ).rows[0];
+    const l = (
+      await db.query<{ id: string }>(
+        `INSERT INTO bridge_locations (merchant_id, name, address_line, city, state, postal_code, business_timezone, is_active)
+         VALUES ($1, 'Main Bay Floor', '1 St', 'Louisville', 'KY', '40202', 'America/Kentucky/Louisville', true) RETURNING id`,
+        [m.id]
+      )
+    ).rows[0];
+    const c = (
+      await db.query<{ id: string }>(
+        `INSERT INTO bridge_campaigns (merchant_id, location_id, slug, name, experience_template, status, business_timezone, starts_at, ends_at, max_promotional_exposure_cents)
+         VALUES ($1, $2, 'aud11-rv-camp', 'Riverview 3-Visit Parity', 'guaranteed-offer', 'active', 'America/Kentucky/Louisville', '2026-12-01T05:00:00Z', '2027-01-31T04:59:59Z', 150000) RETURNING id`,
+        [m.id, l.id]
+      )
+    ).rows[0];
+    await db.query(
+      `INSERT INTO bridge_campaign_configs (campaign_id, merchant_id, headline, subheadline, cta_label, eligible_weekdays, window_start_minute, window_end_minute, participation_policy, cooldown_seconds)
+       VALUES ($1, $2, '$10 Off $55+', 'Sub', 'Claim', '[0,1,2,3,4,5,6]'::jsonb, 0, 1439, 'rolling_24h', 86400)`,
+      [c.id, m.id]
+    );
+    await db.query(
+      `INSERT INTO bridge_reward_definitions (campaign_id, merchant_id, code_prefix, title, subtitle, badge_label, is_price_discount, retail_value_cents, discount_cents, physical_cogs_cents, min_spend_cents, distribution_weight, max_inventory, terms_json, is_active)
+       VALUES ($1, $2, 'RV', '$10 Off $55+ Simulator Bay & Lounge Visit', 'Sub', '$10 OFF', true, 1000, 1000, 0, 5500, 100, 150, '["Min $55"]'::jsonb, true)`,
+      [c.id, m.id]
+    );
+
+    // 1 anonymous browser session -> 3 claimed rewards -> 3 completed $65/$10/$55 redemptions -> 2 same-browser repeats
+    const sessHash = hashBridgeToken('aud11-rv-single-session');
+    const times = [
+      { iss: '2026-12-24T22:38:00.000Z', red: '2026-12-28T22:41:00.000Z', key: 'aud11-tx1' },
+      { iss: '2026-12-29T05:20:00.000Z', red: '2026-12-30T04:26:55.000Z', key: 'aud11-tx2' },
+      { iss: '2026-12-30T20:00:00.000Z', red: '2026-12-30T21:00:00.000Z', key: 'aud11-tx3' },
+    ];
+    for (const t of times) {
+      const iss = await issueServerReward(adapter, {
+        merchantSlug: 'aud11-riverview',
+        campaignSlug: 'aud11-rv-camp',
+        sessionTokenHash: sessHash,
+        now: new Date(t.iss),
+      });
+      assert.equal(iss.ok, true);
+      if (!iss.ok) return;
+      const red = await recordAtomicRedemptionAndTransaction(adapter, {
+        merchantId: m.id,
+        locationId: l.id,
+        campaignId: c.id,
+        issuedRewardId: iss.reward.issuedRewardId,
+        redeemedByUserId: admin.id,
+        idempotencyKey: t.key,
+        subtotalCents: 6500,
+        now: new Date(t.red),
+      });
+      assert.equal(red.ok, true);
+    }
+
+    const draft = await createCampaignReportDraft(adapter, admin.id, {
+      merchantId: m.id,
+      campaignId: c.id,
+      isFictionalTestData: true,
+      now: new Date('2026-12-31T15:00:00.000Z'),
+    });
+    const html = renderMerchantReportHtml(draft);
+
+    // Must NEVER claim "3 customers claimed" when only 1 anonymous session generated 3 claims
+    assert.ok(!/customers?\s+claimed/i.test(draft.biAssessment.mostImportantFinding));
+    assert.ok(!/customers?\s+claimed/i.test(html));
+    assert.ok(
+      draft.biAssessment.mostImportantFinding.includes(
+        '3 rewards were claimed across 1 anonymous browser session, with 3 completed redemptions in store so far, including 2 same-browser repeat redemptions'
+      )
+    );
+    assert.ok(
+      html.includes(
+        '3 rewards were claimed across 1 anonymous browser session, with 3 completed redemptions in store so far, including 2 same-browser repeat redemptions'
+      )
+    );
+
+    // Also verify high-volume weak-redemption pattern (opp_weak_redemption) does NOT say "100 customers claimed"
+    const highVolFin = computeCampaignFinancialSummary({
+      transactions: Array.from({ length: 10 }, (_, idx) => ({
+        id: `tx-hv-${idx}`,
+        status: 'completed' as const,
+        subtotalCents: 5000,
+        discountCents: 500,
+        netPaidCents: 4500,
+        physicalCogsCents: 0,
+        partySize: 1,
+        customerType: 'unknown' as const,
+        linkedPriorVisitTxId: null,
+        sessionId: `s-${idx % 4}`,
+      })),
+      reversals: [],
+      assumptions: {
+        incrementalityBps: 6000,
+        contributionMarginBps: 6500,
+        campaignFeeCents: 49900,
+        additionalMerchantExpensesCents: 0,
+      },
+    });
+    const highVolBi = generateDeterministicCampaignAssessment({
+      merchantName: 'High Volume Test',
+      campaignName: 'Weak Follow-Through',
+      campaignStatus: 'active',
+      businessObjective: 'increase_slow_period_traffic',
+      viewsCount: 200,
+      uniqueParticipants: 40,
+      rewardsIssued: 100,
+      rewardsRedeemed: 10,
+      rewardsExpired: 0,
+      rewardsCancelled: 0,
+      outstandingEligibleRewards: 90,
+      remainingIssuanceCapacity: 50,
+      maxRemainingExposureCents: 25000,
+      budgetWarningReached: false,
+      financials: highVolFin,
+      loyalty: {
+        loyaltyMode: 'none',
+        invitations: 0,
+        accepted: 0,
+        declined: 0,
+        existingMembers: 0,
+        eligibleNonMembers: 0,
+        eligibleEnrollmentRatePercent: null,
+        overallInvitationConversionPercent: null,
+        conversionRatePercent: null,
+        sameBrowserRepeatRedemptionsCount: 0,
+        sameBrowserRepeatRevenueCents: 0,
+        verifiedLinkedRepeatTrackingAvailable: false,
+      },
+      rewards: [],
+      timingBuckets: [],
+    });
+    const weakOpp = highVolBi.potentialOpportunities.find((o) => o.id === 'opp_weak_redemption');
+    assert.ok(weakOpp, 'Expected opp_weak_redemption finding');
+    assert.ok(!/customers?\s+claimed/i.test(weakOpp.detail));
+    assert.ok(
+      weakOpp.detail.includes('100 rewards were claimed online (across 40 anonymous browser sessions)')
+    );
+  } finally {
+    await db.close();
+  }
+});
+
+test('AUD-012 (DB behavioral): createCampaignReportDraft resolves mixed ISO+bare-date and date-only periods in merchant local timezone and rejects genuinely inverted mixed ranges', async () => {
+  const { db, adapter } = await createAuditedPglite();
+  try {
+    const admin = (
+      await db.query<{ id: string }>(
+        `INSERT INTO bridge_users (clerk_user_id, email, display_name, is_baratrust_admin)
+         VALUES ('clerk_aud12_op', 'aud12@baratrust.com', 'Audit 12 Op', true) RETURNING id`
+      )
+    ).rows[0];
+    const m = (
+      await db.query<{ id: string }>(
+        `INSERT INTO bridge_merchants (slug, business_name, tagline, primary_color, accent_color, surface_color, status)
+         VALUES ('aud12-lounge', 'AUD12 Lounge', 'QA', '#143B2E', '#D97706', '#FAF7F0', 'active') RETURNING id`
+      )
+    ).rows[0];
+    const l = (
+      await db.query<{ id: string }>(
+        `INSERT INTO bridge_locations (merchant_id, name, address_line, city, state, postal_code, business_timezone, is_active)
+         VALUES ($1, 'Main', '1 St', 'Louisville', 'KY', '40202', 'America/Kentucky/Louisville', true) RETURNING id`,
+        [m.id]
+      )
+    ).rows[0];
+    const c = (
+      await db.query<{ id: string }>(
+        `INSERT INTO bridge_campaigns (merchant_id, location_id, slug, name, experience_template, status, business_timezone, starts_at, ends_at, max_promotional_exposure_cents)
+         VALUES ($1, $2, 'aud12-camp', 'AUD12 Mixed Period', 'guaranteed-offer', 'active', 'America/Kentucky/Louisville', '2026-12-01T05:00:00Z', '2027-01-31T04:59:59Z', 50000) RETURNING id`,
+        [m.id, l.id]
+      )
+    ).rows[0];
+    await db.query(
+      `INSERT INTO bridge_campaign_configs (campaign_id, merchant_id, headline, subheadline, cta_label, eligible_weekdays, window_start_minute, window_end_minute, participation_policy, cooldown_seconds)
+       VALUES ($1, $2, '$10 Off', 'Sub', 'Claim', '[0,1,2,3,4,5,6]'::jsonb, 0, 1439, 'rolling_24h', 0)`,
+      [c.id, m.id]
+    );
+    await db.query(
+      `INSERT INTO bridge_reward_definitions (campaign_id, merchant_id, code_prefix, title, subtitle, badge_label, is_price_discount, retail_value_cents, discount_cents, physical_cogs_cents, min_spend_cents, distribution_weight, max_inventory, terms_json, is_active)
+       VALUES ($1, $2, 'A12', '$10 Off $55+', 'Sub', '$10 OFF', true, 1000, 1000, 0, 5500, 100, 50, '["Min $55"]'::jsonb, true)`,
+      [c.id, m.id]
+    );
+
+    // Seed 3 distinct visits around Dec 29 EST:
+    // Visit 1: Dec 29 10:00 AM EST (15:00Z) -> before 3:00 PM EST mixed start
+    // Visit 2: Dec 29 11:26 PM EST (Dec 30 04:26:55Z) -> inside 3:00 PM..11:59:59 PM EST
+    // Visit 3: Dec 30 01:00 AM EST (Dec 30 06:00Z) -> after Dec 29 local end
+    const visits = [
+      { tag: 'v1', iss: '2026-12-29T14:00:00.000Z', red: '2026-12-29T15:00:00.000Z' },
+      { tag: 'v2', iss: '2026-12-29T21:00:00.000Z', red: '2026-12-30T04:26:55.000Z' },
+      { tag: 'v3', iss: '2026-12-30T05:30:00.000Z', red: '2026-12-30T06:00:00.000Z' },
+    ];
+    for (const v of visits) {
+      const iss = await issueServerReward(adapter, {
+        merchantSlug: 'aud12-lounge',
+        campaignSlug: 'aud12-camp',
+        sessionTokenHash: hashBridgeToken(`aud12-${v.tag}`),
+        now: new Date(v.iss),
+      });
+      assert.equal(iss.ok, true);
+      if (!iss.ok) return;
+      const red = await recordAtomicRedemptionAndTransaction(adapter, {
+        merchantId: m.id,
+        locationId: l.id,
+        campaignId: c.id,
+        issuedRewardId: iss.reward.issuedRewardId,
+        redeemedByUserId: admin.id,
+        idempotencyKey: `aud12-${v.tag}`,
+        subtotalCents: 6500,
+        now: new Date(v.red),
+      });
+      assert.equal(red.ok, true);
+    }
+
+    // 1. Valid mixed range: Start 2026-12-29T15:00:00-05:00, End 2026-12-29 (America/Kentucky/Louisville)
+    // Must succeed, include strictly Visit 2 (11:26 PM EST), store exact UTC bounds, and render Dec 29, 2026 – Dec 29, 2026
+    const mixedDraft = await createCampaignReportDraft(adapter, admin.id, {
+      merchantId: m.id,
+      campaignId: c.id,
+      reportingPeriodStartIso: '2026-12-29T15:00:00-05:00',
+      reportingPeriodEndIso: '2026-12-29',
+      isFictionalTestData: true,
+      now: new Date('2026-12-31T15:00:00.000Z'),
+    });
+    assert.equal(mixedDraft.reportingPeriodStartIso, '2026-12-29T20:00:00.000Z');
+    assert.equal(mixedDraft.reportingPeriodEndIso, '2026-12-30T04:59:59.999Z');
+    assert.equal(mixedDraft.frozenSnapshot.financials.recorded.completedTransactionCount, 1);
+    assert.equal(mixedDraft.frozenSnapshot.financials.recorded.actualNetPaidCents, 5500);
+    const mixedHtml = renderMerchantReportHtml(mixedDraft);
+    assert.ok(mixedHtml.includes('Dec 29, 2026 – Dec 29, 2026'));
+
+    // 2. Valid same-day date-only range: Start 2026-12-29, End 2026-12-29
+    // Must include Visit 1 (10 AM EST) + Visit 2 (11:26 PM EST), exclude Visit 3 (Dec 30 1 AM EST), and render Dec 29, 2026 – Dec 29, 2026 (NOT Dec 28!)
+    const dateOnlyDraft = await createCampaignReportDraft(adapter, admin.id, {
+      merchantId: m.id,
+      campaignId: c.id,
+      reportingPeriodStartIso: '2026-12-29',
+      reportingPeriodEndIso: '2026-12-29',
+      isFictionalTestData: true,
+      now: new Date('2026-12-31T15:00:00.000Z'),
+    });
+    assert.equal(dateOnlyDraft.reportingPeriodStartIso, '2026-12-29T05:00:00.000Z');
+    assert.equal(dateOnlyDraft.reportingPeriodEndIso, '2026-12-30T04:59:59.999Z');
+    assert.equal(dateOnlyDraft.frozenSnapshot.financials.recorded.completedTransactionCount, 2);
+    assert.equal(dateOnlyDraft.frozenSnapshot.financials.recorded.actualNetPaidCents, 11000);
+    const dateOnlyHtml = renderMerchantReportHtml(dateOnlyDraft);
+    assert.ok(dateOnlyHtml.includes('Dec 29, 2026 – Dec 29, 2026'));
+
+    // 3. Genuinely inverted mixed ranges (both directions) and inverted date-only range remain rejected
+    await assert.rejects(
+      () =>
+        createCampaignReportDraft(adapter, admin.id, {
+          merchantId: m.id,
+          campaignId: c.id,
+          reportingPeriodStartIso: '2026-12-30T00:00:00-05:00',
+          reportingPeriodEndIso: '2026-12-29',
+          now: new Date('2026-12-31T15:00:00.000Z'),
+        }),
+      /Reporting period end date cannot be earlier than start date/
+    );
+    await assert.rejects(
+      () =>
+        createCampaignReportDraft(adapter, admin.id, {
+          merchantId: m.id,
+          campaignId: c.id,
+          reportingPeriodStartIso: '2026-12-29',
+          reportingPeriodEndIso: '2026-12-29T04:00:00Z',
+          now: new Date('2026-12-31T15:00:00.000Z'),
+        }),
+      /Reporting period end date cannot be earlier than start date/
+    );
+    await assert.rejects(
+      () =>
+        createCampaignReportDraft(adapter, admin.id, {
+          merchantId: m.id,
+          campaignId: c.id,
+          reportingPeriodStartIso: '2026-12-30',
+          reportingPeriodEndIso: '2026-12-29',
+          now: new Date('2026-12-31T15:00:00.000Z'),
+        }),
+      /Reporting period end date cannot be earlier than start date/
+    );
+  } finally {
+    await db.close();
+  }
+});

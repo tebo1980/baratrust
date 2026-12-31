@@ -5,6 +5,9 @@ export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'BaraTrust Bridge — Simulated Merchant Verification (Demo Only)',
+  alternates: {
+    canonical: 'https://www.baratrust.com/bridge/demo',
+  },
   robots: 'noindex, nofollow',
 };
 

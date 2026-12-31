@@ -4,6 +4,11 @@ import { EmailLink, PhoneLink, SmsLink } from '@/components/ContactLinks'
 
 export const metadata: Metadata = {
   title: 'Terms of Service & Privacy Notice — BaraTrust',
+  description:
+    'Plain-English BaraTrust client service terms and privacy notice covering Business Pulse, the free automated Reality Check, voluntary inquiries, and the fictional BaraTrust Bridge demonstration.',
+  alternates: {
+    canonical: 'https://www.baratrust.com/terms',
+  },
   robots: 'noindex, nofollow',
 }
 

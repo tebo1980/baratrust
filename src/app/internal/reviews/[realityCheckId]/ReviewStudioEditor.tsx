@@ -611,6 +611,7 @@ export default function ReviewStudioEditor({
           <Link
             href={`/report/${check.shareToken}?preview=true`}
             target="_blank"
+            rel="noopener noreferrer"
             className="px-3.5 py-2 bg-[#101914] hover:bg-[#1b2821] border border-[#36493d] text-[#F0EBE0] font-medium rounded-lg text-xs transition-colors flex items-center gap-1.5"
           >
             <Eye className="w-3.5 h-3.5 text-[#bac9bf]" />
@@ -678,6 +679,7 @@ export default function ReviewStudioEditor({
           <Link
             href={`/report/${check.shareToken}`}
             target="_blank"
+            rel="noopener noreferrer"
             className="text-[#7be0b8] hover:underline flex items-center gap-1 font-semibold"
           >
             <span>Open Public Report</span>

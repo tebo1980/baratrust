@@ -3,6 +3,7 @@ import Script from 'next/script'
 import { Fraunces, DM_Sans } from 'next/font/google'
 import { ClerkProvider } from '@clerk/nextjs'
 import { dark } from '@clerk/themes' // Import the dark theme
+import { BARATRUST_STRUCTURED_DATA, serializeJsonLd } from '@/lib/seo/structured-data'
 import './globals.css'
 
 const GA_ID = 'G-YWB4NTYLR8'
@@ -81,6 +82,13 @@ export default function RootLayout({
     >
       <html lang="en">
         <head>
+          <script
+            id="baratrust-structured-data"
+            type="application/ld+json"
+            dangerouslySetInnerHTML={{
+              __html: serializeJsonLd(BARATRUST_STRUCTURED_DATA),
+            }}
+          />
           <script
             id="clerk-js-retry-guard"
             dangerouslySetInnerHTML={{

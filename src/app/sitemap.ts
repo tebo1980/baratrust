@@ -48,10 +48,10 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.7,
     },
     {
-      url: `${base}/terms`,
+      url: `${base}/contact`,
       lastModified: now,
-      changeFrequency: 'yearly',
-      priority: 0.3,
+      changeFrequency: 'monthly',
+      priority: 0.8,
     },
     {
       url: `${base}/electrician-marketing-new-albany`,

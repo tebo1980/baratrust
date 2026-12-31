@@ -32,7 +32,7 @@ export default function Expired() {
           BaraTrust contractor previews are time-limited. If you&apos;d like to talk about getting one built for your business, reach out and we&apos;ll put a fresh one together for you.
         </p>
         <a
-          href="https://baratrust.com"
+          href="https://www.baratrust.com"
           style={{
             display: 'inline-block',
             background: '#fff',

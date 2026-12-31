@@ -6,6 +6,7 @@ import {
   isExpired,
 } from '@/lib/contractors'
 import { contrastTextColor } from '@/lib/contrastColor'
+import { serializeJsonLd } from '@/lib/seo/structured-data'
 import { fontClassName, STYLE_TOKENS } from '@/components/preview/styleVariants'
 import Header from '@/components/preview/Header'
 import Hero from '@/components/preview/Hero'
@@ -135,7 +136,7 @@ export default async function PreviewPage({ params }: { params: { slug: string }
       `}</style>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
       <Header config={config} />
       <Hero config={config} />

@@ -35,9 +35,21 @@ export function isAnonymousBridgeCustomerRoute(pathname: string): boolean {
     pathname === '/play' ||
     pathname.startsWith('/play/') ||
     pathname.startsWith('/api/bridge/play/') ||
-    pathname === '/api/bridge/health' ||
-    pathname === '/api/bridge/health/ready'
+    pathname === '/api/bridge/health'
   );
+}
+
+/**
+ * Automated readiness probes supplying the `x-bridge-readiness-token` header do not need
+ * Clerk session cookies and must bypass `clerkMiddleware` cleanly, while Operator requests
+ * without the header token pass through `clerkMiddleware` so `currentUser()` works.
+ */
+export function shouldBypassClerkForBridgeReadinessProbe(
+  pathname: string,
+  headers: { get: (name: string) => string | null } | undefined
+): boolean {
+  if (pathname !== '/api/bridge/health/ready') return false;
+  return Boolean(headers?.get('x-bridge-readiness-token')?.trim());
 }
 
 const clerkHandler = clerkMiddleware(
@@ -108,7 +120,11 @@ export default function middleware(req: any, evt: any) {
     }
   }
 
-  if (isPublicGameRoute(pathname) || isAnonymousBridgeCustomerRoute(pathname)) {
+  if (
+    isPublicGameRoute(pathname) ||
+    isAnonymousBridgeCustomerRoute(pathname) ||
+    shouldBypassClerkForBridgeReadinessProbe(pathname, req?.headers)
+  ) {
     return attachStagingHeaders(NextResponse.next());
   }
 

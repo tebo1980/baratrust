@@ -29,7 +29,10 @@ import {
   lookupRewardForMerchant,
   recordAtomicRedemptionAndTransaction,
 } from '@/lib/bridge/transactions';
-import { isAnonymousBridgeCustomerRoute } from '@/middleware';
+import {
+  isAnonymousBridgeCustomerRoute,
+  shouldBypassClerkForBridgeReadinessProbe,
+} from '@/middleware';
 import { isAllowedBridgeStagingRoute } from '@/lib/bridge/staging-guard';
 import { GET as healthRouteGet } from '@/app/api/bridge/health/route';
 import { GET as readinessRouteGet } from '@/app/api/bridge/health/ready/route';
@@ -262,7 +265,20 @@ test('Phase 4B.1: Default-closed private production access enforces allowlists, 
   assert.equal(DEFAULT_PUBLIC_DEMO_PARTICIPATION_CONFIG.policy, 'demo_mode');
   assert.equal(DEFAULT_PUBLIC_DEMO_PARTICIPATION_CONFIG.cooldownSeconds, 300);
   assert.equal(isAnonymousBridgeCustomerRoute('/api/bridge/health'), true);
+  assert.equal(isAnonymousBridgeCustomerRoute('/api/bridge/health/ready'), false);
+  assert.equal(
+    shouldBypassClerkForBridgeReadinessProbe(
+      '/api/bridge/health/ready',
+      new Headers({ 'x-bridge-readiness-token': 'probe-token-0123456789abcdef' })
+    ),
+    true
+  );
+  assert.equal(
+    shouldBypassClerkForBridgeReadinessProbe('/api/bridge/health/ready', new Headers()),
+    false
+  );
   assert.equal(isAllowedBridgeStagingRoute('/api/bridge/health'), true);
+  assert.equal(isAllowedBridgeStagingRoute('/api/bridge/health/ready'), true);
 });
 
 test('Phase 4B.1: Database-backed real-time global & merchant emergency shutdown halts issuance/redemption without redeploy, preserves historical transactions, and recovers cleanly', async () => {
@@ -571,6 +587,125 @@ test('Phase 4B.1: Minimal /api/bridge/health leaks zero sensitive diagnostics an
   assert.equal(rSuspendAll.payload.status, 'suspended');
   assert.equal(rSuspendAll.payload.commercialIssuanceAvailable, false);
   assert.equal(rSuspendAll.payload.commercialRedemptionAvailable, false);
+  const rSuspendAllStrict = await evaluateBridgeReadiness({
+    adapter: rAdapter,
+    env: rEnv,
+    failOnSuspended: true,
+  });
+  assert.equal(rSuspendAllStrict.httpStatus, 503);
+  assert.equal(rSuspendAllStrict.payload.ok, false);
+
+  // Reactivation restores ready (even with failOnSuspended=true)
+  await setGlobalBridgeEmergencyShutdown(rAdapter, rOpId, {
+    action: 'resume',
+    reason: 'Test readiness reactivation',
+  });
+  const rReactivated = await evaluateBridgeReadiness({
+    adapter: rAdapter,
+    env: rEnv,
+    failOnSuspended: true,
+  });
+  assert.equal(rReactivated.httpStatus, 200);
+  assert.equal(rReactivated.payload.ok, true);
+  assert.equal(rReactivated.payload.status, 'ready');
+  assert.equal(rReactivated.payload.commercialIssuanceAvailable, true);
+  assert.equal(rReactivated.payload.commercialRedemptionAvailable, true);
+
+  // Commercial access closed (DB connected) reports status='closed' and commercial availability false
+  const rClosedWithDb = await evaluateBridgeReadiness({
+    adapter: rAdapter,
+    env: { ...rEnv, BRIDGE_PRODUCTION_ACCESS_MODE: 'closed' },
+  });
+  assert.equal(rClosedWithDb.httpStatus, 200);
+  assert.equal(rClosedWithDb.payload.ok, true);
+  assert.equal(rClosedWithDb.payload.status, 'closed');
+  assert.equal(rClosedWithDb.payload.accessMode, 'closed');
+  assert.equal(rClosedWithDb.payload.databaseChecked, true);
+  assert.equal(rClosedWithDb.payload.commercialAvailabilityVerified, true);
+  assert.equal(rClosedWithDb.payload.commercialIssuanceAvailable, false);
+  assert.equal(rClosedWithDb.payload.commercialRedemptionAvailable, false);
+
+  // Commercial access closed (default production with DB disabled) reports status='closed' and databaseChecked=false
+  const rClosedNoDb = await evaluateBridgeReadiness({
+    adapter: null,
+    env: {
+      VERCEL_ENV: 'production',
+      BRIDGE_RUNTIME_ENV: 'production',
+      BRIDGE_PRODUCTION_DB_ENABLED: 'false',
+    },
+  });
+  assert.equal(rClosedNoDb.httpStatus, 200);
+  assert.equal(rClosedNoDb.payload.status, 'closed');
+  assert.equal(rClosedNoDb.payload.databaseChecked, false);
+  assert.equal(rClosedNoDb.payload.checks.database, 'unconfigured');
+  assert.equal(rClosedNoDb.payload.commercialAvailabilityVerified, false);
+  assert.equal(rClosedNoDb.payload.commercialIssuanceAvailable, false);
+  assert.equal(rClosedNoDb.payload.commercialRedemptionAvailable, false);
+
+  // Database unavailable (connection error) reports HTTP 503 degraded with zero secret leakage
+  const brokenAdapter: BridgeTransactionAdapter = {
+    async executeInTransaction() {
+      throw new Error('connect ECONNREFUSED postgresql://user:secret@127.0.0.1:5432/db');
+    },
+  };
+  const rDbDown = await evaluateBridgeReadiness({ adapter: brokenAdapter, env: rEnv });
+  assert.equal(rDbDown.httpStatus, 503);
+  assert.equal(rDbDown.payload.ok, false);
+  assert.equal(rDbDown.payload.status, 'degraded');
+  assert.equal(rDbDown.payload.databaseChecked, true);
+  assert.equal(rDbDown.payload.checks.database, 'fail');
+  assert.equal(rDbDown.payload.checks.emergencyShutdown, 'unavailable');
+  assert.equal(rDbDown.payload.commercialAvailabilityVerified, false);
+  assert.equal(rDbDown.payload.commercialIssuanceAvailable, false);
+  assert.equal(rDbDown.payload.commercialRedemptionAvailable, false);
+  assert.equal(JSON.stringify(rDbDown.payload).includes('ECONNREFUSED'), false);
+
+  // Database required (BRIDGE_PRODUCTION_DB_ENABLED=true) but adapter null -> HTTP 503 degraded
+  const rDbMissing = await evaluateBridgeReadiness({ adapter: null, env: rEnv });
+  assert.equal(rDbMissing.httpStatus, 503);
+  assert.equal(rDbMissing.payload.status, 'degraded');
+  assert.equal(rDbMissing.payload.databaseChecked, false);
+  assert.equal(rDbMissing.payload.checks.database, 'unconfigured');
+  assert.equal(rDbMissing.payload.commercialIssuanceAvailable, false);
+  assert.equal(rDbMissing.payload.commercialRedemptionAvailable, false);
+
+  // Route handler handles missing DB URL cleanly (503 degraded JSON instead of uncaught HTTP 500)
+  const savedEnv = {
+    VERCEL_ENV: process.env.VERCEL_ENV,
+    BRIDGE_RUNTIME_ENV: process.env.BRIDGE_RUNTIME_ENV,
+    BRIDGE_PRODUCTION_DB_ENABLED: process.env.BRIDGE_PRODUCTION_DB_ENABLED,
+    BRIDGE_PRODUCTION_ACCESS_MODE: process.env.BRIDGE_PRODUCTION_ACCESS_MODE,
+    BRIDGE_READINESS_PROBE_TOKEN: process.env.BRIDGE_READINESS_PROBE_TOKEN,
+    BRIDGE_DATABASE_URL: process.env.BRIDGE_DATABASE_URL,
+    BRIDGE_LOCAL_DATABASE_URL: process.env.BRIDGE_LOCAL_DATABASE_URL,
+    DATABASE_URL: process.env.DATABASE_URL,
+  };
+  try {
+    process.env.VERCEL_ENV = 'production';
+    process.env.BRIDGE_RUNTIME_ENV = 'production';
+    process.env.BRIDGE_PRODUCTION_DB_ENABLED = 'true';
+    process.env.BRIDGE_PRODUCTION_ACCESS_MODE = 'private_allowlist';
+    process.env.BRIDGE_READINESS_PROBE_TOKEN = probeSecret;
+    delete process.env.BRIDGE_DATABASE_URL;
+    delete process.env.BRIDGE_LOCAL_DATABASE_URL;
+    delete process.env.DATABASE_URL;
+    const degradedRouteRes = await readinessRouteGet(
+      new Request('http://localhost/api/bridge/health/ready', {
+        headers: { 'x-bridge-readiness-token': probeSecret },
+      })
+    );
+    assert.equal(degradedRouteRes.status, 503);
+    const degradedRouteJson = await degradedRouteRes.json();
+    assert.equal(degradedRouteJson.status, 'degraded');
+    assert.equal(degradedRouteJson.commercialIssuanceAvailable, false);
+    assert.equal(degradedRouteJson.commercialRedemptionAvailable, false);
+  } finally {
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+
   await rDb.close();
 
   // 2. Monitoring disabled by default (and unconditionally disabled under NODE_ENV=test)

@@ -58,11 +58,11 @@ export interface BridgeLivenessPayload {
 export interface BridgeReadinessPayload {
   ok: boolean;
   probe: 'readiness';
-  status: 'ready' | 'suspended' | 'degraded';
+  status: 'ready' | 'closed' | 'suspended' | 'degraded';
   service: 'baratrust-bridge';
   mode: BridgeRuntimeEnvironmentMode;
   accessMode: BridgeProductionAccessMode | 'non_production';
-  databaseChecked: true;
+  databaseChecked: boolean;
   commercialAvailabilityVerified: boolean;
   commercialIssuanceAvailable: boolean;
   commercialRedemptionAvailable: boolean;
@@ -216,11 +216,13 @@ export async function evaluateBridgeReadiness(params: {
     commercialAccessOpen &&
     (!suspended || suspensionPolicy === 'honor_issued_valid');
 
-  const status: 'ready' | 'suspended' | 'degraded' = !healthy
+  const status: 'ready' | 'closed' | 'suspended' | 'degraded' = !healthy
     ? 'degraded'
     : suspended
       ? 'suspended'
-      : 'ready';
+      : !commercialAccessOpen
+        ? 'closed'
+        : 'ready';
 
   const httpStatus: 200 | 503 =
     !healthy || (suspended && params.failOnSuspended) ? 503 : 200;
@@ -234,7 +236,7 @@ export async function evaluateBridgeReadiness(params: {
       service: 'baratrust-bridge',
       mode,
       accessMode: accessCfg.effectiveMode,
-      databaseChecked: true,
+      databaseChecked: database !== 'unconfigured',
       commercialAvailabilityVerified: dbReady,
       commercialIssuanceAvailable,
       commercialRedemptionAvailable,

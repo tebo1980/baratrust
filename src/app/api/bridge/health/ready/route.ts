@@ -30,16 +30,29 @@ export async function GET(req: Request) {
     );
   }
 
-  const adapter = getBridgeActiveDbAdapter();
+  let adapter = null;
+  try {
+    adapter = getBridgeActiveDbAdapter();
+  } catch {
+    // Missing or invalid DB configuration must yield a structured 503 degraded readiness JSON,
+    // never an uncaught HTTP 500 error.
+    adapter = null;
+  }
+
   let authorized = isReadinessProbeTokenAuthorized(req, process.env);
 
   if (!authorized && adapter) {
-    const session = await resolveServerBridgeStaffSession(adapter, req);
-    const authz = authorizeBridgeOperation({
-      principal: session?.principal,
-      permission: 'merchant:manage_all',
-    });
-    authorized = Boolean(authz.allowed && session);
+    try {
+      const session = await resolveServerBridgeStaffSession(adapter, req);
+      const authz = authorizeBridgeOperation({
+        principal: session?.principal,
+        permission: 'merchant:manage_all',
+      });
+      authorized = Boolean(authz.allowed && session);
+    } catch {
+      // Do not crash with HTTP 500 if PostgreSQL is unreachable during operator session lookup
+      authorized = false;
+    }
   }
 
   if (!authorized) {

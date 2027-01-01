@@ -32,6 +32,12 @@ import {
 import { isAnonymousBridgeCustomerRoute } from '@/middleware';
 import { isAllowedBridgeStagingRoute } from '@/lib/bridge/staging-guard';
 import { GET as healthRouteGet } from '@/app/api/bridge/health/route';
+import { GET as readinessRouteGet } from '@/app/api/bridge/health/ready/route';
+import {
+  evaluateBridgeLiveness,
+  evaluateBridgeReadiness,
+  isReadinessProbeTokenAuthorized,
+} from '@/lib/bridge/health-probes';
 
 const MIGRATIONS = [
   'drizzle/0004_bridge_production_foundation.sql',
@@ -462,17 +468,110 @@ test('Phase 4B.1: Database-backed real-time global & merchant emergency shutdown
 });
 
 test('Phase 4B.1: Minimal /api/bridge/health leaks zero sensitive diagnostics and monitoring stays disabled-by-default with strict data scrubbing', async () => {
-  // 1. Health endpoint returns minimal JSON with zero secret/host leakage
+  // 1. Lightweight liveness endpoint returns minimal JSON with ZERO DB queries and zero secret/host leakage
   const res = await healthRouteGet();
   assert.equal(res.headers.get('cache-control'), 'no-store, max-age=0');
   const rawBody = await res.text();
   const parsed = JSON.parse(rawBody);
   assert.equal(parsed.service, 'baratrust-bridge');
-  assert.ok(['healthy', 'degraded', 'suspended'].includes(parsed.status));
+  assert.equal(parsed.probe, 'liveness');
+  assert.equal(parsed.databaseChecked, false);
+  assert.equal(parsed.commercialAvailabilityVerified, false);
+  assert.ok(['alive', 'misconfigured'].includes(parsed.status));
   assert.ok(parsed.checks && typeof parsed.checks.runtimeGuard === 'string');
   for (const forbidden of ['postgres://', 'postgresql://', 'sk_test_', 'sk_live_', 'neon.tech', 'clerk.accounts.dev', 'DATABASE_URL', 'BRIDGE_SESSION_SECRET']) {
     assert.equal(rawBody.includes(forbidden), false, `Health endpoint must never leak ${forbidden}`);
   }
+
+  // 1B. Pure liveness never executes DB calls even in production mode; readiness rejects unauth & query-param tokens
+  const prodLiveness = evaluateBridgeLiveness({
+    VERCEL_ENV: 'production',
+    BRIDGE_RUNTIME_ENV: 'production',
+    BRIDGE_PRODUCTION_DB_ENABLED: 'false',
+  });
+  assert.equal(prodLiveness.httpStatus, 200);
+  assert.equal(prodLiveness.payload.databaseChecked, false);
+  assert.equal(prodLiveness.payload.commercialAvailabilityVerified, false);
+
+  const unauthReady = await readinessRouteGet(new Request('http://localhost/api/bridge/health/ready'));
+  assert.equal(unauthReady.status, 401);
+
+  const queryParamTokenReady = await readinessRouteGet(
+    new Request('http://localhost/api/bridge/health/ready?token=never-allow-in-query-string-1234567890')
+  );
+  assert.equal(queryParamTokenReady.status, 400);
+
+  const probeSecret = 'bridge-readiness-probe-secret-0123456789abcdef';
+  assert.equal(
+    isReadinessProbeTokenAuthorized(
+      new Request('http://localhost/api/bridge/health/ready', {
+        headers: { 'x-bridge-readiness-token': probeSecret },
+      }),
+      { BRIDGE_READINESS_PROBE_TOKEN: probeSecret }
+    ),
+    true
+  );
+  assert.equal(
+    isReadinessProbeTokenAuthorized(
+      new Request('http://localhost/api/bridge/health/ready', {
+        headers: { 'x-bridge-readiness-token': 'wrong-token' },
+      }),
+      { BRIDGE_READINESS_PROBE_TOKEN: probeSecret }
+    ),
+    false
+  );
+
+  // 1C. Readiness distinguishes ready vs honor_issued_valid vs suspend_all_redemptions vs DB failure cleanly
+  const { db: rDb, adapter: rAdapter } = await setupMigratedPglite();
+  const rOpId = (
+    await rDb.query<{ id: string }>(
+      `INSERT INTO bridge_users (clerk_user_id, email, display_name, is_baratrust_admin)
+       VALUES ('clerk_op_ready', 'opready@example.test', 'Op Ready', true) RETURNING id`
+    )
+  ).rows[0].id;
+  const rEnv = {
+    VERCEL_ENV: 'production',
+    BRIDGE_RUNTIME_ENV: 'production',
+    BRIDGE_PRODUCTION_DB_ENABLED: 'true',
+    BRIDGE_PRODUCTION_ACCESS_MODE: 'private_allowlist',
+    BRIDGE_DATABASE_URL: 'postgresql://local/test',
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_live_mock',
+    CLERK_SECRET_KEY: 'sk_live_mock',
+    BRIDGE_SESSION_SECRET: 'prod-secret-0123456789abcdef0123456789abcdef',
+  };
+  const rNormal = await evaluateBridgeReadiness({ adapter: rAdapter, env: rEnv });
+  assert.equal(rNormal.httpStatus, 200);
+  assert.equal(rNormal.payload.status, 'ready');
+  assert.equal(rNormal.payload.commercialIssuanceAvailable, true);
+  assert.equal(rNormal.payload.commercialRedemptionAvailable, true);
+
+  await setGlobalBridgeEmergencyShutdown(rAdapter, rOpId, {
+    action: 'suspend',
+    existingRewardPolicy: 'honor_issued_valid',
+    reason: 'Test readiness honor_issued_valid',
+  });
+  const rHonor = await evaluateBridgeReadiness({ adapter: rAdapter, env: rEnv });
+  assert.equal(rHonor.httpStatus, 200);
+  assert.equal(rHonor.payload.status, 'suspended');
+  assert.equal(rHonor.payload.commercialIssuanceAvailable, false);
+  assert.equal(rHonor.payload.commercialRedemptionAvailable, true);
+  const rHonorStrict = await evaluateBridgeReadiness({
+    adapter: rAdapter,
+    env: rEnv,
+    failOnSuspended: true,
+  });
+  assert.equal(rHonorStrict.httpStatus, 503);
+
+  await setGlobalBridgeEmergencyShutdown(rAdapter, rOpId, {
+    action: 'suspend',
+    existingRewardPolicy: 'suspend_all_redemptions',
+    reason: 'Test readiness suspend_all_redemptions',
+  });
+  const rSuspendAll = await evaluateBridgeReadiness({ adapter: rAdapter, env: rEnv });
+  assert.equal(rSuspendAll.payload.status, 'suspended');
+  assert.equal(rSuspendAll.payload.commercialIssuanceAvailable, false);
+  assert.equal(rSuspendAll.payload.commercialRedemptionAvailable, false);
+  await rDb.close();
 
   // 2. Monitoring disabled by default (and unconditionally disabled under NODE_ENV=test)
   const defaultMon = resolveBridgeMonitoringConfig({

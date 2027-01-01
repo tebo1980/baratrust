@@ -18,6 +18,8 @@ import {
   appendBridgeAuditEventTx,
   BridgeAuthorizationError,
 } from '@/lib/bridge/transactions';
+import { resolveBridgeRuntimeEnvironmentMode } from '@/lib/bridge/runtime-environment';
+import { STAGING_COOLDOWN_OVERRIDE_RESTORE_EVENT_TYPE } from '@/lib/bridge/staging-cooldown-override';
 import {
   loadMerchantDashboardAnalyticsTx,
   type MerchantDashboardAnalyticsPayload,
@@ -1844,5 +1846,77 @@ export async function listCampaignReportsForMerchant(
         createdAtIso: new Date(r.created_at).toISOString(),
       };
     });
+  });
+}
+
+/**
+ * Manually restores a campaign's original persisted cooldown policy early in non-production
+ * environments by recording an auditable restoration marker (zero schema or policy mutation).
+ * Strictly blocked in production.
+ */
+export async function restoreStagingCooldownOverride(
+  adapter: BridgeTransactionAdapter,
+  actorUserId: string,
+  params: {
+    campaignId: string;
+    reason?: string;
+    now?: Date;
+  }
+): Promise<{
+  campaignId: string;
+  merchantId: string;
+  restoredAtIso: string;
+  preservedPolicy: string;
+  preservedCooldownSeconds: number;
+}> {
+  if (resolveBridgeRuntimeEnvironmentMode(process.env) === 'production') {
+    throw new Error('Staging cooldown override controls are disabled in production.');
+  }
+
+  const now = params.now ?? new Date();
+  return withBridgeTransaction(adapter, async (tx) => {
+    const campRes = await tx.query<{
+      id: string;
+      merchant_id: string;
+      slug: string;
+      participation_policy: string;
+      cooldown_seconds: number;
+    }>(
+      `SELECT c.id, c.merchant_id, c.slug, cfg.participation_policy, cfg.cooldown_seconds
+         FROM bridge_campaigns c
+         JOIN bridge_campaign_configs cfg ON cfg.campaign_id = c.id AND cfg.merchant_id = c.merchant_id
+        WHERE c.id = $1`,
+      [params.campaignId]
+    );
+    const camp = campRes.rows[0];
+    if (!camp) {
+      throw new Error('Campaign not found.');
+    }
+
+    const restoredAtIso = now.toISOString();
+    await tx.query(
+      `INSERT INTO bridge_audit_events (merchant_id, actor_user_id, event_type, entity_type, entity_id, metadata_json, created_at)
+       VALUES ($1, $2, $3, 'bridge_campaigns', $4, $5::jsonb, $6::timestamptz)`,
+      [
+        camp.merchant_id,
+        actorUserId,
+        STAGING_COOLDOWN_OVERRIDE_RESTORE_EVENT_TYPE,
+        camp.id,
+        JSON.stringify({
+          reason: (params.reason || 'Manual early restoration by BaraTrust operator').slice(0, 240),
+          preservedPolicy: camp.participation_policy,
+          preservedCooldownSeconds: Number(camp.cooldown_seconds),
+        }),
+        restoredAtIso,
+      ]
+    );
+
+    return {
+      campaignId: camp.id,
+      merchantId: camp.merchant_id,
+      restoredAtIso,
+      preservedPolicy: camp.participation_policy,
+      preservedCooldownSeconds: Number(camp.cooldown_seconds),
+    };
   });
 }

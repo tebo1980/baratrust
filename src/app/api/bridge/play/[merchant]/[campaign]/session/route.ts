@@ -86,6 +86,7 @@ export async function GET(
         existingRewards: enrichedRewards,
         cooldown: state.cooldown,
         claimAvailability: state.claimAvailability,
+        stagingCooldownOverride: state.stagingCooldownOverride,
       },
       {
         status: 200,

@@ -13,6 +13,7 @@ import {
 } from '@/lib/bridge/sound-engine';
 import { generateLocalQrDataUrl, buildIndividualRewardQrPayload } from '@/lib/bridge/qr';
 import type { CustomerIssuedRewardTicket } from '@/lib/bridge/transactions';
+import type { PublicStagingCooldownOverrideSummary } from '@/lib/bridge/staging-cooldown-override';
 import {
   formatCooldownRemainingReadable,
   type CustomerClaimAvailability,
@@ -44,6 +45,7 @@ interface SessionApiResponse {
   existingRewards: EnrichedTicket[];
   cooldown: EligibilityDecision;
   claimAvailability?: CustomerClaimAvailability;
+  stagingCooldownOverride?: PublicStagingCooldownOverrideSummary | null;
 }
 
 interface ClaimApiResponse {
@@ -55,6 +57,7 @@ interface ClaimApiResponse {
   existingRewards?: EnrichedTicket[];
   cooldown?: EligibilityDecision;
   claimAvailability?: CustomerClaimAvailability;
+  stagingCooldownOverride?: PublicStagingCooldownOverrideSummary | null;
   reason?: string;
   error?: string;
 }
@@ -118,6 +121,8 @@ export default function MerchantCampaignPreviewClient({
   const [allTickets, setAllTickets] = useState<EnrichedTicket[]>([]);
   const [cooldown, setCooldown] = useState<EligibilityDecision | null>(null);
   const [claimAvailability, setClaimAvailability] = useState<CustomerClaimAvailability | null>(null);
+  const [stagingCooldownOverride, setStagingCooldownOverride] =
+    useState<PublicStagingCooldownOverrideSummary | null>(null);
   const [serverNowIso, setServerNowIso] = useState<string | null>(null);
   const [persistenceNotice, setPersistenceNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -155,6 +160,7 @@ export default function MerchantCampaignPreviewClient({
       setInventoryExhausted(Boolean(data.inventoryExhausted));
       setCooldown(data.cooldown);
       setClaimAvailability(data.claimAvailability ?? null);
+      setStagingCooldownOverride(data.stagingCooldownOverride ?? null);
       setAllTickets(data.existingRewards ?? []);
 
       if (data.activeReward) {
@@ -658,6 +664,7 @@ export default function MerchantCampaignPreviewClient({
           setAllTickets(data.existingRewards ?? [data.reward]);
           setCooldown(data.cooldown ?? null);
           setClaimAvailability(data.claimAvailability ?? null);
+          setStagingCooldownOverride(data.stagingCooldownOverride ?? null);
           setPersistenceNotice(
             data.newlyIssued
               ? hadExistingTicket
@@ -779,6 +786,29 @@ export default function MerchantCampaignPreviewClient({
         data-coordination-mode={coordinationMode}
         className="mx-auto max-w-lg px-4 pb-10 pt-5 sm:px-6 sm:pt-8"
       >
+        {/* Staging-Only Temporary Cooldown Override Notice (Phase 3F.12.1 — NEVER rendered in production) */}
+        {previewEnvironment !== 'production' && stagingCooldownOverride?.active && (
+          <div
+            role="status"
+            data-testid="bridge-staging-cooldown-override-notice"
+            className="mb-3 rounded-2xl border border-amber-400 bg-amber-50 px-4 py-2.5 text-center text-amber-950 shadow-sm"
+          >
+            <p className="text-xs font-extrabold tracking-wide">
+              {stagingCooldownOverride.noticeText}
+            </p>
+            <p className="mt-0.5 text-[11px] leading-snug text-amber-900">
+              Staging acceptance testing only · Original 24-hour cooldown restores automatically on{' '}
+              <strong>
+                {formatEligibleDateTime(
+                  stagingCooldownOverride.expiresAtIso,
+                  config.location.businessTimezone
+                )}
+              </strong>
+              . Single-use redemption, one active pass, and inventory limits remain enforced.
+            </p>
+          </div>
+        )}
+
         {/* Merchant Identity Header — compact once reward ticket is revealed so QR stays above the fold */}
         {!showCompactHeader && (
           <div className="text-center">

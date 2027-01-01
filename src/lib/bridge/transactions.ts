@@ -17,6 +17,13 @@ import {
   type ExistingRewardSummary,
 } from '@/lib/bridge/cooldown';
 import {
+  applyTemporaryStagingCooldownOverrideToPolicy,
+  buildPublicStagingCooldownOverrideSummary,
+  resolveTemporaryStagingCooldownOverride,
+  STAGING_COOLDOWN_OVERRIDE_RESTORE_EVENT_TYPE,
+  type PublicStagingCooldownOverrideSummary,
+} from '@/lib/bridge/staging-cooldown-override';
+import {
   computeRedemptionPayloadHash,
   generateManualRedemptionCode,
   generateOpaqueRewardReference,
@@ -170,6 +177,7 @@ export type IssueServerRewardResult =
       existingRewards: CustomerIssuedRewardTicket[];
       cooldown: EligibilityDecision;
       claimAvailability: CustomerClaimAvailability;
+      stagingCooldownOverride: PublicStagingCooldownOverrideSummary | null;
       campaign: ServerCampaignPublicSummary;
     }
   | {
@@ -412,15 +420,65 @@ function mapIssuedRewardToTicket(
 }
 
 function toCooldownSummaries(
-  tickets: readonly CustomerIssuedRewardTicket[]
+  tickets: readonly CustomerIssuedRewardTicket[],
+  options?: { ignoreNextEligibleAt?: boolean }
 ): ExistingRewardSummary[] {
   return tickets.map((t) => ({
     id: t.issuedRewardId,
     status: t.rawStatus,
     issuedAtIso: t.issuedAtIso,
     expiresAtIso: t.expiresAtIso,
-    nextEligibleAtIso: t.nextEligibleAtIso,
+    nextEligibleAtIso: options?.ignoreNextEligibleAt ? null : t.nextEligibleAtIso,
   }));
+}
+
+async function resolveCampaignStagingCooldownOverrideTx(
+  tx: BridgeSqlRunner,
+  params: {
+    merchantId: string;
+    campaignId: string;
+    merchantSlug: string;
+    campaignSlug: string;
+    now: Date;
+  }
+) {
+  const preCheck = resolveTemporaryStagingCooldownOverride({
+    merchantSlug: params.merchantSlug,
+    campaignSlug: params.campaignSlug,
+    now: params.now,
+  });
+  if (!preCheck.active || !preCheck.activatedAtIso) {
+    return preCheck;
+  }
+  const restoreRes = await tx.query<{ created_at: Date | string }>(
+    `SELECT created_at
+       FROM bridge_audit_events
+      WHERE merchant_id = $1
+        AND entity_type = 'bridge_campaigns'
+        AND entity_id = $2
+        AND event_type = $3
+        AND created_at >= $4::timestamptz
+      ORDER BY created_at DESC
+      LIMIT 1`,
+    [
+      params.merchantId,
+      params.campaignId,
+      STAGING_COOLDOWN_OVERRIDE_RESTORE_EVENT_TYPE,
+      preCheck.activatedAtIso,
+    ]
+  );
+  const manuallyRestoredAtIso = restoreRes.rows[0]?.created_at
+    ? toIso(restoreRes.rows[0].created_at)
+    : null;
+  if (!manuallyRestoredAtIso) {
+    return preCheck;
+  }
+  return resolveTemporaryStagingCooldownOverride({
+    merchantSlug: params.merchantSlug,
+    campaignSlug: params.campaignSlug,
+    now: params.now,
+    manuallyRestoredAtIso,
+  });
 }
 
 /**
@@ -767,6 +825,7 @@ export async function getCustomerCampaignSessionState(
       activeReward: CustomerIssuedRewardTicket | null;
       cooldown: EligibilityDecision;
       claimAvailability: CustomerClaimAvailability;
+      stagingCooldownOverride: PublicStagingCooldownOverrideSummary | null;
     }
   | { found: false }
 > {
@@ -862,15 +921,32 @@ export async function getCustomerCampaignSessionState(
       }
     }
 
+    const originalPolicyConfig = {
+      policy: camp.participation_policy,
+      cooldownSeconds: Number(camp.cooldown_seconds),
+      businessTimezone: camp.business_timezone,
+      allowMultipleOutstanding: Boolean(camp.allow_multiple_outstanding),
+    };
+    const stagingOverride = await resolveCampaignStagingCooldownOverrideTx(tx, {
+      merchantId: camp.merchant_id,
+      campaignId: camp.campaign_id,
+      merchantSlug: camp.merchant_slug,
+      campaignSlug: camp.campaign_slug,
+      now,
+    });
+    const { effectivePolicyConfig, ignoreStoredNextEligibleAt } =
+      applyTemporaryStagingCooldownOverrideToPolicy(originalPolicyConfig, stagingOverride);
+    const stagingCooldownOverrideSummary = buildPublicStagingCooldownOverrideSummary(
+      stagingOverride,
+      originalPolicyConfig
+    );
+
     const cooldown = evaluateParticipationEligibility({
       now,
-      config: {
-        policy: camp.participation_policy,
-        cooldownSeconds: Number(camp.cooldown_seconds),
-        businessTimezone: camp.business_timezone,
-        allowMultipleOutstanding: Boolean(camp.allow_multiple_outstanding),
-      },
-      existingRewards: toCooldownSummaries(tickets),
+      config: effectivePolicyConfig,
+      existingRewards: toCooldownSummaries(tickets, {
+        ignoreNextEligibleAt: ignoreStoredNextEligibleAt,
+      }),
     });
 
     const isRandomizedCampaign =
@@ -900,6 +976,7 @@ export async function getCustomerCampaignSessionState(
       activeReward,
       cooldown,
       claimAvailability,
+      stagingCooldownOverride: stagingCooldownOverrideSummary,
     };
   });
 }
@@ -1048,11 +1125,26 @@ export async function issueServerReward(
       businessTimezone: camp.business_timezone,
       allowMultipleOutstanding: Boolean(camp.allow_multiple_outstanding),
     };
+    const stagingOverride = await resolveCampaignStagingCooldownOverrideTx(tx, {
+      merchantId: camp.merchant_id,
+      campaignId: camp.campaign_id,
+      merchantSlug: camp.merchant_slug,
+      campaignSlug: camp.campaign_slug,
+      now,
+    });
+    const { effectivePolicyConfig, ignoreStoredNextEligibleAt } =
+      applyTemporaryStagingCooldownOverrideToPolicy(policyConfig, stagingOverride);
+    const stagingCooldownOverrideSummary = buildPublicStagingCooldownOverrideSummary(
+      stagingOverride,
+      policyConfig
+    );
 
     const eligibility = evaluateParticipationEligibility({
       now,
-      config: policyConfig,
-      existingRewards: toCooldownSummaries(existingTickets),
+      config: effectivePolicyConfig,
+      existingRewards: toCooldownSummaries(existingTickets, {
+        ignoreNextEligibleAt: ignoreStoredNextEligibleAt,
+      }),
     });
 
     const summary = buildPublicSummary(camp, allRewardsRes.rows[0] ?? null);
@@ -1096,6 +1188,7 @@ export async function issueServerReward(
         existingRewards: existingTickets,
         cooldown: eligibility,
         claimAvailability,
+        stagingCooldownOverride: stagingCooldownOverrideSummary,
         campaign: summary,
       };
     }
@@ -1278,14 +1371,22 @@ export async function issueServerReward(
         rewardDefinitionId: chosen.id,
         issuedCountAfter: Number(invUpdate.rows[0].issued_count),
         committedExposureAfter: Number(expUpdate.rows[0].committed_exposure_cents),
+        ...(stagingOverride.active
+          ? {
+              stagingCooldownOverrideActive: true,
+              stagingCooldownOverrideExpiresAt: stagingOverride.expiresAtIso,
+            }
+          : {}),
       },
     });
 
     const updatedTickets = [newTicket, ...existingTickets];
     const updatedCooldown = evaluateParticipationEligibility({
       now,
-      config: policyConfig,
-      existingRewards: toCooldownSummaries(updatedTickets),
+      config: effectivePolicyConfig,
+      existingRewards: toCooldownSummaries(updatedTickets, {
+        ignoreNextEligibleAt: ignoreStoredNextEligibleAt,
+      }),
     });
 
     const newCommittedExposure = Number(expUpdate.rows[0].committed_exposure_cents);
@@ -1327,6 +1428,7 @@ export async function issueServerReward(
       existingRewards: updatedTickets,
       cooldown: updatedCooldown,
       claimAvailability,
+      stagingCooldownOverride: stagingCooldownOverrideSummary,
       campaign: summary,
     };
   });

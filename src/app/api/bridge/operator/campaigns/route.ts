@@ -16,6 +16,7 @@ import {
   logOperatorDeliveryTime,
   manageMerchantStaffAccess,
   resolveRedemptionReviewFlag,
+  restoreStagingCooldownOverride,
   transitionCampaignLifecycle,
   updateCampaignNotesAndPulseContext,
   updateRewardInventoryCap,
@@ -133,6 +134,18 @@ export async function PATCH(req: Request) {
           | 'honor_issued_valid'
           | 'suspend_all_redemptions'
           | undefined,
+      });
+      return NextResponse.json({ ok: true, result: res });
+    }
+
+    if (action === 'restore_staging_cooldown_override') {
+      const campCheck = validateRequiredUuid(body.campaignId, 'campaignId');
+      if (!campCheck.ok) {
+        return NextResponse.json({ error: campCheck.error }, { status: 400 });
+      }
+      const res = await restoreStagingCooldownOverride(adapter, session.bridgeUserId, {
+        campaignId: campCheck.value,
+        reason: typeof body.reason === 'string' ? body.reason : undefined,
       });
       return NextResponse.json({ ok: true, result: res });
     }

@@ -23,6 +23,7 @@ import {
   STAGING_COOLDOWN_OVERRIDE_RESTORE_EVENT_TYPE,
   type PublicStagingCooldownOverrideSummary,
 } from '@/lib/bridge/staging-cooldown-override';
+import { loadGlobalBridgeEmergencyStateTx } from '@/lib/bridge/emergency-shutdown';
 import {
   computeRedemptionPayloadHash,
   generateManualRedemptionCode,
@@ -887,6 +888,11 @@ export async function getCustomerCampaignSessionState(
       });
 
     const summary = buildPublicSummary(camp, rewardDefs.rows[0] ?? null);
+    const emergencyState = await loadGlobalBridgeEmergencyStateTx(tx);
+    const effectiveCampaignStatusForTickets =
+      emergencyState.suspended && emergencyState.existingRewardPolicy === 'suspend_all_redemptions'
+        ? 'paused'
+        : camp.campaign_status;
     let tickets: CustomerIssuedRewardTicket[] = [];
 
     if (params.sessionTokenHash) {
@@ -912,9 +918,11 @@ export async function getCustomerCampaignSessionState(
         tickets = issuedRows.rows.map((r) =>
           mapIssuedRewardToTicket(
             r,
-            camp.campaign_status,
+            effectiveCampaignStatusForTickets,
             now,
-            camp.existing_reward_policy_on_stop,
+            emergencyState.suspended && emergencyState.existingRewardPolicy === 'suspend_all_redemptions'
+              ? 'suspend_all_redemptions'
+              : camp.existing_reward_policy_on_stop,
             camp.ends_at
           )
         );
@@ -955,7 +963,7 @@ export async function getCustomerCampaignSessionState(
       isRandomizedCampaign && !camp.allow_randomized_live && !params.allowSyntheticPreview;
 
     const claimAvailability = evaluateCustomerClaimAvailability({
-      campaignStatus: camp.campaign_status,
+      campaignStatus: emergencyState.suspended ? 'paused' : camp.campaign_status,
       startsAtIso: summary.startsAtIso,
       endsAtIso: summary.endsAtIso,
       now,
@@ -970,7 +978,7 @@ export async function getCustomerCampaignSessionState(
 
     return {
       found: true,
-      campaign: summary,
+      campaign: emergencyState.suspended ? { ...summary, status: 'paused' } : summary,
       inventoryExhausted: !anyAvailable,
       existingRewards: tickets,
       activeReward,
@@ -1004,6 +1012,15 @@ export async function issueServerReward(
         ok: false,
         reason: 'campaign_not_found',
         message: 'This promotional campaign is not currently available.',
+      };
+    }
+
+    const emergencyState = await loadGlobalBridgeEmergencyStateTx(tx);
+    if (emergencyState.suspended) {
+      return {
+        ok: false,
+        reason: 'campaign_paused',
+        message: 'Promotional reward issuance is temporarily suspended by BaraTrust operations.',
       };
     }
 
@@ -1675,6 +1692,22 @@ export async function lookupRewardForMerchant(
       };
     }
 
+    const emergencyState = await loadGlobalBridgeEmergencyStateTx(tx);
+    if (
+      emergencyState.suspended &&
+      emergencyState.existingRewardPolicy === 'suspend_all_redemptions'
+    ) {
+      return {
+        tone: 'amber',
+        statusCode: 'campaign_paused',
+        headline: 'Redemptions Temporarily Suspended',
+        detail:
+          'Bridge promotional redemptions are temporarily suspended by BaraTrust operations. Existing rewards and completed transactions remain preserved.',
+        canRedeem: false,
+        reward: rewardPayload,
+      };
+    }
+
     if (row.campaign_status === 'paused') {
       return {
         tone: 'amber',
@@ -1864,6 +1897,18 @@ export async function recordAtomicRedemptionAndTransaction(
         ok: false,
         reason: 'campaign_inactive',
         message: 'This merchant or business location is no longer active for redemptions.',
+      };
+    }
+    const emergencyState = await loadGlobalBridgeEmergencyStateTx(tx);
+    if (
+      emergencyState.suspended &&
+      emergencyState.existingRewardPolicy === 'suspend_all_redemptions'
+    ) {
+      return {
+        ok: false,
+        reason: 'campaign_paused',
+        message:
+          'Bridge redemptions are temporarily suspended by BaraTrust operations. Existing transactions remain preserved.',
       };
     }
     if (camp.status === 'paused') {

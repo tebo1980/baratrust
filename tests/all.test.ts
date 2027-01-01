@@ -37,3 +37,4 @@ import './bridge-phase3f98-camera-and-redeemed-qr.test';
 import './bridge-phase3f99-repeat-and-camera.test';
 import './bridge-phase3f11-audit.test';
 import './bridge-phase3f121-staging-cooldown-override.test';
+import './bridge-phase4b1-private-prod-prep.test';

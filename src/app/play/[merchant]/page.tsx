@@ -1,5 +1,10 @@
 import type { Metadata } from 'next';
+import { cookies } from 'next/headers';
 import { notFound } from 'next/navigation';
+import {
+  BRIDGE_PRIVATE_ACCESS_COOKIE,
+  evaluateProductionCustomerCampaignAccess,
+} from '@/lib/bridge/production-access';
 import {
   isBridgeSyntheticPreviewsEnabled,
   type BridgeMerchantCampaignConfig,
@@ -207,6 +212,16 @@ export default async function PlayMerchantPrimaryPage({
   params: { merchant: string };
 }) {
   if (!isBridgeCustomerCampaignAccessEnabled()) {
+    notFound();
+  }
+
+  const privateAccessCookie = cookies().get(BRIDGE_PRIVATE_ACCESS_COOKIE)?.value;
+  const prodAccess = evaluateProductionCustomerCampaignAccess({
+    merchantSlug: params.merchant,
+    campaignSlug: null,
+    privateInviteToken: privateAccessCookie,
+  });
+  if (!prodAccess.allowed) {
     notFound();
   }
 

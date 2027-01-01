@@ -7,6 +7,10 @@ import {
   resolveGuestSessionCookieOptions,
   verifySignedGuestSessionToken,
 } from '@/lib/bridge/codes';
+import {
+  BRIDGE_PRIVATE_ACCESS_COOKIE,
+  evaluateProductionCustomerCampaignAccess,
+} from '@/lib/bridge/production-access';
 import { generateLocalQrDataUrl } from '@/lib/bridge/qr';
 import {
   getBridgeActiveDbAdapter,
@@ -22,6 +26,16 @@ export async function GET(
   context: { params: { merchant: string; campaign: string } }
 ) {
   if (!isBridgeCustomerCampaignAccessEnabled()) {
+    return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  }
+
+  const privateAccessCookie = cookies().get(BRIDGE_PRIVATE_ACCESS_COOKIE)?.value;
+  const prodAccess = evaluateProductionCustomerCampaignAccess({
+    merchantSlug: context.params.merchant,
+    campaignSlug: context.params.campaign,
+    privateInviteToken: privateAccessCookie,
+  });
+  if (!prodAccess.allowed) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
 

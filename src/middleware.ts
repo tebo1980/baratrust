@@ -34,7 +34,8 @@ export function isAnonymousBridgeCustomerRoute(pathname: string): boolean {
   return (
     pathname === '/play' ||
     pathname.startsWith('/play/') ||
-    pathname.startsWith('/api/bridge/play/')
+    pathname.startsWith('/api/bridge/play/') ||
+    pathname === '/api/bridge/health'
   );
 }
 

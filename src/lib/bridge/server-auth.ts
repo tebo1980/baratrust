@@ -5,6 +5,7 @@ import {
   type BridgeStaffMembershipRecord,
 } from '@/lib/bridge/auth';
 import { isBridgeProductionRuntime } from '@/lib/bridge/production-guard';
+import { evaluateProductionStaffConsoleAccess } from '@/lib/bridge/production-access';
 import { isBridgeSyntheticPreviewsEnabled } from '@/lib/bridge/campaign-config';
 import {
   evaluateBridgeStagingSafety,
@@ -163,6 +164,7 @@ async function loadBridgeUserAndMembershipsByClerkId(
   memberships: Array<
     BridgeStaffMembershipRecord & {
       merchantName: string;
+      merchantSlug: string;
       locationName: string | null;
     }
   >;
@@ -191,12 +193,14 @@ async function loadBridgeUserAndMembershipsByClerkId(
       is_active: boolean;
       revoked_at: Date | string | null;
       merchant_name: string;
+      merchant_slug: string;
       merchant_status: string;
       location_name: string | null;
     }>(
       `SELECT sm.id, sm.merchant_id, sm.location_id, sm.user_id, sm.role,
               sm.is_active, sm.revoked_at,
               m.business_name AS merchant_name,
+              m.slug AS merchant_slug,
               m.status AS merchant_status,
               l.name AS location_name
          FROM bridge_staff_memberships sm
@@ -222,6 +226,7 @@ async function loadBridgeUserAndMembershipsByClerkId(
         isActive: Boolean(r.is_active) && r.revoked_at === null && r.merchant_status === 'active',
         revokedAt: r.revoked_at,
         merchantName: r.merchant_name,
+        merchantSlug: r.merchant_slug,
         locationName: r.location_name,
       })),
     };
@@ -291,13 +296,40 @@ export async function resolveServerBridgeStaffSession(
     const principal = resolveBridgePrincipalFromClerk(clerkUser, dbRecord.memberships);
     if (!principal) return null;
 
-    const activeMembership = dbRecord.memberships.find((m) => m.isActive && m.revokedAt === null);
+    const effectivePrincipal: BridgeAuthPrincipal = {
+      ...principal,
+      isBaratrustAdmin: principal.isBaratrustAdmin || dbRecord.isBaratrustAdmin,
+    };
+
+    // Phase 4B.1 Default-Closed Production Access Enforcement:
+    // Blocks commercial Bridge staff/operator sessions in production unless explicitly
+    // enabled (`private_allowlist` or approved `public_campaigns`) and restricts staff
+    // memberships strictly to individually authorized merchant slugs.
+    const activeSlugs = dbRecord.memberships
+      .filter((m) => m.isActive && m.revokedAt === null)
+      .map((m) => m.merchantSlug);
+    const prodGate = evaluateProductionStaffConsoleAccess({
+      principal: effectivePrincipal,
+      activeMerchantSlugs: activeSlugs,
+    });
+    if (!prodGate.allowed) {
+      return null;
+    }
+
+    const scopedMemberships =
+      prodGate.authorizedMerchantSlugs !== null
+        ? dbRecord.memberships.filter((m) =>
+            prodGate.authorizedMerchantSlugs!.includes(m.merchantSlug.toLowerCase())
+          )
+        : dbRecord.memberships;
+
+    const activeMembership = scopedMemberships.find((m) => m.isActive && m.revokedAt === null);
 
     return {
       bridgeUserId: dbRecord.bridgeUserId,
       principal: {
-        ...principal,
-        isBaratrustAdmin: principal.isBaratrustAdmin || dbRecord.isBaratrustAdmin,
+        ...effectivePrincipal,
+        memberships: scopedMemberships,
       },
       activeMerchantId: activeMembership?.merchantId ?? null,
       activeMerchantName: activeMembership?.merchantName ?? null,

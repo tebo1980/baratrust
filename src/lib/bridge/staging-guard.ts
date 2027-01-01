@@ -38,6 +38,7 @@ export const FORBIDDEN_NON_BRIDGE_PRODUCTION_TABLES = [
 const ALLOWED_STAGING_ROUTE_PREFIXES = [
   '/play',
   '/api/bridge/play',
+  '/api/bridge/health',
   '/merchant',
   '/api/bridge/merchant',
   '/internal/bridge',
